@@ -8,18 +8,24 @@ const String appColorPresetKey = 'app_color_preset';
 
 enum AppColorPreset {
   graphite('graphite', '石墨灰'),
-  highContrast('high_contrast', '高对比深色'),
-  light('light', '浅色');
+  ivoryPaper('ivory_paper', '象牙纸'),
+  deepSeaAmber('deep_sea_amber', '深海琥珀'),
+  porcelainIris('porcelain_iris', '白瓷鸢尾'),
+  cocoaMoonlight('cocoa_moonlight', '可可月光');
 
   const AppColorPreset(this.storageKey, this.label);
 
   final String storageKey;
   final String label;
 
-  static AppColorPreset fromStorage(String? value) => values.firstWhere(
-    (preset) => preset.storageKey == value,
-    orElse: () => graphite,
-  );
+  static AppColorPreset fromStorage(String? value) => switch (value) {
+    'high_contrast' => deepSeaAmber,
+    'light' => porcelainIris,
+    _ => values.firstWhere(
+      (preset) => preset.storageKey == value,
+      orElse: () => graphite,
+    ),
+  };
 }
 
 /// 总览页焦点滚轮卡每面停留的时长（毫秒）。

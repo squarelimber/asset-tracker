@@ -39,47 +39,94 @@ class AppPalette extends ThemeExtension<AppPalette> {
     ),
   );
 
-  static const highContrast = AppPalette(
-    bg: Color(0xFF090E17),
-    surface: Color(0xFF19283D),
-    surface2: Color(0xFF253958),
-    border: Color(0xFF617D9F),
-    borderSoft: Color(0xFF3D5371),
-    accent: Color(0xFF80C8FF),
+  static const ivoryPaper = AppPalette(
+    brightness: Brightness.light,
+    bg: Color(0xFFF2EDE3),
+    surface: Color(0xFFFFFCF6),
+    surface2: Color(0xFFEFE9DC),
+    border: Color(0xFFAAA292),
+    borderSoft: Color(0xFFE0DACD),
+    accent: Color(0xFF384F86),
+    text1: Color(0xFF24292D),
+    text2: Color(0xFF645E55),
+    text3: Color(0xFF6C655B),
+    up: Color(0xFFAC393D),
+    down: Color(0xFF176950),
+    warning: Color(0xFF795112),
+    onAccent: Colors.white,
+    trendFrom: Color(0xFF384F86),
     overviewGradient: LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFF22466B), Color(0xFF172D47)],
+      colors: [Color(0xFFFFFCF6), Color(0xFFFFFCF6)],
     ),
   );
 
-  static const light = AppPalette(
-    brightness: Brightness.light,
-    bg: Color(0xFFEFF3F8),
-    surface: Color(0xFFFFFFFF),
-    surface2: Color(0xFFE1EAF4),
-    border: Color(0xFF8194AE),
-    borderSoft: Color(0xFFC6D3E2),
-    accent: Color(0xFF155A9B),
-    onAccent: Colors.white,
-    text1: Color(0xFF18263A),
-    text2: Color(0xFF41546D),
-    text3: Color(0xFF526680),
-    up: Color(0xFF9D2739),
-    down: Color(0xFF14604B),
-    warning: Color(0xFF805000),
-    trendFrom: Color(0xFF365F89),
+  static const deepSeaAmber = AppPalette(
+    bg: Color(0xFF0D1A27),
+    surface: Color(0xFF172A3A),
+    surface2: Color(0xFF203447),
+    border: Color(0xFF506377),
+    borderSoft: Color(0xFF334658),
+    accent: Color(0xFFEBB971),
+    text1: Color(0xFFF7F2E8),
+    text2: Color(0xFFB6C6D0),
+    text3: Color(0xFFA3B2BE),
+    up: Color(0xFFFF9D97),
+    down: Color(0xFF77D4AF),
+    warning: Color(0xFFF8CC87),
+    onAccent: Color(0xFF0D1A27),
+    trendFrom: Color(0xFFEBB971),
     overviewGradient: LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFFDCEBFA), Color(0xFFF5F9FE)],
+      colors: [Color(0xFF172A3A), Color(0xFF172A3A)],
+    ),
+  );
+
+  static const porcelainIris = AppPalette(
+    brightness: Brightness.light,
+    bg: Color(0xFFF1EEF8),
+    surface: Color(0xFFFDFCFF),
+    surface2: Color(0xFFEDE7F5),
+    border: Color(0xFFADA4BD),
+    borderSoft: Color(0xFFDFD8E9),
+    accent: Color(0xFF7354AF),
+    text1: Color(0xFF29243A),
+    text2: Color(0xFF655D76),
+    text3: Color(0xFF6D637A),
+    up: Color(0xFFA63A52),
+    down: Color(0xFF236A59),
+    warning: Color(0xFF795112),
+    onAccent: Colors.white,
+    trendFrom: Color(0xFF7354AF),
+    overviewGradient: LinearGradient(
+      colors: [Color(0xFFFDFCFF), Color(0xFFFDFCFF)],
+    ),
+  );
+
+  static const cocoaMoonlight = AppPalette(
+    bg: Color(0xFF211C1B),
+    surface: Color(0xFF302929),
+    surface2: Color(0xFF3C3332),
+    border: Color(0xFF70615C),
+    borderSoft: Color(0xFF504441),
+    accent: Color(0xFFA8C8ED),
+    text1: Color(0xFFFAEEE4),
+    text2: Color(0xFFCEC1B9),
+    text3: Color(0xFFB7A8A1),
+    up: Color(0xFFFFA29E),
+    down: Color(0xFF91D4AA),
+    warning: Color(0xFFEDC481),
+    onAccent: Color(0xFF211C1B),
+    trendFrom: Color(0xFFA8C8ED),
+    overviewGradient: LinearGradient(
+      colors: [Color(0xFF302929), Color(0xFF302929)],
     ),
   );
 
   static AppPalette forPreset(AppColorPreset preset) => switch (preset) {
     AppColorPreset.graphite => graphite,
-    AppColorPreset.highContrast => highContrast,
-    AppColorPreset.light => light,
+    AppColorPreset.ivoryPaper => ivoryPaper,
+    AppColorPreset.deepSeaAmber => deepSeaAmber,
+    AppColorPreset.porcelainIris => porcelainIris,
+    AppColorPreset.cocoaMoonlight => cocoaMoonlight,
   };
 
   final Color bg;

@@ -53,7 +53,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('添加持仓'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), '测试基金');
+    await tester.enterText(find.byType(TextField).at(1), '测试基金');
     await tester.enterText(find.byType(TextField).at(2), '100');
     await tester.enterText(find.byType(TextField).at(3), '10');
     await tester.tap(find.text('保存'));
@@ -89,14 +89,11 @@ void main() {
     await tester.tap(find.text('添加持仓'));
     await tester.pumpAndSettle();
 
-    // The dialog shows: account dropdown, type dropdown, name, symbol,
-    // quantity, cost, latest, currency, purchase date, note.
-    final textFields = find.byType(TextField);
-    expect(textFields, findsWidgets);
-
-    // Name (first plain TextField after the two dropdowns).
-    await tester.enterText(find.byType(TextField).at(0), '测试基金');
-    await tester.enterText(find.byType(TextField).at(1), '600519'); // symbol
+    expect(find.byType(TextField), findsNWidgets(4));
+    expect(find.text('持有股数'), findsOneWidget);
+    expect(find.text('风险等级'), findsNothing);
+    await tester.enterText(find.byType(TextField).at(1), '测试基金');
+    await tester.enterText(find.byType(TextField).at(0), '600519'); // symbol
     await tester.enterText(find.byType(TextField).at(2), '100'); // qty
     await tester.enterText(find.byType(TextField).at(3), '1500'); // cost
     await tester.pumpAndSettle();
@@ -119,6 +116,69 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await db.close();
     await tester.pump();
+  });
+
+  testWidgets('cash saves optional values after collapsing the phone form', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final dao = AssetDao(db);
+    await dao.createAccount(AccountsCompanion.insert(name: '测试账户', type: 'general'));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        cnyRatesProvider.overrideWith((ref) async => {'USD': 7.0}),
+      ],
+      child: const MaterialApp(home: HoldingsPage()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加持仓'));
+    await tester.pumpAndSettle();
+
+    Finder field(String label) => find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.decoration?.labelText == label,
+    );
+    Future<void> enter(String label, String value) async {
+      final target = field(label);
+      await tester.ensureVisible(target);
+      await tester.enterText(target, value);
+      await tester.pumpAndSettle();
+    }
+    Future<void> toggleOptions() async {
+      final toggle = find.text('更多选项');
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+    }
+
+    await enter('持有股数', '123');
+    await enter('行情代码（选填）', '600519');
+    final cash = find.widgetWithText(ChoiceChip, '现金');
+    await tester.ensureVisible(cash);
+    await tester.tap(cash);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNWidgets(2));
+    expect(tester.widget<TextField>(field('当前金额')).controller!.text, isEmpty);
+    await enter('名称', '钱包');
+    await enter('当前金额', '110');
+    await toggleOptions();
+    await enter('累计投入', '100');
+    await enter('币种 (ISO 代码)', 'USD');
+    await toggleOptions();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final holding = (await dao.getHoldings()).single;
+    expect(holding.symbol, isNull);
+    expect(holding.quantity, 110);
+    expect(holding.costPrice, 100);
+    expect(holding.costRecorded, isTrue);
+    expect(holding.currency, 'USD');
+    expect(holding.costFxRate, 7);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
   });
 
   testWidgets('add liability holding uses the balance form', (tester) async {
@@ -144,10 +204,9 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, '负债'));
     await tester.pumpAndSettle();
 
-    // The balance form shows the liability label, no symbol/cost/price
-    // fields (only name, amount, purchase date, note remain).
+    expect(find.byType(TextField), findsNWidgets(2));
     expect(find.text('当前欠款金额'), findsOneWidget);
-    expect(find.text('行情代码'), findsNothing);
+    expect(find.text('行情代码（选填）'), findsNothing);
     expect(find.text('成本单价'), findsNothing);
 
     await tester.enterText(find.byType(TextField).at(0), '信用卡');

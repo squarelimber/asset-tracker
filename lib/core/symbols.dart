@@ -19,6 +19,24 @@ String normalizeSinaSymbol(String symbol) {
   };
 }
 
+/// Canonical mainland stock symbol used by both entry and name lookup.
+String stockSymbolForEntry(String input) {
+  final code = input.trim();
+  if (RegExp(r'^92\d{4}$').hasMatch(code)) return 'bj$code';
+  if (RegExp(r'^(sh|sz|bj)\d{6}$', caseSensitive: false).hasMatch(code)) {
+    return code.toLowerCase();
+  }
+  return normalizeSinaSymbol(code);
+}
+
+/// The add form offers a single fund type. Exchange-traded funds use
+/// a prefixed quote symbol. Shanghai 519xxx funds use the fund NAV feed.
+String? exchangeFundSymbol(String code) {
+  final symbol = normalizeSinaSymbol(code.trim().toLowerCase());
+  if (symbol.startsWith('sh') && !symbol.startsWith('sh519')) return symbol;
+  return RegExp(r'^sz(?:159\d{3}|1[68]\d{4})$').hasMatch(symbol) ? symbol : null;
+}
+
 /// The symbol key under which this holding's quote is cached in
 /// `price_cache`, matching the normalization used by `MarketService`
 /// (bare 6-digit Sina codes get an exchange prefix, gold defaults to

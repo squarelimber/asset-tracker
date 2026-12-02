@@ -13,6 +13,7 @@ import '../../../domain/holding_type_conversion.dart';
 import '../../../services/market/history_lookup.dart';
 import '../../components/form_fields.dart';
 import '../../tokens.dart';
+import 'holding_identity_fields.dart';
 import 'invested_profit_field.dart';
 import 'purchase_date_field.dart';
 
@@ -139,7 +140,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   // Current FX rates for pre-filling the purchase-rate field.
   final fxRates = await ref.read(cnyRatesProvider.future);
 
-  final accountId = ValueNotifier<int?>(accounts.first.id);
+  var accountId = accounts.first.id;
   final assetType = ValueNotifier<AssetType>(AssetType.stock);
   // Manual allocation-category override; null = follow the asset type.
   final categoryOverride = ValueNotifier<AssetCategory?>(null);
@@ -147,6 +148,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   final nameCtrl = TextEditingController();
   final symbolCtrl = TextEditingController();
   final quantityCtrl = TextEditingController();
+  final balanceCtrl = TextEditingController();
   final costPriceCtrl = TextEditingController();
   final latestPriceCtrl = TextEditingController();
   final currencyCtrl = TextEditingController(text: 'CNY');
@@ -169,6 +171,13 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   final fundingSourceId = ValueNotifier<int?>(null);
   final saving = ValueNotifier(false);
 
+  Widget latestPriceField(AssetType type) => TerminalTextField(
+    controller: latestPriceCtrl,
+    label: '最新净值（可选）',
+    hint: type.isMarketLinked ? '有行情代码时可自动获取' : '填写当前净值以计算市值',
+    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+  );
+
   if (!context.mounted) return;
   await showDialog<void>(
     context: context,
@@ -183,18 +192,24 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ValueListenableBuilder<int?>(
-              valueListenable: accountId,
-              builder: (context, value, _) => DropdownButtonFormField<int>(
-                initialValue: value,
+            if (accounts.length == 1)
+              InputDecorator(
+                decoration: terminalDecoration('所属账户'),
+                child: Text(accounts.single.name),
+              )
+            else
+              DropdownButtonFormField<int>(
+                initialValue: accountId,
+                isExpanded: true,
                 decoration: terminalDecoration('所属账户'),
                 items: [
                   for (final a in accounts)
-                    DropdownMenuItem(value: a.id, child: Text(a.name)),
+                    DropdownMenuItem(value: a.id, child: Text(a.name, overflow: TextOverflow.ellipsis)),
                 ],
-                onChanged: (v) => accountId.value = v,
+                onChanged: (v) {
+                  if (v != null) accountId = v;
+                },
               ),
-            ),
             const SizedBox(height: 12),
             ListenableBuilder(
               listenable: Listenable.merge([assetType, categoryOverride]),
@@ -250,7 +265,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                         '负债持仓：信用卡、贷款等欠款（净资产中扣除）',
                         style: TextStyle(fontSize: 12.5, color: context.palette.text2),
                       )
-                    else ...[
+                    else if (candidates.length > 1) ...[
                       DropdownButtonFormField<AssetType>(
                         initialValue: candidates.contains(value)
                             ? value
@@ -283,25 +298,10 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
             const SizedBox(height: 12),
             ValueListenableBuilder<AssetType>(
               valueListenable: assetType,
-              builder: (context, value, _) => DropdownButtonFormField<String>(
-                initialValue: 'auto',
-                decoration: terminalDecoration('风险等级'),
-                items: [
-                  const DropdownMenuItem(
-                    value: 'auto',
-                    child: Text('自动（按资产类型）'),
-                  ),
-                  for (final r in RiskLevel.values)
-                    DropdownMenuItem(
-                      value: r.storageName,
-                      child: Text(r.label),
-                    ),
-                ],
-                onChanged: (v) => riskLevel.value = v == 'auto' ? null : v,
+              builder: (context, type, _) => HoldingIdentityFields(
+                type: type, name: nameCtrl, symbol: symbolCtrl,
               ),
             ),
-            const SizedBox(height: 12),
-            TerminalTextField(controller: nameCtrl, label: '名称'),
             const SizedBox(height: 12),
             ValueListenableBuilder<AssetType>(
               valueListenable: assetType,
@@ -311,59 +311,24 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                   // balance; liabilities get a tailored label and no
                   // invested/profit linkage.
                   final isLiability = type == AssetType.liability;
-                  return Column(
-                    children: [
-                      TerminalTextField(
-                        controller: quantityCtrl,
-                        label: isLiability ? '当前欠款金额' : '当前金额',
-                        hint: isLiability ? '如 3000' : '如 50000',
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        onChanged: (v) {
-                          amount.value = double.tryParse(v.trim()) ?? 0;
-                        },
-                      ),
-                      if (type.isAmountBased) ...[
-                        const SizedBox(height: 12),
-                        InvestedProfitField(
-                          amount: amount,
-                          initialInvested: null,
-                          onChanged: (v) => investedResult = v,
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                    ],
+                  return TerminalTextField(
+                    controller: balanceCtrl,
+                    label: isLiability ? '当前欠款金额' : '当前金额',
+                    hint: isLiability ? '如 3000' : '如 50000',
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (v) => amount.value = double.tryParse(v.trim()) ?? 0,
                   );
                 }
-                final symbolEnabled =
-                    !type.isAmountBased && type != AssetType.liability;
                 return Column(
                   children: [
                     TerminalTextField(
-                      controller: symbolCtrl,
-                      label: symbolEnabled ? '行情代码' : '（手动净值资产无需代码）',
-                      hint: switch (type) {
-                        AssetType.stock || AssetType.etf =>
-                          '如 510880 / 159915（自动识别沪/深）',
-                        AssetType.mutualFund =>
-                          '如 110022；场内 6 位代码自动改为实时行情',
-                        AssetType.gold => 'AU99.99（自动金价）',
-                        AssetType.crypto => '如 bitcoin',
-                        AssetType.futures =>
-                          '选填：合约或产品代码（无实时行情，按手动净值）',
-                        AssetType.bond =>
-                          '选填：如 019742（国债）或基金代码，留空按手动净值',
-                        AssetType.bankWealth =>
-                          '填外汇代码如 USD 可自动汇率联动，留空手动净值',
-                        _ => '选填：仅作记录，按手动净值',
-                      },
-                      enabled: symbolEnabled,
-                    ),
-                    const SizedBox(height: 12),
-                    TerminalTextField(
                       controller: quantityCtrl,
-                      label: '数量 / 份额 / 克数',
+                      label: switch (type) {
+                        AssetType.stock => '持有股数',
+                        AssetType.mutualFund || AssetType.etf || AssetType.bankWealth => '持有份额',
+                        AssetType.gold => '持有克数',
+                        _ => '持有数量',
+                      },
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -376,87 +341,10 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                         decimal: true,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    TerminalTextField(
-                      controller: latestPriceCtrl,
-                      label: '最新净值（可选）',
-                      hint: type.isMarketLinked
-                          ? '留空则保存后自动获取'
-                          : '手动净值资产建议填写',
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                );
-              },
-            ),
-            ValueListenableBuilder<AssetType>(
-              valueListenable: assetType,
-              builder: (context, type, _) => PurchaseDateField(
-                value: purchaseDate,
-                label: type == AssetType.liability ? '开卡日期' : '买入日期',
-                daysLabel: type == AssetType.liability
-                    ? '开卡天数（选填，与日期二选一）'
-                    : '持有天数（选填，与日期二选一）',
-                daysHint: type == AssetType.liability
-                    ? '如 400 = 400 天前开卡'
-                    : '如 400 = 400 天前买入',
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Forex-linked bank wealth embeds the live rate in its unit
-            // price (市值=数量×汇率), so the currency field is a free label
-            // — always editable, never silently rewritten on save.
-            ListenableBuilder(
-              listenable: Listenable.merge([assetType, symbolCtrl]),
-              builder: (context, _) {
-                final forexLinked = assetType.value == AssetType.bankWealth &&
-                    isFxCurrencyCode(symbolCtrl.text);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TerminalTextField(
-                      controller: currencyCtrl,
-                      label: forexLinked
-                          ? '币种 (ISO 代码) · 汇率联动'
-                          : '币种 (ISO 代码)',
-                      hint: forexLinked
-                          ? '单价将随汇率自动更新（单价=汇率）；币种为标记，市值=数量×汇率'
-                          : '默认人民币 CNY；外币请填 ISO 代码（如 USD），市值将按汇率折算',
-                      onChanged: (v) {
-                        // Pre-fill the purchase rate with the current
-                        // rate for the chosen currency.
-                        final ccy = v.trim().toUpperCase();
-                        final rate = fxRates[ccy];
-                        fxRateCtrl.text = (rate == null || rate <= 0)
-                            ? ''
-                            : Formats.plainNum(rate, decimals: 4);
-                      },
-                    ),
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: currencyCtrl,
-                      builder: (context, value, _) {
-                        final ccy = value.text.trim().toUpperCase();
-                        if (ccy.isEmpty || ccy == 'CNY') {
-                          return const SizedBox.shrink();
-                        }
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: TerminalTextField(
-                            controller: fxRateCtrl,
-                            label: '买入时汇率（$ccy/CNY）',
-                            hint: (fxRates[ccy] == null || (fxRates[ccy] ?? 0) <= 0)
-                                ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
-                                : '默认已填当前汇率，可改为真实买入汇率',
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                    if (!type.isMarketLinked) ...[
+                      const SizedBox(height: 12),
+                      latestPriceField(type),
+                    ],
                   ],
                 );
               },
@@ -476,6 +364,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                       valueListenable: fundingSourceId,
                       builder: (context, value, _) => DropdownButtonFormField<int?>(
                         initialValue: value,
+                        isExpanded: true,
                         decoration: terminalDecoration('资金来源（可选）'),
                         items: [
                           const DropdownMenuItem<int?>(
@@ -506,6 +395,121 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                 );
               },
             ),
+            ExpansionTile(
+              title: const Text('更多选项'),
+              tilePadding: EdgeInsets.zero,
+              maintainState: true,
+              subtitle: ListenableBuilder(
+                listenable: Listenable.merge([purchaseDate, currencyCtrl, assetType]),
+                builder: (context, _) {
+                  final date = purchaseDate.value;
+                  final currency = currencyCtrl.text.trim().toUpperCase();
+                  final label = assetType.value == AssetType.liability ? '开卡' : '买入';
+                  return Text('${currency.isEmpty ? 'CNY' : currency} · $label ${date == null ? '未设置' : Formats.date(date)}');
+                },
+              ),
+              children: [
+                ValueListenableBuilder<AssetType>(
+                  valueListenable: assetType,
+                  builder: (context, type, _) => type.isMarketLinked
+                      ? latestPriceField(type)
+                      : const SizedBox.shrink(),
+                ),
+                ValueListenableBuilder<AssetType>(
+                  valueListenable: assetType,
+                  builder: (context, type, child) => Visibility(
+                    visible: type.isAmountBased,
+                    maintainState: true,
+                    child: child!,
+                  ),
+                  child: InvestedProfitField(
+                    amount: amount,
+                    onChanged: (v) => investedResult = v,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ValueListenableBuilder<AssetType>(
+                  valueListenable: assetType,
+                  builder: (context, type, _) => PurchaseDateField(
+                    value: purchaseDate,
+                    label: type == AssetType.liability ? '开卡日期' : '买入日期',
+                    daysLabel: type == AssetType.liability
+                        ? '开卡天数（选填，与日期二选一）'
+                        : '持有天数（选填，与日期二选一）',
+                    daysHint: type == AssetType.liability
+                        ? '如 400 = 400 天前开卡'
+                        : '如 400 = 400 天前买入',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // Forex-linked bank wealth embeds the live rate in its unit
+                // price (市值=数量×汇率), so the currency field is a free label
+                // — always editable, never silently rewritten on save.
+                ListenableBuilder(
+                  listenable: Listenable.merge([assetType, symbolCtrl]),
+                  builder: (context, _) {
+                    final forexLinked = assetType.value == AssetType.bankWealth &&
+                        isFxCurrencyCode(symbolCtrl.text);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TerminalTextField(
+                          controller: currencyCtrl,
+                          label: forexLinked
+                              ? '币种 (ISO 代码) · 汇率联动'
+                              : '币种 (ISO 代码)',
+                          hint: forexLinked
+                              ? '单价将随汇率自动更新（单价=汇率）；币种为标记，市值=数量×汇率'
+                              : '默认人民币 CNY；外币请填 ISO 代码（如 USD），市值将按汇率折算',
+                          onChanged: (v) {
+                            // Pre-fill the purchase rate with the current
+                            // rate for the chosen currency.
+                            final ccy = v.trim().toUpperCase();
+                            final rate = fxRates[ccy];
+                            fxRateCtrl.text = (rate == null || rate <= 0)
+                                ? ''
+                                : Formats.plainNum(rate, decimals: 4);
+                          },
+                        ),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: currencyCtrl,
+                          builder: (context, value, _) {
+                            final ccy = value.text.trim().toUpperCase();
+                            if (forexLinked || ccy.isEmpty || ccy == 'CNY') {
+                              return const SizedBox.shrink();
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: TerminalTextField(
+                                controller: fxRateCtrl,
+                                label: '买入时汇率（$ccy/CNY）',
+                                hint: (fxRates[ccy] == null || (fxRates[ccy] ?? 0) <= 0)
+                                    ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
+                                    : '默认已填当前汇率，可改为真实买入汇率',
+                                keyboardType: const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: riskLevel.value ?? 'auto',
+                  decoration: terminalDecoration('风险等级'),
+                  items: [
+                    const DropdownMenuItem(value: 'auto', child: Text('自动（按资产类型）')),
+                    for (final r in RiskLevel.values)
+                      DropdownMenuItem(value: r.storageName, child: Text(r.label)),
+                  ],
+                  onChanged: (v) => riskLevel.value = v == 'auto' ? null : v,
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -518,11 +522,10 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
             if (saving.value) return;
             final name = nameCtrl.text.trim();
             var type = assetType.value;
-            final qty = double.tryParse(quantityCtrl.text.trim());
-            final invested = double.tryParse(costPriceCtrl.text.trim());
             final isAmount = type.isAmountBased || type == AssetType.liability;
-            final costRequired = isAmount ? 1 : 2;
-            if (name.isEmpty || qty == null || (costRequired == 2 && invested == null)) {
+            final qty = double.tryParse((isAmount ? balanceCtrl : quantityCtrl).text.trim());
+            final invested = isAmount ? null : double.tryParse(costPriceCtrl.text.trim());
+            if (name.isEmpty || qty == null || (!isAmount && invested == null)) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(isAmount
@@ -533,37 +536,18 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
               return;
             }
             final dao = ref.read(daoProvider);
-            var symbol = symbolCtrl.text.trim().isNotEmpty
+            var symbol = !isAmount && symbolCtrl.text.trim().isNotEmpty
                 ? symbolCtrl.text.trim()
                 : type.defaultSymbol;
             // Auto-prefix bare 6-digit A-share/ETF codes (5/6 -> sh, 0/1/3 -> sz).
             if (type == AssetType.stock || type == AssetType.etf) {
-              symbol = symbol == null ? null : normalizeSinaSymbol(symbol);
+              symbol = symbol == null ? null : stockSymbolForEntry(symbol);
             }
-            // The picker's single "基金" entry is stored as 场外基金 by
-            // default; an on-exchange code resolves it to 场内基金 (etf)
-            // with the prefixed symbol. 沪市场内 funds occupy 500-518 (the
-            // 519xxx range is off-exchange open-end funds and must NOT be
-            // promoted — sina would never find the code); 深市场内 funds
-            // are 159xxx (ETF) and 16xxxx/18xxxx (LOF/封闭式). Other codes
-            // keep the raw symbol and the eastmoney NAV.
-            if (type == AssetType.mutualFund &&
-                symbol != null &&
-                symbol.isNotEmpty) {
-              final normalized = normalizeSinaSymbol(symbol);
-              final bare = normalized.length > 2 && normalized.startsWith('sz')
-                  ? normalized.substring(2)
-                  : normalized;
-              final isOnExchange = normalized.startsWith('sh')
-                      && !normalized.startsWith('sh519') ||
-                  (normalized.startsWith('sz') &&
-                      bare.length == 6 &&
-                      (bare.startsWith('159') ||
-                          bare.startsWith('16') ||
-                          bare.startsWith('18')));
-              if (isOnExchange) {
+            if (type == AssetType.mutualFund && symbol != null) {
+              final exchangeSymbol = exchangeFundSymbol(symbol);
+              if (exchangeSymbol != null) {
                 type = AssetType.etf;
-                symbol = normalized;
+                symbol = exchangeSymbol;
               }
             }
             final hasSymbol = symbol != null && symbol.isNotEmpty;
@@ -591,7 +575,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
             };
             final rateLinked =
                 marketSource == 'forex' && isFxCurrencyCode(symbol);
-            final userPrice = double.tryParse(latestPriceCtrl.text.trim());
+            final userPrice = isAmount ? null : double.tryParse(latestPriceCtrl.text.trim());
             // Currency is a free label even for FX-linked holdings (the
             // rate lives in the unit price); everything else takes the
             // user-chosen currency so USD holdings stay USD.
@@ -638,7 +622,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
             final marketService = ref.read(marketServiceProvider);
             final fx = double.tryParse(fxRateCtrl.text.trim());
             final draft = HoldingsCompanion.insert(
-                accountId: accountId.value!,
+                accountId: accountId,
                 name: name,
                 assetType: type.storageName,
                 marketSource: Value(marketSource),
@@ -742,6 +726,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   nameCtrl.dispose();
   symbolCtrl.dispose();
   quantityCtrl.dispose();
+  balanceCtrl.dispose();
   costPriceCtrl.dispose();
   latestPriceCtrl.dispose();
   currencyCtrl.dispose();
@@ -811,11 +796,42 @@ Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, Holdin
   var saving = false;
   String? error;
   final controller = TextEditingController(text: prefill(day));
+  var confirmingDiscard = false;
+  Future<void> closeEditor(BuildContext context) async {
+    if (saving || confirmingDiscard) return;
+    if (controller.text.trim() != prefill(day)) {
+      confirmingDiscard = true;
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('放弃本次净值修改？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('放弃修改'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('继续编辑'),
+            ),
+          ],
+        ),
+      );
+      confirmingDiscard = false;
+      if (discard != true || !context.mounted) return;
+    }
+    Navigator.pop(context);
+  }
+
   await showDialog<void>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => PopScope(
-        canPop: !saving,
+        // Check the live input on dismissal, even before the next frame.
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) closeEditor(context);
+        },
         child: AlertDialog(
           title: const Text('记录单位净值'),
           content: Column(
@@ -843,6 +859,7 @@ Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, Holdin
               TerminalTextField(
                 controller: controller,
                 label: '单位净值',
+                enabled: !saving,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
               ),
               const SizedBox(height: 8),
@@ -850,7 +867,7 @@ Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, Holdin
             ],
           ),
           actions: [
-            TextButton(onPressed: saving ? null : () => Navigator.pop(context), child: const Text('取消')),
+            TextButton(onPressed: saving ? null : () => closeEditor(context), child: const Text('取消')),
             FilledButton(
               onPressed: saving ? null : () async {
                 final value = double.tryParse(controller.text.trim());

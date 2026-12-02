@@ -310,8 +310,8 @@ void main() {
       await tester.tap(find.text('基金').last);
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).at(0), '豆粕ETF');
-      await tester.enterText(find.byType(TextField).at(1), '159985');
+      await tester.enterText(find.byType(TextField).at(1), '豆粕ETF');
+      await tester.enterText(find.byType(TextField).at(0), '159985');
       await tester.enterText(find.byType(TextField).at(2), '10000');
       await tester.enterText(find.byType(TextField).at(3), '1.0');
       await tester.pumpAndSettle();

@@ -208,9 +208,23 @@ void main() {
       previousNav.toString(),
     );
     await tester.enterText(find.byType(TextField), '1.1234');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续编辑'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '1.1234');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(find.byType(LineChart), findsOneWidget);
+    expect((await dao.getHolding(bank))!.latestPrice, 1.1234);
+    await tester.tap(find.text('补录净值'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '9.99');
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放弃修改'));
+    await tester.pumpAndSettle();
+    expect(find.text('记录单位净值'), findsNothing);
     expect((await dao.getHolding(bank))!.latestPrice, 1.1234);
     expect(await dao.getTransactions(), isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());

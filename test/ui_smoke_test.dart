@@ -302,15 +302,15 @@ void main() {
     });
   }
 
-  group('smoke light theme', () {
+  group('smoke porcelain iris theme', () {
     _smokePage('PortfolioPage', () => const PortfolioPage(),
-        size: phone, preset: AppColorPreset.light);
+        size: phone, preset: AppColorPreset.porcelainIris);
     _smokePage('HoldingsPage', () => const HoldingsPage(),
-        size: phone, preset: AppColorPreset.light);
+        size: phone, preset: AppColorPreset.porcelainIris);
     _smokePage('StatsPage', () => const StatsPage(),
-        size: phone, preset: AppColorPreset.light);
+        size: phone, preset: AppColorPreset.porcelainIris);
     _smokePage('EarningsCalendarPage', () => const EarningsCalendarPage(),
-        size: phone, preset: AppColorPreset.light);
+        size: phone, preset: AppColorPreset.porcelainIris);
   });
 
   group('smoke detail', () {

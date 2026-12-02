@@ -26,31 +26,26 @@ void main() {
     expect(t.cardTheme.color, const Color(0xFF1B1E22));
   });
 
-  test('high-contrast preset separates panels and uses a distinct accent', () {
-    final theme = AppTheme.dark(AppColorPreset.highContrast);
-    final palette = theme.extension<AppPalette>()!;
-    expect(theme.scaffoldBackgroundColor, palette.bg);
-    expect(theme.appBarTheme.backgroundColor, palette.surface);
-    expect(theme.colorScheme.primary, palette.accent);
-    final separation =
-        palette.surface.computeLuminance() - palette.bg.computeLuminance();
-    final graphite = AppPalette.graphite;
-    expect(
-      separation,
-      greaterThan(
-        graphite.surface.computeLuminance() - graphite.bg.computeLuminance(),
-      ),
-    );
-  });
-
-  test(
-    'light theme provides readable text and profit colors on its panels',
-    () {
-      final theme = AppTheme.forPreset(AppColorPreset.light);
+  for (final preset in AppColorPreset.values.where(
+    (preset) => preset != AppColorPreset.graphite,
+  )) {
+    test('${preset.label} has readable text and profit colors', () {
+      final theme = AppTheme.forPreset(preset);
       final palette = theme.extension<AppPalette>()!;
-      expect(theme.brightness, Brightness.light);
-      expect(theme.colorScheme.onPrimary, Colors.white);
+      final isLight =
+          preset == AppColorPreset.ivoryPaper ||
+          preset == AppColorPreset.porcelainIris;
+      expect(theme.brightness, isLight ? Brightness.light : Brightness.dark);
+      expect(theme.appBarTheme.backgroundColor, palette.surface);
+      expect(palette.trendFrom, palette.accent);
+      void expectReadable(Color ink, Color canvas) {
+        final luminances = [ink.computeLuminance(), canvas.computeLuminance()]
+          ..sort();
+        final contrast = (luminances.last + 0.05) / (luminances.first + 0.05);
+        expect(contrast, greaterThanOrEqualTo(4.5), reason: '$ink on $canvas');
+      }
 
+      expectReadable(palette.onAccent, palette.accent);
       for (final canvas in [palette.bg, palette.surface, palette.surface2]) {
         for (final ink in [
           palette.text1,
@@ -59,17 +54,12 @@ void main() {
           palette.up,
           palette.down,
           palette.warning,
+          palette.accent,
         ]) {
-          final contrast =
-              (canvas.computeLuminance() + 0.05) /
-              (ink.computeLuminance() + 0.05);
-          expect(contrast, greaterThanOrEqualTo(4.5));
+          expectReadable(ink, canvas);
         }
       }
-    },
-  );
-
-  for (final preset in [AppColorPreset.highContrast, AppColorPreset.light]) {
+    });
     testWidgets(
       'changing to ${preset.label} recolors the app and saves the choice',
       (tester) async {

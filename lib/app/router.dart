@@ -21,8 +21,7 @@ import '../ui/pages/stats/category_earnings_page.dart';
 import '../ui/pages/transactions/transactions_page.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
-  // Tab switches now keep the previous page on the stack. On the web their
-  // shareable paths still need to follow the page in front.
+  // Keep web links in sync with the visible page after imperative navigation.
   if (kIsWeb) GoRouter.optionURLReflectsImperativeAPIs = true;
   return GoRouter(
     initialLocation: '/portfolio',

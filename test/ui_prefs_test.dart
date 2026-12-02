@@ -25,18 +25,19 @@ void main() {
       await session().read(appColorPresetProvider.future),
       AppColorPreset.graphite,
     );
-    await dao.setSetting(
-      appColorPresetKey,
-      AppColorPreset.highContrast.storageKey,
-    );
+    for (final preset in AppColorPreset.values) {
+      await dao.setSetting(appColorPresetKey, preset.storageKey);
+      expect(await session().read(appColorPresetProvider.future), preset);
+    }
+    await dao.setSetting(appColorPresetKey, 'high_contrast');
     expect(
       await session().read(appColorPresetProvider.future),
-      AppColorPreset.highContrast,
+      AppColorPreset.deepSeaAmber,
     );
-    await dao.setSetting(appColorPresetKey, AppColorPreset.light.storageKey);
+    await dao.setSetting(appColorPresetKey, 'light');
     expect(
       await session().read(appColorPresetProvider.future),
-      AppColorPreset.light,
+      AppColorPreset.porcelainIris,
     );
     await dao.setSetting(appColorPresetKey, 'unrecognized');
     expect(

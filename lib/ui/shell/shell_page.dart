@@ -116,6 +116,23 @@ class _PhoneShell extends StatelessWidget {
 
   final Widget child;
 
+  void _selectTab(BuildContext context, int index) {
+    final router = GoRouter.of(context);
+    final path = ShellPage._destinations[index].path;
+    if (router.state.uri.path == path) return;
+    const home = '/portfolio';
+    if (path == home) {
+      router.go(home);
+      return;
+    }
+    // Keep a real overview route beneath the tab so both Android back and
+    // the iOS edge gesture can pop directly to it, even after leaving a detail.
+    router.routeInformationProvider.push<void>(
+      path,
+      base: router.configuration.findMatch(Uri.parse(home)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final path = GoRouterState.of(context).uri.path;
@@ -134,10 +151,7 @@ class _PhoneShell extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 1),
                 child: NavigationBar(
                   selectedIndex: _selectedIndex(context),
-                  onDestinationSelected: (i) => ShellPage._openDestination(
-                    context,
-                    ShellPage._destinations[i].path,
-                  ),
+                  onDestinationSelected: (i) => _selectTab(context, i),
                   destinations: [
                     for (final d in ShellPage._destinations)
                       NavigationDestination(

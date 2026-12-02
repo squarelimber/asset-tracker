@@ -136,7 +136,7 @@ void main() {
     expect(router.state.uri.path, '/portfolio');
   });
 
-  testWidgets('phone tabs and detail return one page at a time', (
+  testWidgets('phone back skips sibling tabs and preserves the detail origin', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 850);
@@ -160,9 +160,14 @@ void main() {
               path: '/accounts',
               builder: (context, _) => Scaffold(
                 appBar: AppBar(title: const Text('账户列表')),
-                body: TextButton(
-                  onPressed: () => context.push('/accounts/7'),
-                  child: const Text('账户七'),
+                body: Column(
+                  children: [
+                    const TextField(),
+                    TextButton(
+                      onPressed: () => context.push('/accounts/7'),
+                      child: const Text('账户七'),
+                    ),
+                  ],
                 ),
               ),
               routes: [
@@ -183,35 +188,48 @@ void main() {
 
     await tester.tap(find.widgetWithText(NavigationDestination, '持仓'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'ETF');
     await tester.tap(find.widgetWithText(NavigationDestination, '账户'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '银行');
     await tester.tap(find.widgetWithText(NavigationDestination, '账户'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('账户七'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/accounts/7');
 
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    Future<void> back() async {
+      if (Theme.of(tester.element(find.byType(NavigationBar))).platform ==
+          TargetPlatform.iOS) {
+        await tester.dragFrom(const Offset(1, 300), const Offset(320, 0));
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pumpAndSettle();
+    }
+
+    await back();
     expect(router.state.uri.path, '/accounts');
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-    expect(router.state.uri.path, '/holdings');
     expect(
       tester.widget<EditableText>(find.byType(EditableText)).controller.text,
-      'ETF',
+      '银行',
     );
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    await back();
     expect(router.state.uri.path, '/portfolio');
+    expect(router.canPop(), isFalse);
 
     router.go('/accounts/7');
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/accounts');
-  });
+    await tester.tap(find.text('账户七'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, '持仓'));
+    await tester.pumpAndSettle();
+    await back();
+    expect(router.state.uri.path, '/portfolio');
+    expect(router.canPop(), isFalse);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 }
 
 class _SecondaryAppBar extends StatelessWidget implements PreferredSizeWidget {
