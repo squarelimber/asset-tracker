@@ -522,20 +522,20 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
     );
     final summary = Row(
       children: [
-        Text('${visible.length} 项', style: T.label(size: 12)),
+        Text('${visible.length} 项', style: context.palette.label(size: 12)),
         const SizedBox(width: T.s2),
         Expanded(
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              Text(missing.isEmpty ? '合计' : '已折算合计', style: T.label(size: 12)),
+              Text(missing.isEmpty ? '合计' : '已折算合计', style: context.palette.label(size: 12)),
               const SizedBox(width: T.s2),
               Flexible(
                 child: Text(
                   hide ? Formats.masked() : Formats.money(total),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: T.mono(size: 13, weight: FontWeight.w600),
+                  style: context.palette.mono(size: 13, weight: FontWeight.w600),
                 ),
               ),
             ],
@@ -553,7 +553,7 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
           if (missing.isNotEmpty)
             Text(
               '缺少 ${missing.join('、')} 汇率',
-              style: T.label(color: T.warning),
+              style: context.palette.label(color: context.palette.warning),
             ),
           const SizedBox(height: T.s2),
           Expanded(
@@ -609,13 +609,13 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(T.rInput),
         ),
-        side: const BorderSide(color: T.border),
+        side: BorderSide(color: context.palette.border),
         minimumSize: Size(72, desktop ? 36 : 44),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        foregroundColor: T.text2,
-        backgroundColor: T.surface,
-        selectedForegroundColor: T.text1,
-        selectedBackgroundColor: T.surface2,
+        foregroundColor: context.palette.text2,
+        backgroundColor: context.palette.surface,
+        selectedForegroundColor: context.palette.text1,
+        selectedBackgroundColor: context.palette.surface2,
       ),
     );
     final search = TextField(
@@ -764,10 +764,10 @@ class _HoldingsMenu<TValue> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: T.surface,
+      color: context.palette.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(T.rInput),
-        side: const BorderSide(color: T.border),
+        side: BorderSide(color: context.palette.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: PopupMenuButton<TValue>(
@@ -789,17 +789,17 @@ class _HoldingsMenu<TValue> extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: T.s2),
           child: Row(
             children: [
-              Text(label, style: T.label(size: 12)),
+              Text(label, style: context.palette.label(size: 12)),
               const SizedBox(width: T.s2),
               Expanded(
                 child: Text(
                   labelFor(value),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: T.label(size: 12, color: active ? T.accent : T.text1),
+                  style: context.palette.label(size: 12, color: active ? context.palette.accent : context.palette.text1),
                 ),
               ),
-              const Icon(Icons.arrow_drop_down, size: 16, color: T.text2),
+              Icon(Icons.arrow_drop_down, size: 16, color: context.palette.text2),
             ],
           ),
         ),
@@ -868,9 +868,9 @@ class _HoldingRowCard extends ConsumerWidget {
           subtitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: T.label(size: 11, color: T.text3),
+          style: context.palette.label(size: 11, color: context.palette.text3),
         ),
-        leading: Icon(type.icon, size: 16, color: type.color),
+        leading: Icon(type.icon, size: 16, color: context.palette.dataColor(type.color)),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -885,14 +885,14 @@ class _HoldingRowCard extends ConsumerWidget {
                       hide
                           ? '****'
                           : Formats.money(marketValue, holding.currency),
-                      style: T.mono(
+                      style: context.palette.mono(
                         size: 14,
-                        color: type == AssetType.liability ? T.down : T.text1,
+                        color: type == AssetType.liability ? context.palette.down : context.palette.text1,
                       ),
                     ),
                   ),
                   if (todayProfit == null)
-                    Text('今日 --', style: T.mono(size: 12, color: T.text3))
+                    Text('今日 --', style: context.palette.mono(size: 12, color: context.palette.text3))
                   else
                     FittedBox(
                       fit: BoxFit.scaleDown,

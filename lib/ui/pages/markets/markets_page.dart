@@ -226,7 +226,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                     const SizedBox(height: T.s2),
                     Text(
                       '数据来自${kIsWeb ? '腾讯' : '新浪'}财经公开接口，仅供参考。',
-                      style: T.label(),
+                      style: context.palette.label(),
                     ),
                   ],
                 ),
@@ -294,20 +294,20 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           children: [
             Text(
               r.name,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
-                color: T.text1,
+                color: context.palette.text1,
               ),
             ),
             const SizedBox(height: 2),
-            Text(r.code, style: T.mono(size: 12, color: T.text3)),
+            Text(r.code, style: context.palette.mono(size: 12, color: context.palette.text3)),
             const SizedBox(height: T.s3),
             Text(
               r.fxSymbol != null
                   ? r.price.toStringAsFixed(4)
                   : Formats.num(r.price),
-              style: T.mono(size: 26, weight: FontWeight.w700),
+              style: context.palette.mono(size: 26, weight: FontWeight.w700),
             ),
             const SizedBox(height: T.s2),
             DeltaText(
@@ -320,7 +320,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
               const SizedBox(height: T.s2),
               Text(
                 '1 ${r.fxSymbol} = ${r.price.toStringAsFixed(4)} CNY',
-                style: T.mono(size: 12, color: T.text2),
+                style: context.palette.mono(size: 12, color: context.palette.text2),
               ),
             ],
           ],

@@ -104,10 +104,10 @@ class HoldingDetailSheet extends ConsumerWidget {
                     child: Text(
                       '持仓信息',
                       overflow: TextOverflow.ellipsis,
-                      style: T.mono(
+                      style: context.palette.mono(
                         size: 15,
                         weight: FontWeight.w600,
-                        color: T.text1,
+                        color: context.palette.text1,
                       ),
                     ),
                   ),
@@ -160,12 +160,12 @@ class HoldingDetailSheet extends ConsumerWidget {
                 InfoRow(
                   label: '当前欠款',
                   value: Formats.money(marketValue, holding.currency),
-                  valueColor: T.down,
+                  valueColor: context.palette.down,
                 )
               else if (isClosed && type.isAmountBased) ...[
                 // Fully redeemed (e.g. a deposit paid out): show it as settled.
                 InfoRow(label: '当前金额', value: Formats.money(0, holding.currency)),
-                InfoRow(label: '状态', value: '已结清', valueColor: T.text3),
+                InfoRow(label: '状态', value: '已结清', valueColor: context.palette.text3),
               ] else if (isClosed) ...[
                 // Sold-out share-based position: realized P&L instead of
                 // live quotes.
@@ -173,7 +173,7 @@ class HoldingDetailSheet extends ConsumerWidget {
                   label: '已实现收益',
                   value: '${realized >= 0 ? '+' : ''}${Formats.money(realized, holding.currency)}'
                       '${realizedPct == null ? '' : ' (${Formats.pct(realizedPct)})'}',
-                  valueColor: T.changeColor(realized),
+                  valueColor: context.palette.changeColor(realized),
                 ),
                 InfoRow(label: '成本单价', value: Formats.plainNum(holding.costPrice)),
                 if (lastSell != null)
@@ -185,7 +185,7 @@ class HoldingDetailSheet extends ConsumerWidget {
                   label: '收益',
                   value: '${profitPct >= 0 ? '+' : ''}${Formats.money(profit, holding.currency)}'
                       ' (${Formats.pct(profitPct)})',
-                  valueColor: T.changeColor(profit),
+                  valueColor: context.palette.changeColor(profit),
                 ),
               ] else ...[
                 InfoRow(label: '最新单价', value: Formats.plainNum(holding.latestPrice)),
@@ -219,19 +219,19 @@ class HoldingDetailSheet extends ConsumerWidget {
                 InfoRow(
                   label: '最新收益',
                   value: '${todayProfit >= 0 ? '+' : ''}${Formats.money(todayProfit, holding.currency)}',
-                  valueColor: T.changeColor(todayProfit),
+                  valueColor: context.palette.changeColor(todayProfit),
                 ),
               if (annualized != null && type != AssetType.liability)
                 InfoRow(
                   label: '年化收益率',
                   value: Formats.pct(annualized),
-                  valueColor: T.changeColor(annualized),
+                  valueColor: context.palette.changeColor(annualized),
                 ),
             ],
           ),
         ),
         const SizedBox(height: 16),
-        Text('交易流水', style: T.mono(size: 15, weight: FontWeight.w600, color: T.text1)),
+        Text('交易流水', style: context.palette.mono(size: 15, weight: FontWeight.w600, color: context.palette.text1)),
         const SizedBox(height: 8),
         txns.when(
           data: (list) => list.isEmpty
@@ -298,7 +298,7 @@ class InfoRow extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
-          Text(label, style: T.mono(size: 13, color: T.text2)),
+          Text(label, style: context.palette.mono(size: 13, color: context.palette.text2)),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -306,10 +306,10 @@ class InfoRow extends ConsumerWidget {
               textAlign: TextAlign.end,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: T.mono(
+              style: context.palette.mono(
                 size: 13,
                 weight: FontWeight.w600,
-                color: hide && sensitive ? T.text1 : (valueColor ?? T.text1),
+                color: hide && sensitive ? context.palette.text1 : (valueColor ?? context.palette.text1),
               ),
             ),
           ),

@@ -97,7 +97,10 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _nextIntradayRefresh = widget.clock().add(_intradayRefreshInterval);
-      unawaited(_refreshPrices(showSnack: false));
+      // At startup history already shares the quote refresh. When reopening
+      // the page after history finished, refresh the snapshot again.
+      final rebuildHistory = !ref.read(historySyncProvider).isLoading;
+      unawaited(_refreshPrices(showSnack: false, rebuildHistory: rebuildHistory));
     });
     _sessionTimer = Timer.periodic(
       const Duration(seconds: 15),
@@ -152,6 +155,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
   Future<void> _refreshPrices({
     bool showSnack = true,
     bool intradayOnly = false,
+    bool rebuildHistory = true,
   }) async {
     if (_refreshing.value) return;
     _refreshing.value = true;
@@ -174,7 +178,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       // a fake daily return (the 有色/能源化工/五年国债/guozhaiEtf
       // replay-vs-current cost gaps). The backfill runs on its own trigger
       // (historySyncProvider) and reacts to the refresh.
-      if (!intradayOnly) ref.invalidate(historySyncProvider);
+      if (!intradayOnly && rebuildHistory) ref.invalidate(historySyncProvider);
       // FX rates may have changed with the refresh.
       ref.invalidate(cnyRatesProvider);
       // Prices are fresh: re-evaluate alert rules and notify for anything
@@ -373,15 +377,15 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
               children: [
                 SessionChip(session: _session),
                 if (refreshing)
-                  Text('正在刷新行情…', style: T.label())
+                  Text('正在刷新行情…', style: context.palette.label())
                 else ...[
                   if (_lastRefreshAt case final time?)
                     Text(
                       '行情更新于 ${Formats.dateTime(time)}',
-                      style: T.label(color: T.text3),
+                      style: context.palette.label(color: context.palette.text3),
                     ),
                   if (_refreshIssue case final issue?)
-                    Text(issue, style: T.label()),
+                    Text(issue, style: context.palette.label()),
                 ],
               ],
             ),
@@ -392,10 +396,10 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 onPressed: () => _showPendingConversions(s.missingCurrencies),
-                icon: const Icon(Icons.info_outline, size: 16, color: T.warning),
+                icon: Icon(Icons.info_outline, size: 16, color: context.palette.warning),
                 label: Text(
                   '部分资产待折算 · ${(s.missingCurrencies.toList()..sort()).join('、')}',
-                  style: T.label(color: T.warning),
+                  style: context.palette.label(color: context.palette.warning),
                 ),
               ),
             ),

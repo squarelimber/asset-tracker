@@ -132,7 +132,7 @@ class _SecuritySearchPageState extends State<SecuritySearchPage> {
             ),
             subtitle: Text(
               '${result.code} · ${result.market} · ${result.type}',
-              style: T.label(),
+              style: context.palette.label(),
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push(

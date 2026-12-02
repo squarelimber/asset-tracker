@@ -74,7 +74,7 @@ extension TransactionCorrection on TransactionService {
     } on _CorrectionPreviewRollback catch (rollback) {
       return rollback.preview;
     } catch (error) {
-      throw ArgumentError(TransactionService._recordFailMessage(error));
+      throw ArgumentError(TransactionService._failMessage(error));
     }
   }
 
@@ -92,7 +92,7 @@ extension TransactionCorrection on TransactionService {
       return TransactionResult.success;
     } catch (error) {
       return TransactionResult.fail(
-        TransactionService._recordFailMessage(error),
+        TransactionService._failMessage(error),
       );
     }
   }
@@ -304,22 +304,38 @@ extension TransactionCorrection on TransactionService {
         historyFrom = row.occurredAt;
       }
     }
-    final now = DateTime.now();
+    final editedAt = DateTime.now();
+    // SQLite stores sync timestamps at second precision. The edited rows must
+    // win even when a peer downloaded the original less than a second ago.
+    final latestOriginalVersion = [
+      for (final row in rows) row.updatedAt,
+      for (final holding in before) holding.updatedAt,
+    ].reduce((a, b) => a.isAfter(b) ? a : b);
+    final nextSecond = DateTime.fromMillisecondsSinceEpoch(
+      (latestOriginalVersion.millisecondsSinceEpoch ~/ 1000 + 1) * 1000,
+    );
+    final syncVersion = editedAt.isBefore(nextSecond) ? nextSecond : editedAt;
     for (final row in rows) {
       final next = updated[row.id]!;
       if (row != next) {
         await _dao.updateTransaction(
-          next.copyWith(ledgerUpdatedAt: const Value(null)),
-          now: now,
+          next.copyWith(
+            ledgerUpdatedAt: Value(editedAt),
+            legacySyncKey: Value(row.syncKeyBeforeLedgerEdit),
+          ),
+          now: syncVersion,
+          checkDuplicate: edits.containsKey(row.id),
         );
       }
     }
     if (confirmed != null) {
       for (final (index, old) in before.indexed) {
         final next = after[index];
-        if (next.copyWith(updatedAt: old.updatedAt) == old) {
-          await _dao.updateHolding(old, now: old.updatedAt);
-        }
+        final unchanged = next.copyWith(updatedAt: old.updatedAt) == old;
+        await _dao.updateHolding(
+          next,
+          now: unchanged ? old.updatedAt : syncVersion,
+        );
       }
       await _dao.setSetting(historyFullRebuildKey, '1');
       await _dao.setSetting(historySyncDirtyKey, historyDirtySet);

@@ -38,6 +38,14 @@ final hideAmountsOnStartupProvider = StreamProvider<bool>((ref) {
       .map((value) => value == 'true');
 });
 
+final appColorPresetProvider = StreamProvider<AppColorPreset>((ref) {
+  return ref
+      .watch(daoProvider)
+      .watchSetting(appColorPresetKey)
+      .map(AppColorPreset.fromStorage)
+      .distinct();
+});
+
 /// 总览页焦点滚轮卡的每面停留时长（毫秒），存在 settings 表里。
 ///
 /// 与 [hideAmountsProvider] 不同，这一项是**持久化**的：卡片节奏是偏好而
@@ -245,58 +253,68 @@ final riskHistoryTombstonesProvider = StreamProvider<List<SyncTombstoneRow>>(
   (ref) => ref.watch(daoProvider).watchTombstones(),
 );
 
-/// Shared history sync: backfills historical snapshots when dirty (or on
-/// the legacy first run) and refreshes today's snapshot, so the portfolio
-/// page and the earnings calendar always agree. Runs once per session;
-/// both pages watch it to trigger/refresh.
-final historySyncProvider = FutureProvider<BackfillResult?>((ref) async {
+// Provider invalidation discards a result but does not cancel its Future.
+// Keep the write pipeline serialized across different runs of the provider.
+final _historySyncQueueProvider = Provider((ref) => _HistorySyncQueue());
+
+class _HistorySyncQueue {
+  Future<void> _tail = Future<void>.value();
+
+  Future<BackfillResult?> run(Future<BackfillResult?> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+}
+
+/// Refreshes today's snapshot and rebuilds history when the ledger is dirty.
+/// The portfolio page and earnings calendar share this result.
+final historySyncProvider = FutureProvider<BackfillResult?>((ref) {
   final dao = ref.read(daoProvider);
-  // Load the A-share trading calendar (Dec rollover included) so snapshot /
-  // session decisions today use the authoritative holiday calendar.
-  ref.watch(tradingCalendarProvider);
-  // React to the dirty flag flipping: a startup auto-sync that merges
-  // source rows sets it AFTER this provider may already have computed a
-  // light pass — watching the flag rebuilds derived snapshots in-session.
-  ref.watch(historyDirtyFlagProvider);
+  final calendar = ref.watch(tradingCalendarProvider.future).onError(
+    (Object _, StackTrace _) {
+      // Keep the market session fallback if the calendar cannot be loaded.
+    },
+  );
+  var superseded = false;
+  ref.onDispose(() => superseded = true);
+  var readingLedger = false;
+  ref.listen(historyDirtyFlagProvider, (_, next) {
+    // A sync can change the ledger after a rebuild has already started.
+    // Changes before then are picked up when this run reads the flag below.
+    if (readingLedger && next.asData?.value == historyDirtySet) {
+      ref.invalidateSelf();
+    }
+  });
   final market = ref.read(marketServiceProvider);
   final backfill = ref.read(historyBackfillServiceProvider);
   final snapshots = ref.read(snapshotServiceProvider);
-  final dirty = await dao.getSetting(historySyncDirtyKey);
-  final firstRun = await dao.getSetting(historySyncV6Key) == null;
-  // Refresh quotes FIRST so the backfill prices today from fresh quotes:
-  // its today row then uses the exact same figures as the live dashboard.
-  // (A failed refresh does not abort — the backfill falls back to the
-  // cached quote / history series, and the fetch-failure abort below leaves
-  // any pre-existing today row alone.)
-  await market.refreshAll();
-  var result = await backfill.backfill(
-    forceRebuild: dirty == historyDirtySet || firstRun,
-  );
-  if (result.inputsChanged) {
-    result = await backfill.backfill(forceRebuild: true);
-  }
-  if (result.ok && firstRun) {
-    await dao.setSetting(historySyncV6Key, '1');
-  }
-  // Today is covered by the backfill itself, with replay rules identical to
-  // every earlier day (today priced at the refreshed live quote), so its
-  // cost basis is the SAME as yesterday's — the calendar and the per-product
-  // day panel cannot drift apart. Overwriting today afterwards with
-  // PortfolioCalculator (quantity × current costPrice) gave today a DIFFERENT
-  // cost basis than yesterday (the −863/−883 phantom: backfill cost 2,257,903
-  // on 10/1 vs live cost 2,258,766 on 10/2).
-  //
-  // Skipped when the run was aborted because a price history could not be
-  // fetched: in that state the quotes behind today's figures are not
-  // trustworthy either, and rewriting the day would overwrite whatever was
-  // already recorded with a stale derivation.
-  //
-  // SnapshotService remains the fallback ONLY when the backfill could not
-  // write today (web / history fetch unavailable).
-  if (!result.historyUnavailable && !result.wroteToday) {
-    await snapshots.ensureTodaySnapshot(force: true);
-  }
-  return result;
+  return ref.read(_historySyncQueueProvider).run(() async {
+    if (superseded) return null;
+    // Use fresh quotes and the loaded trading calendar in the same rebuild.
+    await market.refreshAll();
+    await calendar;
+    if (superseded) return null;
+    readingLedger = true;
+    final dirty = await dao.getSetting(historySyncDirtyKey);
+    final firstRun = await dao.getSetting(historySyncV6Key) == null;
+    if (superseded) return null;
+    var result = await backfill.backfill(
+      forceRebuild: dirty == historyDirtySet || firstRun,
+    );
+    if (!superseded && result.inputsChanged) {
+      result = await backfill.backfill(forceRebuild: true);
+    }
+    if (result.ok && firstRun) {
+      await dao.setSetting(historySyncV6Key, '1');
+    }
+    // Keep today's replayed cost basis when available. A failed attempt to
+    // rebuild history also leaves the existing snapshot intact.
+    if (!superseded && !result.historyUnavailable && !result.wroteToday) {
+      await snapshots.ensureTodaySnapshot(force: true);
+    }
+    return result;
+  });
 });
 
 /// Per-product monthly earnings engine (sold-out products included via

@@ -26,9 +26,9 @@ class PortfolioWelcome extends StatelessWidget {
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               '录入持仓后，可查看资产分布、净值趋势与每日收益。',
-              style: TextStyle(fontSize: 13, color: T.text2, height: 1.7),
+              style: TextStyle(fontSize: 13, color: context.palette.text2, height: 1.7),
             ),
             const SizedBox(height: 24),
             Wrap(
@@ -68,8 +68,8 @@ class PortfolioWelcome extends StatelessWidget {
             const SizedBox(height: 40),
             Container(
               decoration: BoxDecoration(
-                color: T.surface,
-                border: Border.all(color: T.border),
+                color: context.palette.surface,
+                border: Border.all(color: context.palette.border),
                 borderRadius: BorderRadius.circular(T.rCard),
               ),
               child: Column(
@@ -81,7 +81,7 @@ class PortfolioWelcome extends StatelessWidget {
                     '按银行、券商或平台归集资产',
                     '/accounts',
                   ),
-                  const Divider(height: 1, color: T.borderSoft),
+                  Divider(height: 1, color: context.palette.borderSoft),
                   _row(
                     context,
                     Icons.pie_chart_outline,
@@ -89,7 +89,7 @@ class PortfolioWelcome extends StatelessWidget {
                     '记录数量、成本与最新价格',
                     '/holdings',
                   ),
-                  const Divider(height: 1, color: T.borderSoft),
+                  Divider(height: 1, color: context.palette.borderSoft),
                   _row(
                     context,
                     Icons.receipt_long_outlined,
@@ -120,7 +120,7 @@ class PortfolioWelcome extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         child: Row(
           children: [
-            Icon(icon, size: 19, color: T.text2),
+            Icon(icon, size: 19, color: context.palette.text2),
             const SizedBox(width: 16),
             Expanded(
               child: Column(
@@ -136,9 +136,9 @@ class PortfolioWelcome extends StatelessWidget {
                   const SizedBox(height: 5),
                   Text(
                     description,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: T.text3,
+                      color: context.palette.text3,
                       height: 1.5,
                     ),
                   ),
@@ -146,7 +146,7 @@ class PortfolioWelcome extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            const Icon(Icons.chevron_right, size: 16, color: T.text3),
+            Icon(Icons.chevron_right, size: 16, color: context.palette.text3),
           ],
         ),
       ),

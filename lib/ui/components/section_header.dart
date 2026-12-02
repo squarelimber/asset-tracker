@@ -14,10 +14,10 @@ class SectionHeader extends StatelessWidget {
       Expanded(
         child: Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,
-            color: T.text1,
+            color: context.palette.text1,
           ),
         ),
       ),
@@ -48,7 +48,7 @@ class StickySectionHeader extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) => Container(
-    color: T.bg,
+    color: context.palette.bg,
     child: SectionHeader(label: label, trailing: trailing),
   );
 

@@ -101,7 +101,7 @@ class _KlinePageState extends State<KlinePage> {
                 const SizedBox(width: T.s2),
                 Text(
                   _symbol.toUpperCase(),
-                  style: T.mono(size: 11, color: T.text3),
+                  style: context.palette.mono(size: 11, color: context.palette.text3),
                 ),
                 const Spacer(),
                 IconButton(
@@ -158,15 +158,15 @@ class _KlinePageState extends State<KlinePage> {
                   children: [
                     Text(
                       '最近 K 线  ${Formats.num(latest.close)}',
-                      style: T.mono(size: 19, weight: FontWeight.w600),
+                      style: context.palette.mono(size: 19, weight: FontWeight.w600),
                     ),
                     const SizedBox(height: T.s1),
                     Text(
                       '数据截至 ${Formats.date(latest.date)} · 腾讯行情',
-                      style: T.label(),
+                      style: context.palette.label(),
                     ),
                     if (DateTime.now().difference(latest.date).inDays > 14)
-                      Text('行情已较长时间未更新，证券可能已停牌或退市。', style: T.label()),
+                      Text('行情已较长时间未更新，证券可能已停牌或退市。', style: context.palette.label()),
                     const SizedBox(height: T.s3),
                     KlineChart(bars: bars),
                   ],

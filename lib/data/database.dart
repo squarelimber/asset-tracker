@@ -22,7 +22,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 18;
+  int get schemaVersion => 19;
 
   static QueryExecutor _openConnection() {
     // Web requires explicit web options: sqlite3.wasm and drift_worker.js
@@ -190,6 +190,25 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 18) {
         await _addMissingColumn(m, snapshots, snapshots.profitAdjustment);
+      }
+      if (from < 19 && await _hasColumn(transactions, transactions.id)) {
+        final legacyUnique = await customSelect(
+          "SELECT 1 FROM pragma_index_list('transactions') WHERE origin = 'u' LIMIT 1",
+        ).getSingleOrNull();
+        if (legacyUnique == null) {
+          await _addMissingColumn(m, transactions, transactions.legacySyncKey);
+        } else {
+          // Remove the inline constraint that conflated same-time trades.
+          await m.alterTable(
+            TableMigration(
+              transactions,
+              newColumns: [
+                if (!await _hasColumn(transactions, transactions.legacySyncKey))
+                  transactions.legacySyncKey,
+              ],
+            ),
+          );
+        }
       }
     }),
   );

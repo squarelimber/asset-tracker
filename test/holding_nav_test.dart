@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:asset_tracker/app/providers.dart';
+import 'package:asset_tracker/core/formats.dart';
 import 'package:asset_tracker/core/nav_history.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
@@ -8,6 +9,7 @@ import 'package:asset_tracker/services/backup_service.dart';
 import 'package:asset_tracker/services/market/fund_nav_source.dart';
 import 'package:asset_tracker/sync/sync_format.dart';
 import 'package:asset_tracker/sync/sync_merge.dart';
+import 'package:asset_tracker/ui/pages/holdings/holding_dialogs.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_kline_page.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_nav_trend.dart';
 import 'package:drift/drift.dart' show Value;
@@ -179,10 +181,11 @@ void main() {
     addTearDown(db.close);
     final dao = AssetDao(db);
     final bank = await addHolding(dao, 'bank_wealth');
+    const previousNav = 1.101234567;
     await dao.recordManualNav(
       bank,
       DateTime.now().subtract(const Duration(days: 1)),
-      1.101,
+      previousNav,
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -200,6 +203,10 @@ void main() {
     expect(find.byType(LineChart), findsNothing);
     await tester.tap(find.text('补录净值'));
     await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      previousNav.toString(),
+    );
     await tester.enterText(find.byType(TextField), '1.1234');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -209,4 +216,92 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 350));
   });
+
+  testWidgets(
+    'manual NAV uses current price as a fallback and never prefills a past date from future records',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final id = await addHolding(dao, 'bank_wealth');
+      final today = DateUtils.dateOnly(DateTime.now());
+      DateTime daysAgo(int days) =>
+          DateTime(today.year, today.month, today.day - days);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(db)],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) {
+                  final holding = ref
+                      .watch(holdingsProvider)
+                      .valueOrNull
+                      ?.single;
+                  return FilledButton(
+                    onPressed: holding == null
+                        ? null
+                        : () => showUpdatePriceDialog(context, ref, holding),
+                    child: const Text('更新净值'),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      String input() =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+      Future<void> selectDate(DateTime previous, DateTime next) async {
+        await tester.tap(find.text(Formats.date(previous)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Switch to input'));
+        await tester.pumpAndSettle();
+        final field = find.descendant(
+          of: find.byType(DatePickerDialog),
+          matching: find.byType(TextField),
+        );
+        final labels = MaterialLocalizations.of(tester.element(field));
+        await tester.enterText(field, labels.formatCompactDate(next));
+        await tester.tap(find.text(labels.okButtonLabel));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.text('更新净值'));
+      await tester.pumpAndSettle();
+      expect(input(), '1.5');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(
+        decodeNavHistory((await dao.getHolding(id))!.manualNavHistory),
+        isEmpty,
+      );
+
+      await dao.recordManualNav(id, daysAgo(3), 1.23456789);
+      await dao.recordManualNav(id, today, 1.87654321);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更新净值'));
+      await tester.pumpAndSettle();
+      expect(input(), '1.87654321');
+      await selectDate(today, daysAgo(3));
+      expect(input(), '1.23456789');
+      await selectDate(daysAgo(3), daysAgo(2));
+      expect(input(), '1.23456789');
+      await selectDate(daysAgo(2), daysAgo(4));
+      expect(input(), isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      final record = (await dao.getHolding(id))!;
+      expect(record.latestPrice, 1.87654321);
+      expect(decodeNavHistory(record.manualNavHistory), {
+        todayKey(daysAgo(3)): 1.23456789,
+        todayKey(today): 1.87654321,
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 350));
+    },
+  );
 }

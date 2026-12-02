@@ -159,14 +159,14 @@ class _HoldingRow extends ConsumerWidget {
           ? StatusChip(closedHoldingLabel(h))
           : (h.archived ? const StatusChip('已归档') : null),
       dimmed: closed || h.archived,
-      leading: Icon(type.icon, size: 16, color: type.color),
+      leading: Icon(type.icon, size: 16, color: context.palette.dataColor(type.color)),
       subtitle: Text(
         type == AssetType.liability
             ? '负债 · 起始 ${Formats.date(h.purchaseDate ?? h.createdAt)}'
             : type.isAmountBased
             ? '持有 ${Formats.holdingDuration(h.purchaseDate ?? h.createdAt)}'
             : '${h.symbol ?? ''}  ${MarketSource.fromStorage(h.marketSource).label}',
-        style: T.label(size: 11, color: T.text3),
+        style: context.palette.label(size: 11, color: context.palette.text3),
       ),
       trailing: ConstrainedBox(
         constraints: BoxConstraints(
@@ -179,10 +179,10 @@ class _HoldingRow extends ConsumerWidget {
               fit: BoxFit.scaleDown,
               child: Text(
                 hide ? '****' : Formats.money(marketValue, h.currency),
-                style: T.mono(
+                style: context.palette.mono(
                   size: 13,
                   weight: FontWeight.w600,
-                  color: T.text1,
+                  color: context.palette.text1,
                 ),
               ),
             ),
@@ -255,7 +255,7 @@ class _TransactionRow extends ConsumerWidget {
             : isTransfer && sourceInAccount != targetInAccount
             ? (isIn ? '转入' : '转出')
             : type.label);
-    final color = neutralTransfer ? T.text2 : (isIn ? T.up : T.down);
+    final color = neutralTransfer ? context.palette.text2 : (isIn ? context.palette.up : context.palette.down);
     final hide = ref.watch(hideAmountsProvider);
     String? holdingName(int? id) {
       final holding = holdingsById[id];
@@ -306,10 +306,10 @@ class _TransactionRow extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: T.mono(size: 13, color: T.text1)),
+                Text(label, style: context.palette.mono(size: 13, color: context.palette.text1)),
                 Text(
                   contextParts.join(' · '),
-                  style: T.label(size: 11, color: T.text3),
+                  style: context.palette.label(size: 11, color: context.palette.text3),
                 ),
               ],
             ),
@@ -324,11 +324,11 @@ class _TransactionRow extends ConsumerWidget {
                 hide
                     ? '****'
                     : '${neutralTransfer ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
-                style: T.mono(size: 13, weight: FontWeight.w600, color: color),
+                style: context.palette.mono(size: 13, weight: FontWeight.w600, color: color),
               ),
             ),
           ),
-          const Icon(Icons.chevron_right, size: 18, color: T.text3),
+          Icon(Icons.chevron_right, size: 18, color: context.palette.text3),
           IconButton(
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.delete_outline, size: 18),
@@ -352,7 +352,7 @@ class _TransactionRow extends ConsumerWidget {
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: T.up),
+            style: FilledButton.styleFrom(backgroundColor: context.palette.up),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),
@@ -365,7 +365,7 @@ class _TransactionRow extends ConsumerWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(result.ok ? '已删除并回滚' : (result.message ?? '删除失败')),
-        backgroundColor: result.ok ? null : T.up,
+        backgroundColor: result.ok ? null : context.palette.errorFill,
       ),
     );
   }

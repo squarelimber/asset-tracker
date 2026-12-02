@@ -15,11 +15,11 @@ class StatusChip extends StatelessWidget {
       margin: const EdgeInsets.only(left: 6),
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
-        color: T.surface2,
+        color: context.palette.surface2,
         borderRadius: BorderRadius.circular(2),
-        border: Border.all(color: T.border),
+        border: Border.all(color: context.palette.border),
       ),
-      child: Text(label, style: T.label(size: 10, color: T.text2)),
+      child: Text(label, style: context.palette.label(size: 10, color: context.palette.text2)),
     );
   }
 }

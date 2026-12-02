@@ -26,12 +26,12 @@ class ErrorState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon ?? Icons.error_outline, size: 40, color: T.text3),
+            Icon(icon ?? Icons.error_outline, size: 40, color: context.palette.text3),
             const SizedBox(height: T.s3),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: T.text2, fontSize: 14),
+              style: TextStyle(color: context.palette.text2, fontSize: 14),
             ),
             if (onRetry != null) ...[
               const SizedBox(height: T.s4),

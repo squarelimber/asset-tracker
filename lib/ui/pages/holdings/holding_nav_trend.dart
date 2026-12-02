@@ -60,7 +60,7 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
     if (manual) {
       content = _series(decodeNavHistory(holding.manualNavHistory), range);
     } else if (!RegExp(r'^\d{6}$').hasMatch(code)) {
-      content = Text('填写 6 位基金代码后可查看历史净值。', style: T.label());
+      content = Text('填写 6 位基金代码后可查看历史净值。', style: context.palette.label());
     } else {
       content = ref
           .watch(fundNavHistoryProvider(code))
@@ -71,7 +71,7 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
             ),
             error: (_, _) => Row(
               children: [
-                Expanded(child: Text('净值走势加载失败', style: T.label())),
+                Expanded(child: Text('净值走势加载失败', style: context.palette.label())),
                 TextButton(
                   onPressed: () => ref.invalidate(fundNavHistoryProvider(code)),
                   child: const Text('重试'),
@@ -90,7 +90,7 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
               Expanded(
                 child: Text(
                   '单位净值走势',
-                  style: T.mono(size: 15, weight: FontWeight.w600),
+                  style: context.palette.mono(size: 15, weight: FontWeight.w600),
                 ),
               ),
               if (manual)
@@ -102,7 +102,7 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
                 ),
             ],
           ),
-          Text(source, style: T.label(color: T.text3)),
+          Text(source, style: context.palette.label(color: context.palette.text3)),
           const SizedBox(height: T.s2),
           Wrap(
             spacing: T.s1,
@@ -124,10 +124,11 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
   }
 
   Widget _series(DailyPriceHistory values, _Range range) {
+    final palette = context.palette;
     if (values.isEmpty) {
       return Text(
         hasManualNav(widget.holding) ? '暂无净值记录，可补录产品公布的历史净值。' : '暂无公开单位净值。',
-        style: T.label(),
+        style: context.palette.label(),
       );
     }
     final dates = values.keys.toList()..sort();
@@ -153,11 +154,11 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
       children: [
         Text(
           '${visible.last}  ${number(spots.last.y)}',
-          style: T.mono(size: 13, weight: FontWeight.w600),
+          style: context.palette.mono(size: 13, weight: FontWeight.w600),
         ),
         const SizedBox(height: T.s2),
         if (spots.length == 1)
-          Text('该区间有 1 条净值记录，积累两条后可查看走势。', style: T.label())
+          Text('该区间有 1 条净值记录，积累两条后可查看走势。', style: context.palette.label())
         else ...[
           SizedBox(
             height: 170,
@@ -179,14 +180,14 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
                       reservedSize: 52,
                       interval: (high - low + padding * 2) / 3,
                       getTitlesWidget: (value, _) =>
-                          Text(number(value), style: T.label(size: 10)),
+                          Text(number(value), style: palette.label(size: 10)),
                     ),
                   ),
                 ),
                 lineBarsData: [
                   LineChartBarData(
                     spots: spots,
-                    color: T.accent,
+                    color: palette.accent,
                     barWidth: 2,
                     dotData: FlDotData(show: hasManualNav(widget.holding)),
                   ),
@@ -195,11 +196,12 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
                   touchTooltipData: LineTouchTooltipData(
                     fitInsideHorizontally: true,
                     fitInsideVertically: true,
+                    getTooltipColor: (_) => palette.surface2,
                     getTooltipItems: (touched) => [
                       for (final spot in touched)
                         LineTooltipItem(
                           '${visible[spot.spotIndex]}\n${number(spot.y)}',
-                          const TextStyle(color: Colors.white, fontSize: 11),
+                          TextStyle(color: palette.text1, fontSize: 11),
                         ),
                     ],
                   ),
@@ -213,8 +215,8 @@ class _HoldingNavTrendState extends ConsumerState<HoldingNavTrend> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(visible.first, style: T.label()),
-                Text(visible.last, style: T.label()),
+                Text(visible.first, style: context.palette.label()),
+                Text(visible.last, style: context.palette.label()),
               ],
             ),
           ),

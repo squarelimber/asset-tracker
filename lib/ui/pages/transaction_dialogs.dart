@@ -267,7 +267,7 @@ Future<void> showHoldingTransactionDialog(
                           alignment: Alignment.centerLeft,
                           child: Text(
                             '预计落袋收益：${hidden ? '****' : sellProfitText(qtyCtrl, priceCtrl, holding)}',
-                            style: T.label(size: 12, color: T.text2),
+                            style: context.palette.label(size: 12, color: context.palette.text2),
                           ),
                         ),
                       ),
@@ -315,7 +315,7 @@ Future<void> showHoldingTransactionDialog(
                           : t == TransactionType.transferIn || t == TransactionType.transferOut;
                       if (!needsCounterparty) return const SizedBox.shrink();
                       if (dropdownHoldings.isEmpty && !canUseExternal) {
-                        return Text('暂无可用的同币种持仓', style: T.label(color: T.warning));
+                        return Text('暂无可用的同币种持仓', style: context.palette.label(color: context.palette.warning));
                       }
                       return Column(
                         mainAxisSize: MainAxisSize.min,
@@ -364,7 +364,7 @@ Future<void> showHoldingTransactionDialog(
                                         : t == TransactionType.sell && cashId.value == externalFunding
                                         ? '本次卖出仅减少产品份额，钱款不会进入应用内持仓。'
                                         : '',
-                                    style: T.label(size: 12, color: T.text2),
+                                    style: context.palette.label(size: 12, color: context.palette.text2),
                                   ),
                                 ),
                               ),
@@ -382,7 +382,7 @@ Future<void> showHoldingTransactionDialog(
                   ),
                   if (saveError != null) ...[
                     const SizedBox(height: 12),
-                    Text(saveError!, style: T.label(color: T.up)),
+                    Text(saveError!, style: context.palette.label(color: context.palette.up)),
                   ],
                 ],
               ),
@@ -755,7 +755,7 @@ Future<void> showAccountTransactionDialog(
                               alignment: Alignment.centerLeft,
                               child: Text(
                                 '从现金转到负债 = 还款；从负债转到现金 = 借款',
-                                style: T.label(size: 12, color: T.text2),
+                                style: context.palette.label(size: 12, color: context.palette.text2),
                               ),
                             ),
                           ],
@@ -784,7 +784,7 @@ Future<void> showAccountTransactionDialog(
                   ),
                   if (saveError != null) ...[
                     const SizedBox(height: 12),
-                    Text(saveError!, style: T.label(color: T.up)),
+                    Text(saveError!, style: context.palette.label(color: context.palette.up)),
                   ],
                 ],
               ),
@@ -830,7 +830,7 @@ Future<void> showAccountTransactionDialog(
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                         content: Text(
                             '转账币种不一致：「${src.name}」(${src.currency}) 与「${tgt.name}」(${tgt.currency})'),
-                        backgroundColor: T.up,
+                        backgroundColor: context.palette.errorFill,
                       ));
                     }
                     return;
@@ -842,7 +842,7 @@ Future<void> showAccountTransactionDialog(
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                           content: Text('「${src.name}」余额不足'
                               '（可用 ${hidden ? '****' : Formats.amount(src.quantity)}）'),
-                          backgroundColor: T.up,
+                          backgroundColor: context.palette.errorFill,
                         ));
                       }
                       return;

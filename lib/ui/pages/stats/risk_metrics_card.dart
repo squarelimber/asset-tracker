@@ -115,7 +115,7 @@ class RiskMetricsCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text('估算夏普比率', style: T.label(size: 12))),
+              Expanded(child: Text('估算夏普比率', style: context.palette.label(size: 12))),
               TextButton.icon(
                 onPressed: rate.hasValue
                     ? () => showDialog<void>(
@@ -153,17 +153,17 @@ class RiskMetricsCard extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: T.s3),
-          if (period != null) Text(period, style: T.label()),
+          if (period != null) Text(period, style: context.palette.label()),
           if (sample?.interruptionReason case final reason?)
             Text(
               sample!.interruptedDate == null
                   ? reason
                   : '最近中断 ${sample.interruptedDate} · $reason',
-              style: T.label(color: T.text3),
+              style: context.palette.label(color: context.palette.text3),
             ),
           if (reason != null) ...[
             const SizedBox(height: T.s2),
-            Text(reason, style: T.label(color: T.warning)),
+            Text(reason, style: context.palette.label(color: context.palette.warning)),
           ],
           if (failed)
             TextButton(
@@ -182,10 +182,10 @@ class RiskMetricsCard extends ConsumerWidget {
             ),
           const SizedBox(height: T.s2),
           if (sample?.usesSnapshotPrincipal == true)
-            Text('部分旧流水本金按已存快照成本核对，结果沿用历史估算口径。', style: T.label()),
+            Text('部分旧流水本金按已存快照成本核对，结果沿用历史估算口径。', style: context.palette.label()),
           Text(
             '使用最近可用的连续区间，最多 365 个自然日，按 365 天年化。快照本金按流水回放，可能与手动录入的持仓成本不同。可核对的交易日参与计算；本金进出按期末发生估算，缺少快照、流水待重建或本金变化无法核对时中断。手动平滑和历史汇率近似可能影响结果。',
-            style: T.label(),
+            style: context.palette.label(),
           ),
         ],
       ),
@@ -202,9 +202,9 @@ class _Metric extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(label, style: T.label()),
+      Text(label, style: context.palette.label()),
       const SizedBox(height: T.s1),
-      Text(value, style: T.mono(size: 20, weight: FontWeight.w600)),
+      Text(value, style: context.palette.mono(size: 20, weight: FontWeight.w600)),
     ],
   );
 }

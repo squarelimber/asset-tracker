@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/app/theme.dart';
+import 'package:asset_tracker/core/ui_prefs.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/services/market/global_quote_source.dart';
@@ -236,7 +237,12 @@ List<Override> _overrides(AppDatabase db) => [
   productEarningsReportProvider.overrideWith((ref, year) async => const ProductEarningsReport([])),
 ];
 
-void _smokePage(String name, Widget Function() build, {required Size size}) {
+void _smokePage(
+  String name,
+  Widget Function() build, {
+  required Size size,
+  AppColorPreset preset = AppColorPreset.graphite,
+}) {
   testWidgets('$name @ ${size.width}x${size.height}', (tester) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -247,7 +253,7 @@ void _smokePage(String name, Widget Function() build, {required Size size}) {
     await tester.pumpWidget(
       ProviderScope(
         overrides: _overrides(seed.db),
-        child: MaterialApp(theme: AppTheme.dark(), home: build()),
+        child: MaterialApp(theme: AppTheme.forPreset(preset), home: build()),
       ),
     );
     // Let stream/future providers settle (fixed pumps, not pumpAndSettle,
@@ -295,6 +301,17 @@ void main() {
       );
     });
   }
+
+  group('smoke light theme', () {
+    _smokePage('PortfolioPage', () => const PortfolioPage(),
+        size: phone, preset: AppColorPreset.light);
+    _smokePage('HoldingsPage', () => const HoldingsPage(),
+        size: phone, preset: AppColorPreset.light);
+    _smokePage('StatsPage', () => const StatsPage(),
+        size: phone, preset: AppColorPreset.light);
+    _smokePage('EarningsCalendarPage', () => const EarningsCalendarPage(),
+        size: phone, preset: AppColorPreset.light);
+  });
 
   group('smoke detail', () {
     testWidgets('AccountDetailPage @ phone', (tester) async {

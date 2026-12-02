@@ -13,11 +13,11 @@ class SessionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color, active) = switch (session) {
-      MarketSession.open => ('交易中', T.accent, true),
-      MarketSession.lunch => ('午休', T.text2, false),
-      MarketSession.preOpen => ('未开盘', T.text2, false),
-      MarketSession.closed => ('已收盘', T.text2, false),
-      MarketSession.weekend => ('休市', T.text3, false),
+      MarketSession.open => ('交易中', context.palette.accent, true),
+      MarketSession.lunch => ('午休', context.palette.text2, false),
+      MarketSession.preOpen => ('未开盘', context.palette.text2, false),
+      MarketSession.closed => ('已收盘', context.palette.text2, false),
+      MarketSession.weekend => ('休市', context.palette.text3, false),
     };
     return Tooltip(
       message: 'A 股交易时段（北京时间，含节假日）',

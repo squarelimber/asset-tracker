@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/formats.dart';
+import '../../../core/history_sync.dart';
 import '../../../data/asset_dao.dart';
 import '../../../domain/holding_kline.dart';
 import '../../../domain/portfolio_intraday.dart';
@@ -11,16 +12,21 @@ import '../../../services/market/kline_source.dart';
 import '../../../services/market/market_data_source.dart';
 import '../../../services/market/market_service.dart';
 
-const _sampleKey = 'portfolio_intraday_samples';
-
 final portfolioMinuteSourceProvider = Provider.autoDispose<KlineSource>((ref) {
   final source = KlineSource();
   ref.onDispose(source.close);
   return source;
 });
 
+final _portfolioLedgerRevisionProvider = StreamProvider.autoDispose<String?>(
+  (ref) => ref.watch(daoProvider).watchSetting(ledgerRestoreRevisionKey),
+);
+
 final portfolioIntradayHistoryProvider = FutureProvider.autoDispose
     .family<PortfolioIntradayHistory, String>((ref, day) async {
+      ref.watch(
+        _portfolioLedgerRevisionProvider.select((state) => state.valueOrNull),
+      );
       final dao = ref.watch(daoProvider);
       final market = ref.watch(marketServiceProvider);
       final source = ref.watch(portfolioMinuteSourceProvider);
@@ -88,7 +94,7 @@ final portfolioIntradayProvider = StreamProvider.autoDispose
     .family<List<PortfolioSample>, String>((ref, day) {
       return ref
           .watch(daoProvider)
-          .watchSetting(_sampleKey)
+          .watchSetting(portfolioIntradaySamplesKey)
           .map((raw) => _readSamples(raw, day));
     });
 
@@ -100,16 +106,18 @@ Future<void> recordPortfolioSample(
   final marketTime = chinaMarketTime(now);
   final day = todayKey(marketTime);
   final previous = todayKey(marketTime.subtract(const Duration(days: 1)));
-  final (baseline, holdings, transactions) = await dao.transaction(
-    () async => (
-      await dao.getSnapshot(previous, 'CNY'),
-      await dao.getHoldings(),
-      [
-        for (final t in await dao.getTransactions())
-          if (todayKey(t.occurredAt.toLocal()).compareTo(previous) > 0) t,
-      ],
-    ),
-  );
+  final (baseline, holdings, transactions, restoreRevision) = await dao
+      .transaction(
+        () async => (
+          await dao.getSnapshot(previous, 'CNY'),
+          await dao.getHoldings(),
+          [
+            for (final t in await dao.getTransactions())
+              if (todayKey(t.occurredAt.toLocal()).compareTo(previous) > 0) t,
+          ],
+          await dao.getSetting(ledgerRestoreRevisionKey),
+        ),
+      );
   if (baseline == null) return;
   final rates = await market.loadCnyRates([
     ...{
@@ -129,14 +137,20 @@ Future<void> recordPortfolioSample(
   if (profit == null) return;
   final minute = (marketTime.hour * 60 + marketTime.minute).clamp(570, 900);
   await dao.transaction(() async {
+    if (await dao.getSetting(ledgerRestoreRevisionKey) != restoreRevision) {
+      return;
+    }
     final points = {
-      for (final point in _readSamples(await dao.getSetting(_sampleKey), day))
+      for (final point in _readSamples(
+        await dao.getSetting(portfolioIntradaySamplesKey),
+        day,
+      ))
         point.minute: point.profit,
       minute: profit,
     };
     final minutes = points.keys.toList()..sort();
     await dao.setSetting(
-      _sampleKey,
+      portfolioIntradaySamplesKey,
       jsonEncode({
         'day': day,
         'points': [

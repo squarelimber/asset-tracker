@@ -242,7 +242,7 @@ class _PEBody extends StatelessWidget {
                 child: Center(
                   child: Text(
                     isYearView ? '$year年' : '$year年$month月',
-                    style: T.mono(size: 15, weight: FontWeight.w600),
+                    style: context.palette.mono(size: 15, weight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -300,7 +300,7 @@ class _PEBody extends StatelessWidget {
                   TextButton(
                     onPressed: () => onOrderChanged(value),
                     style: TextButton.styleFrom(
-                      foregroundColor: order == value ? T.accent : T.text2,
+                      foregroundColor: order == value ? context.palette.accent : context.palette.text2,
                     ),
                     child: Text(value == _PEOrder.rate ? '按收益率' : '按收益金额'),
                   ),
@@ -310,7 +310,7 @@ class _PEBody extends StatelessWidget {
             ListTile(
               dense: true,
               contentPadding: const EdgeInsets.symmetric(horizontal: T.s2),
-              leading: const Icon(Icons.info_outline, color: T.warning),
+              leading: Icon(Icons.info_outline, color: context.palette.warning),
               title: Text(
                 isYearView
                     ? '${affected.length} 个月待核对 · 汇总仅计已核对月份'
@@ -351,7 +351,7 @@ class _PEBody extends StatelessWidget {
                     ),
                   )
                 : affected.contains(month)
-                ? Center(child: Text('核对后可查看本月产品收益', style: T.label()))
+                ? Center(child: Text('核对后可查看本月产品收益', style: context.palette.label()))
                 : RefreshIndicator(
                     onRefresh: () async => onRefresh(),
                     child: SingleChildScrollView(
@@ -365,7 +365,7 @@ class _PEBody extends StatelessWidget {
                   ),
           ),
           const SizedBox(height: T.s3),
-          Text('收益按历史快照中的市值减成本的变化计算，已剔除本金进出影响。清仓月份仍可查看产品收益。', style: T.label()),
+          Text('收益按历史快照中的市值减成本的变化计算，已剔除本金进出影响。清仓月份仍可查看产品收益。', style: context.palette.label()),
         ],
       ),
     );
@@ -443,9 +443,9 @@ class _YearMatrixState extends State<_YearMatrix> {
             SizedBox(
               width: nameWidth,
               height: _headerHeight,
-              child: Center(child: Text('产品', style: T.label())),
+              child: Center(child: Text('产品', style: context.palette.label())),
             ),
-            Container(width: 1, height: _headerHeight, color: T.border),
+            Container(width: 1, height: _headerHeight, color: context.palette.border),
             Expanded(
               child: ClipRect(
                 child: AnimatedBuilder(
@@ -467,7 +467,7 @@ class _YearMatrixState extends State<_YearMatrix> {
                               bottom: 0,
                               width: colWidth,
                               child: Center(
-                                child: Text('${months[i]}月', style: T.label()),
+                                child: Text('${months[i]}月', style: context.palette.label()),
                               ),
                             ),
                           Positioned(
@@ -478,10 +478,10 @@ class _YearMatrixState extends State<_YearMatrix> {
                             child: Center(
                               child: Text(
                                 '全年',
-                                style: T.mono(
+                                style: context.palette.mono(
                                   size: 11,
                                   weight: FontWeight.w600,
-                                  color: T.text2,
+                                  color: context.palette.text2,
                                 ),
                               ),
                             ),
@@ -516,18 +516,18 @@ class _YearMatrixState extends State<_YearMatrix> {
                               row.p.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
-                                color: T.text1,
+                                color: context.palette.text1,
                               ),
                             ),
                           ),
                           if (row.p.closed) const _ClosedBadge(),
                           if (row.p.holdingIds.isNotEmpty)
-                            const Icon(
+                            Icon(
                               Icons.chevron_right,
                               size: 14,
-                              color: T.text3,
+                              color: context.palette.text3,
                             ),
                         ],
                       ),
@@ -552,7 +552,7 @@ class _YearMatrixState extends State<_YearMatrix> {
                         child: Center(
                           child: Text(
                             '待核对',
-                            style: T.label(size: 9, color: T.warning),
+                            style: context.palette.label(size: 9, color: context.palette.warning),
                           ),
                         ),
                       )
@@ -596,7 +596,7 @@ class _YearMatrixState extends State<_YearMatrix> {
               ),
             ),
             SliverToBoxAdapter(
-              child: SizedBox(height: 1, child: Container(color: T.border)),
+              child: SizedBox(height: 1, child: Container(color: context.palette.border)),
             ),
             SliverToBoxAdapter(
               child: SizedBox(
@@ -607,7 +607,7 @@ class _YearMatrixState extends State<_YearMatrix> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     nameColumn,
-                    Container(width: 1, color: T.border),
+                    Container(width: 1, color: context.palette.border),
                     Expanded(
                       child: SingleChildScrollView(
                         controller: _hCtrl,
@@ -693,9 +693,9 @@ class _MatrixCell extends ConsumerWidget {
     final profit = agg?.profit ?? 0;
     final hasProfit = hasData && profit != 0;
     final bg = hasRate
-        ? T.heat(rate, -0.10, 0.10)
-        : (hasData ? T.surface2 : T.surface);
-    final fg = hasRate && rate != 0 ? T.text1 : T.text3;
+        ? context.palette.heat(rate, -0.10, 0.10)
+        : (hasData ? context.palette.surface2 : context.palette.surface);
+    final fg = hasRate && rate != 0 ? context.palette.text1 : context.palette.text3;
     return Padding(
       padding: const EdgeInsets.all(T.s1),
       child: InkWell(
@@ -705,7 +705,7 @@ class _MatrixCell extends ConsumerWidget {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(T.rInput),
-            border: isBest ? Border.all(color: T.accent, width: 1.6) : null,
+            border: isBest ? Border.all(color: context.palette.accent, width: 1.6) : null,
           ),
           child: Stack(
             children: [
@@ -721,7 +721,7 @@ class _MatrixCell extends ConsumerWidget {
                             : '0',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: T.mono(
+                        style: context.palette.mono(
                           size: 10,
                           weight: FontWeight.w600,
                           color: fg,
@@ -732,8 +732,8 @@ class _MatrixCell extends ConsumerWidget {
                         height: 8,
                         decoration: BoxDecoration(
                           color: hasRate
-                              ? (rate >= 0 ? T.up : T.down)
-                              : T.text3,
+                              ? (rate >= 0 ? context.palette.up : context.palette.down)
+                              : context.palette.text3,
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -766,7 +766,7 @@ class _YearlyCell extends ConsumerWidget {
       padding: const EdgeInsets.all(T.s1),
       child: Container(
         decoration: BoxDecoration(
-          color: T.surface2,
+          color: context.palette.surface2,
           borderRadius: BorderRadius.circular(T.rInput),
         ),
         child: Column(
@@ -775,17 +775,17 @@ class _YearlyCell extends ConsumerWidget {
             Text(
               hasRate ? '${rate! >= 0 ? '+' : ''}${Formats.pct1(rate!)}' : '--',
               maxLines: 1,
-              style: T.mono(
+              style: context.palette.mono(
                 size: 11,
                 weight: FontWeight.w700,
-                color: hasRate ? T.changeColor(rate!) : T.text3,
+                color: hasRate ? context.palette.changeColor(rate!) : context.palette.text3,
               ),
             ),
             Text(
               hide ? '****' : Formats.amountCompact(profit),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: T.mono(size: 10, color: T.text3),
+              style: context.palette.mono(size: 10, color: context.palette.text3),
             ),
           ],
         ),
@@ -808,13 +808,13 @@ class _ClosedBadge extends StatelessWidget {
         vertical: compact ? 1 : 2,
       ),
       decoration: BoxDecoration(
-        color: T.surface2,
+        color: context.palette.surface2,
         borderRadius: BorderRadius.circular(T.rInput),
-        border: Border.all(color: T.border),
+        border: Border.all(color: context.palette.border),
       ),
       child: Text(
         compact ? '清' : '清仓',
-        style: TextStyle(fontSize: compact ? 8 : 9, color: T.text2),
+        style: TextStyle(fontSize: compact ? 8 : 9, color: context.palette.text2),
       ),
     );
   }
@@ -835,11 +835,11 @@ class _MonthList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hide = ref.watch(hideAmountsProvider);
     if (rows.isEmpty) {
-      return const TerminalCard(
+      return TerminalCard(
         child: Center(
           child: Padding(
             padding: EdgeInsets.all(T.s4),
-            child: Text('本月暂无数据', style: TextStyle(color: T.text3)),
+            child: Text('本月暂无数据', style: TextStyle(color: context.palette.text3)),
           ),
         ),
       );
@@ -869,9 +869,9 @@ class _MonthList extends ConsumerWidget {
                               row.p.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14,
-                                color: T.text1,
+                                color: context.palette.text1,
                               ),
                             ),
                           ),
@@ -883,12 +883,12 @@ class _MonthList extends ConsumerWidget {
                         row.m.rate == null
                             ? '收益率 --'
                             : '收益率 ${row.m.rate! >= 0 ? '+' : ''}${Formats.pct(row.m.rate!)}',
-                        style: T.mono(
+                        style: context.palette.mono(
                           size: 12,
                           weight: FontWeight.w600,
                           color: row.m.rate == null
-                              ? T.text3
-                              : T.changeColor(row.m.rate!),
+                              ? context.palette.text3
+                              : context.palette.changeColor(row.m.rate!),
                         ),
                       ),
                       const SizedBox(height: T.s1),
@@ -896,19 +896,19 @@ class _MonthList extends ConsumerWidget {
                         hide
                             ? '收益 ****'
                             : '收益 ${Formats.signedAmount(row.m.profit)}',
-                        style: T.mono(size: 11, color: T.text2),
+                        style: context.palette.mono(size: 11, color: context.palette.text2),
                       ),
                     ],
                   ),
                 ),
                 Sparkline(
                   values: row.m.dailyProfits,
-                  color: T.changeColor(row.m.profit),
+                  color: context.palette.changeColor(row.m.profit),
                   width: 84,
                   height: 36,
                 ),
                 if (row.p.holdingIds.isNotEmpty)
-                  const Icon(Icons.chevron_right, size: 18, color: T.text3),
+                  Icon(Icons.chevron_right, size: 18, color: context.palette.text3),
               ],
             ),
           ),

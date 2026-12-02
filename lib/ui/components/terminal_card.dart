@@ -21,11 +21,11 @@ class TerminalCard extends StatelessWidget {
     return Padding(
       padding: margin,
       child: Material(
-        color: T.surface,
+        color: context.palette.surface,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(T.rCard),
-          side: const BorderSide(color: T.border),
+          side: BorderSide(color: context.palette.border),
         ),
         child: onTap == null
             ? Padding(padding: padding, child: child)

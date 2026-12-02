@@ -196,7 +196,7 @@ class _CalendarBody extends StatelessWidget {
             if (isYearView) ...[
               _YearSummary(year: yearSummary!),
               const SizedBox(height: T.s2),
-              _navRow('$year年'),
+              _navRow(context, '$year年'),
               const SizedBox(height: T.s2),
               _YearGrid(
                 year: year,
@@ -206,13 +206,13 @@ class _CalendarBody extends StatelessWidget {
             ] else ...[
               _MonthSummary(month: monthSummary),
               const SizedBox(height: T.s2),
-              _navRow('$year年$month月'),
+              _navRow(context, '$year年$month月'),
               const SizedBox(height: T.s2),
               Row(
                 children: [
                   for (final w in _weekdays)
                     Expanded(
-                      child: Center(child: Text(w, style: T.label())),
+                      child: Center(child: Text(w, style: context.palette.label())),
                     ),
                 ],
               ),
@@ -231,14 +231,14 @@ class _CalendarBody extends StatelessWidget {
               ],
             ],
             const SizedBox(height: T.s3),
-            Text('收益按连续每日快照计算。标记「缺」的日期可查看两次快照之间的区间收益。', style: T.label()),
+            Text('收益按连续每日快照计算。标记「缺」的日期可查看两次快照之间的区间收益。', style: context.palette.label()),
           ],
         ),
       ),
     );
   }
 
-  Widget _navRow(String label) {
+  Widget _navRow(BuildContext context, String label) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -248,7 +248,7 @@ class _CalendarBody extends StatelessWidget {
           child: Center(
             child: Text(
               label,
-              style: T.mono(size: 14, weight: FontWeight.w600),
+              style: context.palette.mono(size: 14, weight: FontWeight.w600),
             ),
           ),
         ),
@@ -338,16 +338,16 @@ class _DayCell extends ConsumerWidget {
       max: maxProfit,
       height: 44,
       onTap: onTap,
-      borderColor: selected ? T.accent : null,
+      borderColor: selected ? context.palette.accent : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             '$day',
-            style: T.mono(
+            style: context.palette.mono(
               size: 11,
               weight: isToday ? FontWeight.w700 : FontWeight.w400,
-              color: hasEarning ? T.text1 : (isToday ? T.accent : T.text2),
+              color: hasEarning ? context.palette.text1 : (isToday ? context.palette.accent : context.palette.text2),
             ),
           ),
           const SizedBox(height: T.s1),
@@ -363,9 +363,9 @@ class _DayCell extends ConsumerWidget {
                 : '0',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: T.mono(
+            style: context.palette.mono(
               size: 10,
-              color: hasEarning ? T.text1 : T.text3,
+              color: hasEarning ? context.palette.text1 : context.palette.text3,
             ),
           ),
         ],
@@ -396,7 +396,7 @@ class _MonthSummary extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('本月收益', style: T.label()),
+                Text('本月收益', style: context.palette.label()),
                 const SizedBox(height: T.s1),
                 Text(
                   month.hasUnallocatedProfit
@@ -408,14 +408,14 @@ class _MonthSummary extends ConsumerWidget {
                       : '${month.total >= 0 ? '+' : ''}${Formats.amount(month.total)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: T.mono(
+                  style: context.palette.mono(
                     size: 22,
                     weight: FontWeight.w700,
                     color: month.hasUnallocatedProfit
-                        ? T.warning
+                        ? context.palette.warning
                         : hasEarning
-                        ? T.changeColor(month.total)
-                        : T.text3,
+                        ? context.palette.changeColor(month.total)
+                        : context.palette.text3,
                   ),
                 ),
               ],
@@ -424,14 +424,14 @@ class _MonthSummary extends ConsumerWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text('月收益率', style: T.label()),
+              Text('月收益率', style: context.palette.label()),
               const SizedBox(height: T.s1),
               Text(
                 rate == null ? '--' : Formats.pct(rate),
-                style: T.mono(
+                style: context.palette.mono(
                   size: 18,
                   weight: FontWeight.w700,
-                  color: rate == null ? T.text3 : T.changeColor(rate),
+                  color: rate == null ? context.palette.text3 : context.palette.changeColor(rate),
                 ),
               ),
             ],
@@ -459,7 +459,7 @@ class _YearSummary extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('本年收益', style: T.label()),
+                Text('本年收益', style: context.palette.label()),
                 const SizedBox(height: T.s1),
                 Text(
                   year.hasUnallocatedProfit
@@ -471,14 +471,14 @@ class _YearSummary extends ConsumerWidget {
                       : '${year.total >= 0 ? '+' : ''}${Formats.amount(year.total)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: T.mono(
+                  style: context.palette.mono(
                     size: 22,
                     weight: FontWeight.w700,
                     color: year.hasUnallocatedProfit
-                        ? T.warning
+                        ? context.palette.warning
                         : hasEarning
-                        ? T.changeColor(year.total)
-                        : T.text3,
+                        ? context.palette.changeColor(year.total)
+                        : context.palette.text3,
                   ),
                 ),
               ],
@@ -487,14 +487,14 @@ class _YearSummary extends ConsumerWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text('年收益率', style: T.label()),
+              Text('年收益率', style: context.palette.label()),
               const SizedBox(height: T.s1),
               Text(
                 rate == null ? '--' : Formats.pct(rate),
-                style: T.mono(
+                style: context.palette.mono(
                   size: 18,
                   weight: FontWeight.w700,
-                  color: rate == null ? T.text3 : T.changeColor(rate),
+                  color: rate == null ? context.palette.text3 : context.palette.changeColor(rate),
                 ),
               ),
             ],
@@ -595,7 +595,7 @@ class _MonthTile extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: T.label()),
+          Text(label, style: context.palette.label()),
           const SizedBox(height: T.s1),
           Text(
             month.hasUnallocatedProfit
@@ -609,10 +609,10 @@ class _MonthTile extends ConsumerWidget {
                 : '0',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: T.mono(
+            style: context.palette.mono(
               size: 12,
               weight: FontWeight.w600,
-              color: hasEarning ? T.changeColor(month.total) : T.text3,
+              color: hasEarning ? context.palette.changeColor(month.total) : context.palette.text3,
             ),
           ),
           const SizedBox(height: T.s2),
@@ -621,9 +621,9 @@ class _MonthTile extends ConsumerWidget {
             child: LinearProgressIndicator(
               value: frac,
               minHeight: T.s1,
-              backgroundColor: T.surface2,
+              backgroundColor: context.palette.surface2,
               valueColor: AlwaysStoppedAnimation(
-                hasEarning ? T.changeColor(month.total) : T.text3,
+                hasEarning ? context.palette.changeColor(month.total) : context.palette.text3,
               ),
             ),
           ),

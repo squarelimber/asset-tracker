@@ -151,7 +151,7 @@ class _TableHeaderDelegate extends SliverPersistentHeaderDelegate {
         ? [HoldingsTable._cols.first, HoldingsTable._cols[5]]
         : HoldingsTable._cols;
     return Container(
-      color: T.surface2,
+      color: context.palette.surface2,
       padding: const EdgeInsets.symmetric(horizontal: T.s3),
       child: Row(
         children: [
@@ -207,7 +207,7 @@ class _HeaderCell extends StatelessWidget {
           ? (ascending ? Icons.arrow_upward : Icons.arrow_downward)
           : Icons.unfold_more,
       size: 12,
-      color: active ? T.accent : T.text3,
+      color: active ? context.palette.accent : context.palette.text3,
     );
     final cell = Material(
       color: Colors.transparent,
@@ -223,7 +223,7 @@ class _HeaderCell extends StatelessWidget {
                 child: Text(
                   label,
                   overflow: TextOverflow.ellipsis,
-                  style: T.label(size: 11, color: active ? T.text1 : T.text2),
+                  style: context.palette.label(size: 11, color: active ? context.palette.text1 : context.palette.text2),
                 ),
               ),
               if (isLeft && onTap != null) arrow,
@@ -293,10 +293,10 @@ class _TableRow extends ConsumerWidget {
         ? realized / invested
         : null;
     final hide = ref.watch(hideAmountsProvider);
-    final dash = Text('--', style: T.mono(size: 13, color: T.text3));
+    final dash = Text('--', style: context.palette.mono(size: 13, color: context.palette.text3));
     final menu = onHoldingMenu;
     final row = Material(
-      color: alternate ? T.surface : T.bg,
+      color: alternate ? context.palette.surface : context.palette.bg,
       child: InkWell(
         onTap: () => onHoldingTap(h),
         onSecondaryTapUp: menu == null
@@ -304,8 +304,8 @@ class _TableRow extends ConsumerWidget {
             : (details) => menu(h, details.globalPosition),
         child: Container(
           height: 48,
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: T.borderSoft, width: 1)),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: context.palette.borderSoft, width: 1)),
           ),
           padding: const EdgeInsets.symmetric(horizontal: T.s3),
           child: Row(
@@ -314,7 +314,7 @@ class _TableRow extends ConsumerWidget {
                 flex: 3,
                 child: Row(
                   children: [
-                    Icon(type.icon, size: 14, color: type.color),
+                    Icon(type.icon, size: 14, color: context.palette.dataColor(type.color)),
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
@@ -323,7 +323,7 @@ class _TableRow extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 13,
-                          color: closed || h.archived ? T.text3 : T.text1,
+                          color: closed || h.archived ? context.palette.text3 : context.palette.text1,
                         ),
                       ),
                     ),
@@ -341,7 +341,7 @@ class _TableRow extends ConsumerWidget {
                       h.symbol ?? '--',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: T.mono(size: 12, color: T.text3),
+                      style: context.palette.mono(size: 12, color: context.palette.text3),
                     ),
                   ),
                 ),
@@ -353,7 +353,7 @@ class _TableRow extends ConsumerWidget {
                         ? dash
                         : Text(
                             hide ? '****' : Formats.smartNum(h.quantity),
-                            style: T.mono(size: 13, color: T.text1),
+                            style: context.palette.mono(size: 13, color: context.palette.text1),
                           ),
                   ),
                 ),
@@ -365,7 +365,7 @@ class _TableRow extends ConsumerWidget {
                         ? dash
                         : Text(
                             hide ? '****' : Formats.smartNum(h.costPrice),
-                            style: T.mono(size: 13, color: T.text1),
+                            style: context.palette.mono(size: 13, color: context.palette.text1),
                           ),
                   ),
                 ),
@@ -377,7 +377,7 @@ class _TableRow extends ConsumerWidget {
                         ? dash
                         : Text(
                             Formats.smartNum(h.latestPrice),
-                            style: T.mono(size: 13, color: T.text1),
+                            style: context.palette.mono(size: 13, color: context.palette.text1),
                           ),
                   ),
                 ),
@@ -390,7 +390,7 @@ class _TableRow extends ConsumerWidget {
                     hide ? '****' : Formats.money(marketValue, h.currency),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: T.mono(size: 13),
+                    style: context.palette.mono(size: 13),
                   ),
                 ),
               ),
@@ -402,7 +402,7 @@ class _TableRow extends ConsumerWidget {
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: closed && isAmount
-                          ? Text('已结清', style: T.mono(size: 12, color: T.text3))
+                          ? Text('已结清', style: context.palette.mono(size: 12, color: context.palette.text3))
                           : closed
                           ? Row(
                               mainAxisSize: MainAxisSize.min,
@@ -417,16 +417,16 @@ class _TableRow extends ConsumerWidget {
                                   const SizedBox(width: 6),
                                   Text(
                                     '(${Formats.pct(realizedPct)})',
-                                    style: T.mono(
+                                    style: context.palette.mono(
                                       size: 12,
-                                      color: T.changeColor(realized),
+                                      color: context.palette.changeColor(realized),
                                     ),
                                   ),
                                 ],
                                 const SizedBox(width: 8),
                                 Text(
                                   '已实现',
-                                  style: T.mono(size: 10, color: T.text3),
+                                  style: context.palette.mono(size: 10, color: context.palette.text3),
                                 ),
                               ],
                             )
@@ -442,9 +442,9 @@ class _TableRow extends ConsumerWidget {
                                 const SizedBox(width: 6),
                                 Text(
                                   '(${Formats.pct(profitPct)})',
-                                  style: T.mono(
+                                  style: context.palette.mono(
                                     size: 12,
-                                    color: T.changeColor(profit),
+                                    color: context.palette.changeColor(profit),
                                   ),
                                 ),
                               ],

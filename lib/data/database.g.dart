@@ -1812,6 +1812,17 @@ class $TransactionsTable extends Transactions
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _legacySyncKeyMeta = const VerificationMeta(
+    'legacySyncKey',
+  );
+  @override
+  late final GeneratedColumn<String> legacySyncKey = GeneratedColumn<String>(
+    'legacy_sync_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _ledgerUpdatedAtMeta = const VerificationMeta(
     'ledgerUpdatedAt',
   );
@@ -1857,6 +1868,7 @@ class $TransactionsTable extends Transactions
     redemptionGroup,
     opensHolding,
     recordedAtMicros,
+    legacySyncKey,
     ledgerUpdatedAt,
     updatedAt,
   ];
@@ -2015,6 +2027,15 @@ class $TransactionsTable extends Transactions
         ),
       );
     }
+    if (data.containsKey('legacy_sync_key')) {
+      context.handle(
+        _legacySyncKeyMeta,
+        legacySyncKey.isAcceptableOrUnknown(
+          data['legacy_sync_key']!,
+          _legacySyncKeyMeta,
+        ),
+      );
+    }
     if (data.containsKey('ledger_updated_at')) {
       context.handle(
         _ledgerUpdatedAtMeta,
@@ -2035,10 +2056,6 @@ class $TransactionsTable extends Transactions
 
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
-  @override
-  List<Set<GeneratedColumn>> get uniqueKeys => [
-    {accountId, holdingId, type, occurredAt, amount},
-  ];
   @override
   TransactionRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
@@ -2119,6 +2136,10 @@ class $TransactionsTable extends Transactions
         DriftSqlType.int,
         data['${effectivePrefix}recorded_at_micros'],
       ),
+      legacySyncKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}legacy_sync_key'],
+      ),
       ledgerUpdatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}ledger_updated_at'],
@@ -2196,6 +2217,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
   /// Entry order independent of the editable date and randomized row ID.
   final int? recordedAtMicros;
 
+  /// Original identity for a legacy transaction whose editable fields changed.
+  final String? legacySyncKey;
+
   /// Actual ledger edit time when a restore gave the row a newer sync version.
   final DateTime? ledgerUpdatedAt;
   final DateTime updatedAt;
@@ -2219,6 +2243,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     this.redemptionGroup,
     this.opensHolding,
     this.recordedAtMicros,
+    this.legacySyncKey,
     this.ledgerUpdatedAt,
     required this.updatedAt,
   });
@@ -2265,6 +2290,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     }
     if (!nullToAbsent || recordedAtMicros != null) {
       map['recorded_at_micros'] = Variable<int>(recordedAtMicros);
+    }
+    if (!nullToAbsent || legacySyncKey != null) {
+      map['legacy_sync_key'] = Variable<String>(legacySyncKey);
     }
     if (!nullToAbsent || ledgerUpdatedAt != null) {
       map['ledger_updated_at'] = Variable<DateTime>(ledgerUpdatedAt);
@@ -2314,6 +2342,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
       recordedAtMicros: recordedAtMicros == null && nullToAbsent
           ? const Value.absent()
           : Value(recordedAtMicros),
+      legacySyncKey: legacySyncKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(legacySyncKey),
       ledgerUpdatedAt: ledgerUpdatedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(ledgerUpdatedAt),
@@ -2348,6 +2379,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
       redemptionGroup: serializer.fromJson<String?>(json['redemptionGroup']),
       opensHolding: serializer.fromJson<bool?>(json['opensHolding']),
       recordedAtMicros: serializer.fromJson<int?>(json['recordedAtMicros']),
+      legacySyncKey: serializer.fromJson<String?>(json['legacySyncKey']),
       ledgerUpdatedAt: serializer.fromJson<DateTime?>(json['ledgerUpdatedAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
     );
@@ -2377,6 +2409,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
       'redemptionGroup': serializer.toJson<String?>(redemptionGroup),
       'opensHolding': serializer.toJson<bool?>(opensHolding),
       'recordedAtMicros': serializer.toJson<int?>(recordedAtMicros),
+      'legacySyncKey': serializer.toJson<String?>(legacySyncKey),
       'ledgerUpdatedAt': serializer.toJson<DateTime?>(ledgerUpdatedAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
     };
@@ -2402,6 +2435,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     Value<String?> redemptionGroup = const Value.absent(),
     Value<bool?> opensHolding = const Value.absent(),
     Value<int?> recordedAtMicros = const Value.absent(),
+    Value<String?> legacySyncKey = const Value.absent(),
     Value<DateTime?> ledgerUpdatedAt = const Value.absent(),
     DateTime? updatedAt,
   }) => TransactionRow(
@@ -2432,6 +2466,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     recordedAtMicros: recordedAtMicros.present
         ? recordedAtMicros.value
         : this.recordedAtMicros,
+    legacySyncKey: legacySyncKey.present
+        ? legacySyncKey.value
+        : this.legacySyncKey,
     ledgerUpdatedAt: ledgerUpdatedAt.present
         ? ledgerUpdatedAt.value
         : this.ledgerUpdatedAt,
@@ -2476,6 +2513,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
       recordedAtMicros: data.recordedAtMicros.present
           ? data.recordedAtMicros.value
           : this.recordedAtMicros,
+      legacySyncKey: data.legacySyncKey.present
+          ? data.legacySyncKey.value
+          : this.legacySyncKey,
       ledgerUpdatedAt: data.ledgerUpdatedAt.present
           ? data.ledgerUpdatedAt.value
           : this.ledgerUpdatedAt,
@@ -2505,6 +2545,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
           ..write('redemptionGroup: $redemptionGroup, ')
           ..write('opensHolding: $opensHolding, ')
           ..write('recordedAtMicros: $recordedAtMicros, ')
+          ..write('legacySyncKey: $legacySyncKey, ')
           ..write('ledgerUpdatedAt: $ledgerUpdatedAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -2532,6 +2573,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     redemptionGroup,
     opensHolding,
     recordedAtMicros,
+    legacySyncKey,
     ledgerUpdatedAt,
     updatedAt,
   ]);
@@ -2558,6 +2600,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
           other.redemptionGroup == this.redemptionGroup &&
           other.opensHolding == this.opensHolding &&
           other.recordedAtMicros == this.recordedAtMicros &&
+          other.legacySyncKey == this.legacySyncKey &&
           other.ledgerUpdatedAt == this.ledgerUpdatedAt &&
           other.updatedAt == this.updatedAt);
 }
@@ -2582,6 +2625,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
   final Value<String?> redemptionGroup;
   final Value<bool?> opensHolding;
   final Value<int?> recordedAtMicros;
+  final Value<String?> legacySyncKey;
   final Value<DateTime?> ledgerUpdatedAt;
   final Value<DateTime> updatedAt;
   const TransactionsCompanion({
@@ -2604,6 +2648,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     this.redemptionGroup = const Value.absent(),
     this.opensHolding = const Value.absent(),
     this.recordedAtMicros = const Value.absent(),
+    this.legacySyncKey = const Value.absent(),
     this.ledgerUpdatedAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
   });
@@ -2627,6 +2672,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     this.redemptionGroup = const Value.absent(),
     this.opensHolding = const Value.absent(),
     this.recordedAtMicros = const Value.absent(),
+    this.legacySyncKey = const Value.absent(),
     this.ledgerUpdatedAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
   }) : accountId = Value(accountId),
@@ -2653,6 +2699,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     Expression<String>? redemptionGroup,
     Expression<bool>? opensHolding,
     Expression<int>? recordedAtMicros,
+    Expression<String>? legacySyncKey,
     Expression<DateTime>? ledgerUpdatedAt,
     Expression<DateTime>? updatedAt,
   }) {
@@ -2677,6 +2724,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
       if (redemptionGroup != null) 'redemption_group': redemptionGroup,
       if (opensHolding != null) 'opens_holding': opensHolding,
       if (recordedAtMicros != null) 'recorded_at_micros': recordedAtMicros,
+      if (legacySyncKey != null) 'legacy_sync_key': legacySyncKey,
       if (ledgerUpdatedAt != null) 'ledger_updated_at': ledgerUpdatedAt,
       if (updatedAt != null) 'updated_at': updatedAt,
     });
@@ -2702,6 +2750,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     Value<String?>? redemptionGroup,
     Value<bool?>? opensHolding,
     Value<int?>? recordedAtMicros,
+    Value<String?>? legacySyncKey,
     Value<DateTime?>? ledgerUpdatedAt,
     Value<DateTime>? updatedAt,
   }) {
@@ -2726,6 +2775,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
       redemptionGroup: redemptionGroup ?? this.redemptionGroup,
       opensHolding: opensHolding ?? this.opensHolding,
       recordedAtMicros: recordedAtMicros ?? this.recordedAtMicros,
+      legacySyncKey: legacySyncKey ?? this.legacySyncKey,
       ledgerUpdatedAt: ledgerUpdatedAt ?? this.ledgerUpdatedAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -2793,6 +2843,9 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     if (recordedAtMicros.present) {
       map['recorded_at_micros'] = Variable<int>(recordedAtMicros.value);
     }
+    if (legacySyncKey.present) {
+      map['legacy_sync_key'] = Variable<String>(legacySyncKey.value);
+    }
     if (ledgerUpdatedAt.present) {
       map['ledger_updated_at'] = Variable<DateTime>(ledgerUpdatedAt.value);
     }
@@ -2824,6 +2877,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
           ..write('redemptionGroup: $redemptionGroup, ')
           ..write('opensHolding: $opensHolding, ')
           ..write('recordedAtMicros: $recordedAtMicros, ')
+          ..write('legacySyncKey: $legacySyncKey, ')
           ..write('ledgerUpdatedAt: $ledgerUpdatedAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -6393,6 +6447,7 @@ typedef $$TransactionsTableCreateCompanionBuilder =
       Value<String?> redemptionGroup,
       Value<bool?> opensHolding,
       Value<int?> recordedAtMicros,
+      Value<String?> legacySyncKey,
       Value<DateTime?> ledgerUpdatedAt,
       Value<DateTime> updatedAt,
     });
@@ -6417,6 +6472,7 @@ typedef $$TransactionsTableUpdateCompanionBuilder =
       Value<String?> redemptionGroup,
       Value<bool?> opensHolding,
       Value<int?> recordedAtMicros,
+      Value<String?> legacySyncKey,
       Value<DateTime?> ledgerUpdatedAt,
       Value<DateTime> updatedAt,
     });
@@ -6575,6 +6631,11 @@ class $$TransactionsTableFilterComposer
 
   ColumnFilters<int> get recordedAtMicros => $composableBuilder(
     column: $table.recordedAtMicros,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get legacySyncKey => $composableBuilder(
+    column: $table.legacySyncKey,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6765,6 +6826,11 @@ class $$TransactionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get legacySyncKey => $composableBuilder(
+    column: $table.legacySyncKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get ledgerUpdatedAt => $composableBuilder(
     column: $table.ledgerUpdatedAt,
     builder: (column) => ColumnOrderings(column),
@@ -6936,6 +7002,11 @@ class $$TransactionsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get legacySyncKey => $composableBuilder(
+    column: $table.legacySyncKey,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get ledgerUpdatedAt => $composableBuilder(
     column: $table.ledgerUpdatedAt,
     builder: (column) => column,
@@ -7089,6 +7160,7 @@ class $$TransactionsTableTableManager
                 Value<String?> redemptionGroup = const Value.absent(),
                 Value<bool?> opensHolding = const Value.absent(),
                 Value<int?> recordedAtMicros = const Value.absent(),
+                Value<String?> legacySyncKey = const Value.absent(),
                 Value<DateTime?> ledgerUpdatedAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
               }) => TransactionsCompanion(
@@ -7111,6 +7183,7 @@ class $$TransactionsTableTableManager
                 redemptionGroup: redemptionGroup,
                 opensHolding: opensHolding,
                 recordedAtMicros: recordedAtMicros,
+                legacySyncKey: legacySyncKey,
                 ledgerUpdatedAt: ledgerUpdatedAt,
                 updatedAt: updatedAt,
               ),
@@ -7135,6 +7208,7 @@ class $$TransactionsTableTableManager
                 Value<String?> redemptionGroup = const Value.absent(),
                 Value<bool?> opensHolding = const Value.absent(),
                 Value<int?> recordedAtMicros = const Value.absent(),
+                Value<String?> legacySyncKey = const Value.absent(),
                 Value<DateTime?> ledgerUpdatedAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
               }) => TransactionsCompanion.insert(
@@ -7157,6 +7231,7 @@ class $$TransactionsTableTableManager
                 redemptionGroup: redemptionGroup,
                 opensHolding: opensHolding,
                 recordedAtMicros: recordedAtMicros,
+                legacySyncKey: legacySyncKey,
                 ledgerUpdatedAt: ledgerUpdatedAt,
                 updatedAt: updatedAt,
               ),

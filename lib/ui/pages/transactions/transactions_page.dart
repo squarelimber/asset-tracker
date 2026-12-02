@@ -358,14 +358,14 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                 _typeFilter = opt.$1;
                               }),
                               showCheckmark: false,
-                              selectedColor: T.surface2,
-                              backgroundColor: T.surface,
+                              selectedColor: context.palette.surface2,
+                              backgroundColor: context.palette.surface,
                               side: BorderSide(
-                                color: _typeSelected(opt) ? T.accent : T.border,
+                                color: _typeSelected(opt) ? context.palette.accent : context.palette.border,
                               ),
                               labelStyle: TextStyle(
                                 fontSize: 12,
-                                color: _typeSelected(opt) ? T.text1 : T.text2,
+                                color: _typeSelected(opt) ? context.palette.text1 : context.palette.text2,
                               ),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 8,
@@ -432,7 +432,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                       padding: const EdgeInsets.only(top: T.s2),
                       child: Text(
                         _relatedId == null ? '关联日期 $date' : '$date 的关联流水',
-                        style: T.label(),
+                        style: context.palette.label(),
                       ),
                     ),
                   if (_hasFilters)
@@ -452,7 +452,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                       child: Center(
                         child: Text(
                           all.isEmpty ? '暂无交易流水' : '没有符合条件的流水',
-                          style: const TextStyle(color: T.text2, fontSize: 13),
+                          style: TextStyle(color: context.palette.text2, fontSize: 13),
                         ),
                       ),
                     )
@@ -540,9 +540,9 @@ class _SummaryCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Text('汇总（$count 笔）', style: T.label()),
+              Text('汇总（$count 笔）', style: context.palette.label()),
               const Spacer(),
-              Text('净现金流', style: T.label()),
+              Text('净现金流', style: context.palette.label()),
               const SizedBox(width: 8),
               Text(
                 hide
@@ -551,10 +551,10 @@ class _SummaryCard extends ConsumerWidget {
                           stats.monthlyCashflow.isEmpty
                     ? '--'
                     : '${stats.cashflow >= 0 ? '+' : ''}${Formats.money(stats.cashflow)}',
-                style: T.mono(
+                style: context.palette.mono(
                   size: 13,
                   weight: FontWeight.w700,
-                  color: T.changeColor(stats.cashflow),
+                  color: context.palette.changeColor(stats.cashflow),
                 ),
               ),
             ],
@@ -563,7 +563,7 @@ class _SummaryCard extends ConsumerWidget {
             const SizedBox(height: T.s2),
             Text(
               '缺少 ${(stats.missingCurrencies.toList()..sort()).join('、')} 汇率，相关流水暂未计入人民币汇总。',
-              style: T.label(color: T.warning),
+              style: context.palette.label(color: context.palette.warning),
             ),
           ],
           const SizedBox(height: T.s3),
@@ -596,13 +596,13 @@ class _StatItem extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('$label ', style: T.label()),
+        Text('$label ', style: context.palette.label()),
         Text(
           hide ? '****' : '${value >= 0 ? '+' : ''}${Formats.money(value)}',
-          style: T.mono(
+          style: context.palette.mono(
             size: 12,
             weight: FontWeight.w600,
-            color: T.changeColor(value),
+            color: context.palette.changeColor(value),
           ),
         ),
       ],
@@ -634,15 +634,15 @@ class _DayHeader extends ConsumerWidget {
         children: [
           Text(
             '${Formats.date(day)}${isToday ? ' · 今天' : ''}',
-            style: T.mono(size: 12, weight: FontWeight.w600, color: T.text2),
+            style: context.palette.mono(size: 12, weight: FontWeight.w600, color: context.palette.text2),
           ),
           const Spacer(),
           Text(
             hide ? '当日 ****' : '$label $amount',
-            style: T.mono(
+            style: context.palette.mono(
               size: 12,
               weight: FontWeight.w600,
-              color: T.changeColor(net),
+              color: context.palette.changeColor(net),
             ),
           ),
         ],

@@ -182,7 +182,14 @@ extension ConcurrentLedgerMerge on TransactionService {
         costPrice: holding.costPrice,
         costRecorded: holding.costRecorded,
       );
-      final updated = next == template
+      // A peer may still hold the pre-trade balance at the same sync version.
+      // Publish a newer version even if this device already has the right leg.
+      final branchDiffers = [localHoldings[holding.id], remoteHoldings[holding.id]]
+          .whereType<HoldingRow>()
+          .any((branch) => branch.quantity != next.quantity ||
+              branch.costPrice != next.costPrice ||
+              branch.costRecorded != next.costRecorded);
+      final updated = next == template && !branchDiffers
           ? template
           : next.copyWith(updatedAt: writeAt);
       await _dao.updateHolding(updated, now: updated.updatedAt);

@@ -127,8 +127,8 @@ class _PhoneShell extends StatelessWidget {
       bottomNavigationBar: hideNavigation
           ? null
           : DecoratedBox(
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: T.borderSoft)),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: context.palette.borderSoft)),
               ),
               child: Padding(
                 padding: const EdgeInsets.only(top: 1),
@@ -176,9 +176,9 @@ class _DesktopShell extends StatelessWidget {
           if (!ShellPage._analysisPaths.contains(path))
             Container(
               width: MediaQuery.sizeOf(context).width < 1280 ? 184 : 196,
-              decoration: const BoxDecoration(
-                color: T.surface,
-                border: Border(right: BorderSide(color: T.borderSoft)),
+              decoration: BoxDecoration(
+                color: context.palette.surface,
+                border: Border(right: BorderSide(color: context.palette.borderSoft)),
               ),
               child: SafeArea(
                 child: Column(
@@ -211,7 +211,7 @@ class _DesktopShell extends StatelessWidget {
                       child: ListView(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         children: [
-                          _groupLabel('资产管理'),
+                          _groupLabel(context, '资产管理'),
                           for (final (index, d)
                               in ShellPage._destinations.indexed)
                             _SidebarItem(
@@ -224,7 +224,7 @@ class _DesktopShell extends StatelessWidget {
                                   ShellPage._openDestination(context, d.path),
                             ),
                           const SizedBox(height: 24),
-                          _groupLabel('工具与记录'),
+                          _groupLabel(context, '工具与记录'),
                           _SidebarItem(
                             icon: Icons.receipt_long_outlined,
                             activeIcon: Icons.receipt_long,
@@ -257,21 +257,21 @@ class _DesktopShell extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const Divider(height: 1, color: T.borderSoft),
-                    const Padding(
+                    Divider(height: 1, color: context.palette.borderSoft),
+                    Padding(
                       padding: EdgeInsets.fromLTRB(20, 12, 12, 12),
                       child: Row(
                         children: [
                           Icon(
                             Icons.storage_outlined,
                             size: 15,
-                            color: T.text3,
+                            color: context.palette.text3,
                           ),
                           SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               '本地数据',
-                              style: TextStyle(fontSize: 11, color: T.text2),
+                              style: TextStyle(fontSize: 11, color: context.palette.text2),
                             ),
                           ),
                         ],
@@ -287,9 +287,9 @@ class _DesktopShell extends StatelessWidget {
     );
   }
 
-  Widget _groupLabel(String text) => Padding(
+  Widget _groupLabel(BuildContext context, String text) => Padding(
     padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-    child: Text(text, style: T.label(size: 10, color: T.text3)),
+    child: Text(text, style: context.palette.label(size: 10, color: context.palette.text3)),
   );
 }
 
@@ -312,13 +312,13 @@ class _SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? T.text1 : T.text2;
+    final color = selected ? context.palette.text1 : context.palette.text2;
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
       child: Semantics(
         selected: selected,
         child: Material(
-          color: selected ? T.surface2 : Colors.transparent,
+          color: selected ? context.palette.surface2 : Colors.transparent,
           borderRadius: BorderRadius.circular(T.rInput),
           child: InkWell(
             borderRadius: BorderRadius.circular(T.rInput),
@@ -328,10 +328,10 @@ class _SidebarItem extends StatelessWidget {
               alignment: Alignment.centerLeft,
               children: [
                 if (selected)
-                  const SizedBox(
+                  SizedBox(
                     width: 2,
                     height: 16,
-                    child: ColoredBox(color: T.accent),
+                    child: ColoredBox(color: context.palette.accent),
                   ),
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -342,7 +342,7 @@ class _SidebarItem extends StatelessWidget {
                     children: [
                       Icon(
                         selected ? activeIcon : icon,
-                        color: selected ? T.accent : T.text3,
+                        color: selected ? context.palette.accent : context.palette.text3,
                         size: 18,
                       ),
                       const SizedBox(width: 12),
@@ -362,7 +362,7 @@ class _SidebarItem extends StatelessWidget {
                         ExcludeSemantics(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              border: Border.all(color: T.border),
+                              border: Border.all(color: context.palette.border),
                               borderRadius: BorderRadius.circular(T.rInput),
                             ),
                             child: Padding(
@@ -372,7 +372,7 @@ class _SidebarItem extends StatelessWidget {
                               ),
                               child: Text(
                                 shortcut!,
-                                style: T.mono(size: 10, color: T.text3),
+                                style: context.palette.mono(size: 10, color: context.palette.text3),
                               ),
                             ),
                           ),

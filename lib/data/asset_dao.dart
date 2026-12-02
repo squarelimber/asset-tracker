@@ -430,18 +430,43 @@ class AssetDao {
       )..where((t) => t.occurredAt.isBiggerOrEqualValue(start))).get();
 
   Future<int> createTransaction(TransactionsCompanion entry) {
-    if (!entry.id.present) {
+    // Sync and restore already carry a persistent identity. Keep distinct
+    // IDs even when their trades happened to have identical values.
+    if (entry.id.present) return _db.into(_db.transactions).insert(entry);
+    return transaction(() async {
+      await _rejectDuplicateTransaction(entry);
       final now = DateTime.now().microsecondsSinceEpoch;
       _lastRecordedAt = max(now, _lastRecordedAt + 1);
-      entry = entry.copyWith(
+      return _db.into(_db.transactions).insert(entry.copyWith(
         id: Value(newSyncId()),
         recordedAtMicros: Value(_lastRecordedAt),
         opensHolding: entry.opensHolding.present
             ? entry.opensHolding
             : const Value(false),
-      );
+      ));
+    });
+  }
+
+  Future<void> _rejectDuplicateTransaction(TransactionsCompanion entry) async {
+    final holdingId = entry.holdingId.value;
+    if (holdingId == null) return;
+    final matches = await (_db.select(_db.transactions)..where((t) =>
+        t.accountId.equals(entry.accountId.value) &
+        t.holdingId.equals(holdingId) &
+        t.type.equals(entry.type.value) &
+        t.occurredAt.equals(entry.occurredAt.value) &
+        t.amount.equals(entry.amount.value))).get();
+    if (matches.any((row) =>
+        (!entry.id.present || row.id != entry.id.value) &&
+        row.cashSourceId == entry.cashSourceId.value &&
+        row.cashTargetId == entry.cashTargetId.value &&
+        row.quantity == entry.quantity.value &&
+        row.price == entry.price.value &&
+        row.currency == (entry.currency.present ? entry.currency.value : 'CNY') &&
+        row.note == entry.note.value &&
+        row.redemptionGroup == entry.redemptionGroup.value)) {
+      throw ArgumentError('同一时间已存在完全相同的一笔流水，请核对交易时间和金额');
     }
-    return _db.into(_db.transactions).insert(entry);
   }
 
   Future<TransactionRow?> getTransaction(int id) {
@@ -470,7 +495,12 @@ class AssetDao {
 
   /// Writes a transaction row as-is (used by sync to apply merged rows
   /// without re-running the buy/sell/transfer linkage logic).
-  Future<void> updateTransaction(TransactionRow t, {DateTime? now}) async {
+  Future<void> updateTransaction(
+    TransactionRow t, {
+    DateTime? now,
+    bool checkDuplicate = false,
+  }) async {
+    if (checkDuplicate) await _rejectDuplicateTransaction(t.toCompanion(false));
     final stmt = _db.update(_db.transactions)..where((c) => c.id.equals(t.id));
     await stmt.write(
       TransactionsCompanion(
@@ -492,6 +522,7 @@ class AssetDao {
         redemptionGroup: Value(t.redemptionGroup),
         opensHolding: Value(t.opensHolding),
         recordedAtMicros: Value(t.recordedAtMicros),
+        legacySyncKey: Value(t.legacySyncKey),
         ledgerUpdatedAt: Value(t.ledgerUpdatedAt),
         updatedAt: Value(now ?? DateTime.now()),
       ),
@@ -664,6 +695,10 @@ class AssetDao {
         .insertOnConflictUpdate(
           SettingsCompanion.insert(key: key, value: Value(value)),
         );
+  }
+
+  Future<void> deleteSetting(String key) async {
+    await (_db.delete(_db.settings)..where((t) => t.key.equals(key))).go();
   }
 
   /// Watches one settings row so providers can react to flag flips (e.g.

@@ -21,14 +21,14 @@ class TerminalFab extends StatelessWidget {
       onPressed: onPressed,
       icon: Icon(icon, size: 18),
       label: Text(label),
-      style: const ButtonStyle(
+      style: ButtonStyle(
         backgroundColor: WidgetStateColor.fromMap({
-          WidgetState.disabled: T.surface2,
-          WidgetState.any: T.accent,
+          WidgetState.disabled: context.palette.surface2,
+          WidgetState.any: context.palette.accent,
         }),
         foregroundColor: WidgetStateColor.fromMap({
-          WidgetState.disabled: T.text3,
-          WidgetState.any: T.bg,
+          WidgetState.disabled: context.palette.text3,
+          WidgetState.any: context.palette.bg,
         }),
         elevation: WidgetStatePropertyAll(0),
       ),

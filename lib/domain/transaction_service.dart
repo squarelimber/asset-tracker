@@ -86,6 +86,9 @@ class TransactionService {
       // time back-computes a wrong principal for every day before the flow.
       double movedCost = 0;
       await _dao.transaction(() async {
+        if (occurredAt != null) {
+          await _validateHoldingDates(occurredAt, [holdingId, cashSourceId, cashTargetId]);
+        }
         movedCost = await _applyFlow(
           type: type,
           holdingId: holdingId,
@@ -124,7 +127,7 @@ class TransactionService {
       });
       return TransactionResult.okWith(movedCost);
     } catch (e) {
-      return TransactionResult.fail(_recordFailMessage(e));
+      return TransactionResult.fail(_failMessage(e));
     }
   }
 
@@ -164,25 +167,12 @@ class TransactionService {
           (quantity == null || quantity <= 0)) {
         throw ArgumentError('数量必须大于 0');
       }
-      final holdings = await _dao.getHoldings();
-      if (holdingId != null &&
-          !holdings.any((h) => h.id == holdingId)) {
-        throw ArgumentError('目标持仓不存在');
-      }
-      if (cashSourceId != null &&
-          !holdings.any((h) => h.id == cashSourceId)) {
-        throw ArgumentError('资金来源持仓不存在');
-      }
-      if (cashTargetId != null &&
-          !holdings.any((h) => h.id == cashTargetId)) {
-        throw ArgumentError('入账目标持仓不存在');
-      }
-
       // Apply the same balance/quantity effects as an ordinary record so the
       // current holdings stay in sync with the flows (no manual editing /
       // rebuild to "fix" the balance afterwards).
       double movedCost = 0;
       await _dao.transaction(() async {
+        await _validateHoldingDates(occurredAt, [holdingId, cashSourceId, cashTargetId]);
         movedCost = await _applyFlow(
           type: type,
           holdingId: holdingId,
@@ -218,7 +208,7 @@ class TransactionService {
       });
       return TransactionResult.okWith(movedCost);
     } catch (e) {
-      return TransactionResult.fail(_recordFailMessage(e));
+      return TransactionResult.fail(_failMessage(e));
     }
   }
 
@@ -353,7 +343,7 @@ class TransactionService {
       ));
       return TransactionResult.success;
     } catch (e) {
-      return TransactionResult.fail(_recordFailMessage(e));
+      return TransactionResult.fail(_failMessage(e));
     }
   }
 
@@ -403,6 +393,9 @@ class TransactionService {
       await _dao.transaction(() async {
         final source = await _getHolding(sourceHoldingId);
         final target = await _getHolding(targetHoldingId);
+        final when = occurredAt ?? DateTime.now();
+        _assertHoldingOpened(source, when);
+        _assertHoldingOpened(target, when);
         final sourceType = AssetType.fromStorage(source.assetType);
         if (sourceType == AssetType.liability) {
           throw ArgumentError('负债不能作为资金来源');
@@ -418,7 +411,6 @@ class TransactionService {
           costBasis: moved,
         );
 
-        final when = occurredAt ?? DateTime.now();
         final group = AssetDao.newSyncId().toString();
         await _dao.createTransaction(TransactionsCompanion.insert(
           accountId: source.accountId,
@@ -456,7 +448,7 @@ class TransactionService {
       });
       return TransactionResult.okWith(moved);
     } catch (e) {
-      return TransactionResult.fail(_recordFailMessage(e));
+      return TransactionResult.fail(_failMessage(e));
     }
   }
 
@@ -492,6 +484,7 @@ class TransactionService {
       double moved = 0;
       await _dao.transaction(() async {
         final source = await _getHolding(sourceHoldingId);
+        _assertHoldingOpened(source, when);
         final sourceType = AssetType.fromStorage(source.assetType);
         if (sourceType == AssetType.liability) {
           throw ArgumentError('负债不能赎回');
@@ -540,7 +533,7 @@ class TransactionService {
       });
       return TransactionResult.okWith(moved);
     } catch (e) {
-      return TransactionResult.fail(_recordFailMessage(e));
+      return TransactionResult.fail(_failMessage(e));
     }
   }
 
@@ -625,14 +618,18 @@ class TransactionService {
     }
   }
 
-  /// Failure text for record paths: rewrites the raw UNIQUE constraint
-  /// error (identical account/holding/type/timestamp/amount row already
-  /// exists) into something a user can act on.
-  static String _recordFailMessage(Object e) {
-    if (e.toString().contains('UNIQUE constraint failed')) {
-      return '同一时间已存在完全相同的一笔流水，请微调时间或金额后重试';
+  Future<void> _validateHoldingDates(DateTime date, List<int?> holdingIds) async {
+    for (final id in holdingIds.whereType<int>().toSet()) {
+      _assertHoldingOpened(await _getHolding(id), date);
     }
-    return _failMessage(e);
+  }
+
+  void _assertHoldingOpened(HoldingRow holding, DateTime date) {
+    final opened = holding.purchaseDate;
+    if (opened != null &&
+        todayKey(date.toLocal()).compareTo(todayKey(opened.toLocal())) < 0) {
+      throw ArgumentError('交易日期不能早于「${holding.name}」的建仓日期');
+    }
   }
 
   void _assertSameCurrency(HoldingRow a, HoldingRow b) {
@@ -1043,8 +1040,13 @@ class TransactionService {
         for (final row in rows) {
           await _updateOpeningDate(row, date, now);
           await _dao.updateTransaction(
-            row.copyWith(occurredAt: date, ledgerUpdatedAt: const Value(null)),
+            row.copyWith(
+              occurredAt: date,
+              ledgerUpdatedAt: const Value(null),
+              legacySyncKey: Value(row.syncKeyBeforeLedgerEdit),
+            ),
             now: now,
+            checkDuplicate: true,
           );
         }
         await _dao.setSetting(historyFullRebuildKey, '1');
@@ -1055,7 +1057,7 @@ class TransactionService {
         );
       });
     } catch (e) {
-      return TransactionResult.fail(_recordFailMessage(e));
+      return TransactionResult.fail(_failMessage(e));
     }
   }
 
@@ -1135,10 +1137,7 @@ class TransactionService {
                 (isRedemptionLeg(row) &&
                     row.type == TransactionType.buy.storageName)));
     if (!opening) {
-      if (holding.purchaseDate != null &&
-          todayKey(date).compareTo(todayKey(original)) < 0) {
-        throw ArgumentError('交易日期不能早于持仓的建仓日期');
-      }
+      _assertHoldingOpened(holding, date);
       return;
     }
     final related = await _dao.getTransactionsForHolding(holdingId);

@@ -116,10 +116,10 @@ class _TargetAllocationDialogState
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: T.accent.withValues(alpha: 0.12),
+              color: context.palette.accent.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: const Icon(Icons.tune_rounded, color: T.accent, size: 20),
+            child: Icon(Icons.tune_rounded, color: context.palette.accent, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -132,7 +132,7 @@ class _TargetAllocationDialogState
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 3),
-                Text('设置各类资产的目标占比', style: T.label()),
+                Text('设置各类资产的目标占比', style: context.palette.label()),
               ],
             ),
           ),
@@ -160,7 +160,7 @@ class _TargetAllocationDialogState
                               padding: const EdgeInsets.only(bottom: 10),
                               child: Text(
                                 '当前为默认参考配置，请按自己的计划调整。',
-                                style: T.label(color: T.accent),
+                                style: context.palette.label(color: context.palette.accent),
                               ),
                             ),
                           for (final category in AssetCategory.values)
@@ -169,7 +169,7 @@ class _TargetAllocationDialogState
                             padding: const EdgeInsets.only(top: 4, bottom: 8),
                             child: Text(
                               '实际占比按总资产计算，不包含负债。目标仅保存在本机，可通过备份转移，不随设备同步。',
-                              style: T.label(color: T.text3),
+                              style: context.palette.label(color: context.palette.text3),
                             ),
                           ),
                         ],
@@ -179,7 +179,7 @@ class _TargetAllocationDialogState
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Text(_error!, style: T.label(color: T.warning)),
+                      child: Text(_error!, style: context.palette.label(color: context.palette.warning)),
                     ),
                 ],
               ),
@@ -239,12 +239,12 @@ class _TargetAllocationDialogState
     required bool dirty,
   }) {
     final overLimit = total > 100.000000001;
-    final color = valid && !overLimit ? T.accent : T.warning;
+    final color = valid && !overLimit ? context.palette.accent : context.palette.warning;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: T.surface2,
-        border: Border.all(color: T.borderSoft),
+        color: context.palette.surface2,
+        border: Border.all(color: context.palette.borderSoft),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -252,10 +252,10 @@ class _TargetAllocationDialogState
         children: [
           Row(
             children: [
-              Expanded(child: Text('目标合计', style: T.label())),
+              Expanded(child: Text('目标合计', style: context.palette.label())),
               Text(
                 valid ? '${_format(total)}%' : '--',
-                style: T.mono(size: 16, weight: FontWeight.w600, color: color),
+                style: context.palette.mono(size: 16, weight: FontWeight.w600, color: color),
               ),
             ],
           ),
@@ -265,7 +265,7 @@ class _TargetAllocationDialogState
             child: LinearProgressIndicator(
               value: (total / 100).clamp(0.0, 1.0),
               minHeight: 6,
-              backgroundColor: T.border,
+              backgroundColor: context.palette.border,
               valueColor: AlwaysStoppedAnimation(color),
             ),
           ),
@@ -276,11 +276,11 @@ class _TargetAllocationDialogState
                 : overLimit
                 ? '合计 ${_format(total)}% · 目标总和不能超过 100%'
                 : '合计 ${_format(total)}% · 剩余可分配 ${_format((100 - total).clamp(0.0, 100.0))}%',
-            style: T.label(color: valid && !overLimit ? T.text2 : T.warning),
+            style: context.palette.label(color: valid && !overLimit ? context.palette.text2 : context.palette.warning),
           ),
           if (dirty) ...[
             const SizedBox(height: 4),
-            Text('修改尚未保存', style: T.label(color: T.warning)),
+            Text('修改尚未保存', style: context.palette.label(color: context.palette.warning)),
           ],
         ],
       ),
@@ -302,8 +302,8 @@ class _TargetAllocationDialogState
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
       decoration: BoxDecoration(
-        color: T.surface2.withValues(alpha: 0.60),
-        border: Border.all(color: T.borderSoft),
+        color: context.palette.surface2.withValues(alpha: 0.60),
+        border: Border.all(color: context.palette.borderSoft),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -318,7 +318,7 @@ class _TargetAllocationDialogState
                   color: category.color.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: Icon(category.icon, color: category.color, size: 17),
+                child: Icon(category.icon, color: context.palette.dataColor(category.color), size: 17),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -330,7 +330,7 @@ class _TargetAllocationDialogState
                   ),
                 ),
               ),
-              Text('目标', style: T.label()),
+              Text('目标', style: context.palette.label()),
               const SizedBox(width: 8),
               SizedBox(
                 width: 88,
@@ -341,7 +341,7 @@ class _TargetAllocationDialogState
                     controller: _controllers[category],
                     enabled: !_saving,
                     textAlign: TextAlign.right,
-                    style: T.mono(size: 13),
+                    style: context.palette.mono(size: 13),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -367,9 +367,9 @@ class _TargetAllocationDialogState
             children: [
               Text(
                 '当前 ${actual == null ? '--' : '${_format(actual)}%'}',
-                style: T.label(),
+                style: context.palette.label(),
               ),
-              Text('偏离 $signed', style: T.label(color: T.text3)),
+              Text('偏离 $signed', style: context.palette.label(color: context.palette.text3)),
             ],
           ),
           SliderTheme(
@@ -377,13 +377,13 @@ class _TargetAllocationDialogState
               trackHeight: 3,
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
               overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-              inactiveTrackColor: T.border,
+              inactiveTrackColor: context.palette.border,
             ),
             child: Slider(
               value: (target ?? 0).clamp(0.0, 100.0),
               min: 0,
               max: 100,
-              activeColor: category.color,
+              activeColor: context.palette.dataColor(category.color),
               semanticFormatterCallback: (value) =>
                   '${category.label}目标 ${_format(value)}%',
               onChanged: _saving

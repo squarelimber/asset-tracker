@@ -44,7 +44,7 @@ class SettingsPage extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SectionHeader(label: '数据备份'),
-              Text('数据默认保存在本机。配置同步后会与所选服务器交换数据。可定期导出备份用于恢复。', style: T.label()),
+              Text('数据默认保存在本机。配置同步后会与所选服务器交换数据。可定期导出备份用于恢复。', style: context.palette.label()),
               const SizedBox(height: T.s3),
               TerminalCard(
                 child: Column(
@@ -57,7 +57,7 @@ class SettingsPage extends ConsumerWidget {
                       onTap: () => _export(context, ref),
                     ),
                     DataRow(
-                      leading: const Icon(Icons.download, color: T.warning),
+                      leading: Icon(Icons.download, color: context.palette.warning),
                       title: '导入备份',
                       subtitle: const Text('从 JSON 文件恢复（将覆盖本机数据）'),
                       trailing: const SizedBox.shrink(),
@@ -78,7 +78,7 @@ class SettingsPage extends ConsumerWidget {
               ),
               const SizedBox(height: T.s4),
               const SectionHeader(label: '导出数据'),
-              Text('导出为 Excel 可打开的 CSV（UTF-8）。', style: T.label()),
+              Text('导出为 Excel 可打开的 CSV（UTF-8）。', style: context.palette.label()),
               const SizedBox(height: T.s3),
               TerminalCard(
                 child: Column(
@@ -104,7 +104,7 @@ class SettingsPage extends ConsumerWidget {
               ),
               const SizedBox(height: T.s4),
               const SectionHeader(label: '数据同步'),
-              Text('在自建服务器（如 NAS）间同步多台设备的数据。', style: T.label()),
+              Text('在自建服务器（如 NAS）间同步多台设备的数据。', style: context.palette.label()),
               const SizedBox(height: T.s3),
               TerminalCard(
                 child: DataRow(
@@ -123,7 +123,11 @@ class SettingsPage extends ConsumerWidget {
               const SizedBox(height: T.s3),
               const TerminalCard(
                 child: Column(
-                  children: [_AmountVisibilityRow(), _SpotlightHoldRow()],
+                  children: [
+                    _ColorPresetRow(),
+                    _AmountVisibilityRow(),
+                    _SpotlightHoldRow(),
+                  ],
                 ),
               ),
               const SizedBox(height: T.s4),
@@ -242,7 +246,7 @@ class SettingsPage extends ConsumerWidget {
               content: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(backupFile.name, style: T.label()),
+                  Text(backupFile.name, style: context.palette.label()),
                   if (preview.exportedAt case final time?)
                     Text('备份时间 ${Formats.dateTime(time.toLocal())}')
                   else
@@ -285,7 +289,7 @@ class SettingsPage extends ConsumerWidget {
                     label: const Text('先导出当前账本'),
                   ),
                   if (error != null)
-                    Text(error!, style: T.label(color: T.warning)),
+                    Text(error!, style: context.palette.label(color: context.palette.warning)),
                 ],
               ),
               actions: [
@@ -294,7 +298,7 @@ class SettingsPage extends ConsumerWidget {
                   child: const Text('取消'),
                 ),
                 FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: T.up),
+                  style: FilledButton.styleFrom(backgroundColor: context.palette.up),
                   onPressed: busy
                       ? null
                       : () async {
@@ -332,7 +336,7 @@ class SettingsPage extends ConsumerWidget {
     required bool ok,
   }) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: ok ? null : T.up),
+      SnackBar(content: Text(message), backgroundColor: ok ? null : context.palette.errorFill),
     );
   }
 
@@ -366,6 +370,80 @@ class SettingsPage extends ConsumerWidget {
       mime: 'text/csv',
       typeGroup: const XTypeGroup(label: 'CSV', extensions: ['csv']),
     );
+  }
+}
+
+class _ColorPresetRow extends ConsumerWidget {
+  const _ColorPresetRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final preference = ref.watch(appColorPresetProvider);
+    final current = preference.valueOrNull;
+    return DataRow(
+      leading: const Icon(Icons.palette_outlined),
+      title: '配色方案',
+      trailing: Text(
+        current?.label ?? (preference.hasError ? '读取失败' : '读取中…'),
+        style: context.palette.label(size: 13),
+      ),
+      showChevron: true,
+      onTap: current == null ? null : () => _pick(context, ref, current),
+    );
+  }
+
+  Future<void> _pick(
+    BuildContext context,
+    WidgetRef ref,
+    AppColorPreset current,
+  ) async {
+    final picked = await showDialog<AppColorPreset>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('配色方案'),
+        children: [
+          for (final preset in AppColorPreset.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, preset),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: T.s2),
+                child: Row(
+                  children: [
+                    for (final color in [
+                      AppPalette.forPreset(preset).bg,
+                      AppPalette.forPreset(preset).surface,
+                      AppPalette.forPreset(preset).accent,
+                    ])
+                      Container(
+                        width: 14,
+                        height: 14,
+                        margin: const EdgeInsets.only(right: T.s1),
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: dialogContext.palette.border),
+                        ),
+                      ),
+                    const SizedBox(width: T.s1),
+                    Expanded(child: Text(preset.label)),
+                    if (preset == current) const Icon(Icons.check, size: 18),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || picked == current || !context.mounted) return;
+    try {
+      await ref.read(daoProvider).setSetting(appColorPresetKey, picked.storageKey);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('保存配色失败，请重试')),
+        );
+      }
+    }
   }
 }
 
@@ -418,7 +496,7 @@ class _SpotlightHoldRow extends ConsumerWidget {
       subtitle: const Text('移动端每项停留时间；减少动态效果时可手动切换'),
       trailing: Text(
         spotlightHoldLabel(ms),
-        style: T.mono(size: 13, color: T.text2),
+        style: context.palette.mono(size: 13, color: context.palette.text2),
       ),
       showChevron: true,
       onTap: () => _pick(context, ref, ms),
@@ -503,7 +581,7 @@ class _NotificationsSectionState extends ConsumerState<_NotificationsSection> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SectionHeader(label: '提醒通知'),
-        Text('规则触发时推送本地通知，同一条规则每天最多提醒一次。', style: T.label()),
+        Text('规则触发时推送本地通知，同一条规则每天最多提醒一次。', style: context.palette.label()),
         const SizedBox(height: T.s3),
         TerminalCard(
           child: DataRow(

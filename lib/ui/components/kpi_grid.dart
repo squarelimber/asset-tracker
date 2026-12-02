@@ -27,13 +27,13 @@ class StatTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(label, style: T.label()),
+          Text(label, style: context.palette.label()),
           const SizedBox(height: T.s1),
           Text(
             value,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: T.mono(size: 20, weight: FontWeight.w600, color: color ?? T.text1),
+            style: context.palette.mono(size: 20, weight: FontWeight.w600, color: color ?? context.palette.text1),
           ),
           if (delta != null) ...[
             const SizedBox(height: T.s1),

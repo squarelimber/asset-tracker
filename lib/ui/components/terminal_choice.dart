@@ -26,8 +26,8 @@ class TerminalChoice extends StatelessWidget {
             minimumSize: Size(44, Responsive.isPhone(context) ? 44 : 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             padding: const EdgeInsets.symmetric(horizontal: 10),
-            foregroundColor: selected ? T.text1 : T.text2,
-            backgroundColor: selected ? T.surface2 : Colors.transparent,
+            foregroundColor: selected ? context.palette.text1 : context.palette.text2,
+            backgroundColor: selected ? context.palette.surface2 : Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(T.rInput),
             ),
@@ -38,9 +38,9 @@ class TerminalChoice extends StatelessWidget {
           ).copyWith(
             overlayColor: Theme.of(context).textButtonTheme.style?.overlayColor,
             side: WidgetStateBorderSide.fromMap({
-              WidgetState.focused: const BorderSide(color: T.accent),
+              WidgetState.focused: BorderSide(color: context.palette.accent),
               WidgetState.any: selected
-                  ? const BorderSide(color: T.border)
+                  ? BorderSide(color: context.palette.border)
                   : BorderSide.none,
             }),
           ),

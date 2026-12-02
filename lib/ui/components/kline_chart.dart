@@ -201,17 +201,17 @@ class _KlineChartState extends State<KlineChart> {
           spacing: 12,
           runSpacing: 4,
           children: [
-            Text(Formats.date(bar.date), style: T.mono(size: 12)),
-            Text('开 ${Formats.amount(bar.open)}', style: T.mono(size: 12)),
-            Text('高 ${Formats.amount(bar.high)}', style: T.mono(size: 12)),
-            Text('低 ${Formats.amount(bar.low)}', style: T.mono(size: 12)),
+            Text(Formats.date(bar.date), style: context.palette.mono(size: 12)),
+            Text('开 ${Formats.amount(bar.open)}', style: context.palette.mono(size: 12)),
+            Text('高 ${Formats.amount(bar.high)}', style: context.palette.mono(size: 12)),
+            Text('低 ${Formats.amount(bar.low)}', style: context.palette.mono(size: 12)),
             Text(
               '收 ${Formats.amount(bar.close)}',
-              style: T.mono(size: 12, color: T.changeColor(direction)),
+              style: context.palette.mono(size: 12, color: context.palette.changeColor(direction)),
             ),
             Text(
               '成交量 ${Formats.amountCompact(bar.volume)}',
-              style: T.mono(size: 12, color: T.text2),
+              style: context.palette.mono(size: 12, color: context.palette.text2),
             ),
           ],
         ),
@@ -222,7 +222,10 @@ class _KlineChartState extends State<KlineChart> {
             for (final (index, period) in [5, 10, 20].indexed)
               Text(
                 'MA$period',
-                style: T.mono(size: 11, color: _maColors[index]),
+                style: context.palette.mono(
+                  size: 11,
+                  color: context.palette.dataColor(_maColors[index]),
+                ),
               ),
           ],
         ),
@@ -367,6 +370,7 @@ class _KlineChartState extends State<KlineChart> {
                                   priceClusters,
                                   minimum,
                                   maximum,
+                                  context.palette,
                                 ),
                               ),
                             ),
@@ -387,13 +391,13 @@ class _KlineChartState extends State<KlineChart> {
                   ),
                 ),
                 if (hasUnplottedPrices)
-                  Text('部分交易缺少有效价格或超出图表范围，按日期显示在图上方。', style: T.label()),
+                  Text('部分交易缺少有效价格或超出图表范围，按日期显示在图上方。', style: context.palette.label()),
               ],
             );
           },
         ),
         const SizedBox(height: T.s1),
-        Text('拖动查看历史 · 双指或滚轮缩放 · 点击查看数据', style: T.label(color: T.text3)),
+        Text('拖动查看历史 · 双指或滚轮缩放 · 点击查看数据', style: context.palette.label(color: context.palette.text3)),
       ],
     );
   }
@@ -484,17 +488,17 @@ class _KlineChartState extends State<KlineChart> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
                 decoration: BoxDecoration(
-                  color: T.surface2,
+                  color: context.palette.surface2,
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: T.accent),
+                  border: Border.all(color: context.palette.accent),
                 ),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
                     label,
-                    style: T.mono(
+                    style: context.palette.mono(
                       size: 11,
-                      color: T.accent,
+                      color: context.palette.accent,
                       weight: FontWeight.w600,
                     ),
                   ),
@@ -540,17 +544,17 @@ class _KlineChartState extends State<KlineChart> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
                 decoration: BoxDecoration(
-                  color: T.surface2,
+                  color: context.palette.surface2,
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: T.accent),
+                  border: Border.all(color: context.palette.accent),
                 ),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
                     label,
-                    style: T.mono(
+                    style: context.palette.mono(
                       size: 11,
-                      color: T.accent,
+                      color: context.palette.accent,
                       weight: FontWeight.w600,
                     ),
                   ),
@@ -577,6 +581,7 @@ class _KlinePainter extends CustomPainter {
     this.priceClusters,
     this.minimum,
     this.maximum,
+    this.palette,
   );
 
   final List<CandleBar> bars;
@@ -588,17 +593,18 @@ class _KlinePainter extends CustomPainter {
   final List<_TradePriceCluster> priceClusters;
   final double minimum;
   final double maximum;
+  final AppPalette palette;
 
   void _text(
     Canvas canvas,
     String text,
     Offset position, {
-    Color color = T.text3,
+    Color? color,
   }) {
     final painter = TextPainter(
       text: TextSpan(
         text: text,
-        style: T.mono(size: 10, color: color),
+        style: palette.mono(size: 10, color: color ?? palette.text3),
       ),
       textDirection: ui.TextDirection.ltr,
     )..layout();
@@ -617,7 +623,7 @@ class _KlinePainter extends CustomPainter {
     double y(double value) =>
         top + (maximum - value) / (maximum - minimum) * (chartBottom - top);
     final grid = Paint()
-      ..color = T.borderSoft
+      ..color = palette.borderSoft
       ..strokeWidth = 1;
     for (var i = 0; i <= 4; i++) {
       final gridY = top + (chartBottom - top) * i / 4;
@@ -631,7 +637,7 @@ class _KlinePainter extends CustomPainter {
     canvas.drawLine(Offset(0, volumeTop), Offset(width, volumeTop), grid);
     final step = width / visible.length;
     final markerLine = Paint()
-      ..color = T.accent
+      ..color = palette.accent
       ..strokeWidth = 1;
     for (final index in markerIndexes) {
       final x = (index - start + 0.5) * step;
@@ -641,7 +647,7 @@ class _KlinePainter extends CustomPainter {
     for (var i = 0; i < visible.length; i++) {
       final b = visible[i];
       final x = (i + 0.5) * step;
-      final color = b.close >= b.open ? T.up : T.down;
+      final color = b.close >= b.open ? palette.up : palette.down;
       final paint = Paint()
         ..color = color
         ..strokeWidth = 1;
@@ -692,14 +698,14 @@ class _KlinePainter extends CustomPainter {
       canvas.drawPath(
         path,
         Paint()
-          ..color = _maColors[colorIndex]
+          ..color = palette.dataColor(_maColors[colorIndex])
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
       canvas.restore();
     }
     final connector = Paint()
-      ..color = T.accent.withValues(alpha: 0.8)
+      ..color = palette.accent.withValues(alpha: 0.8)
       ..strokeWidth = 1;
     for (final cluster in priceClusters) {
       for (final point in cluster.points) {
@@ -707,7 +713,7 @@ class _KlinePainter extends CustomPainter {
       }
     }
     for (final point in pricedTrades) {
-      canvas.drawCircle(point.position, 3, Paint()..color = T.accent);
+      canvas.drawCircle(point.position, 3, Paint()..color = palette.accent);
     }
     _text(
       canvas,
@@ -720,7 +726,7 @@ class _KlinePainter extends CustomPainter {
       final x = (selected! - start + 0.5) * step;
       final selectedY = y(bars[selected!].close);
       final crosshair = Paint()
-        ..color = T.text3.withValues(alpha: 0.7)
+        ..color = palette.text3.withValues(alpha: 0.7)
         ..strokeWidth = 1;
       canvas.drawLine(Offset(x, top), Offset(x, volumeBottom), crosshair);
       canvas.drawLine(
@@ -741,5 +747,6 @@ class _KlinePainter extends CustomPainter {
       old.pricedTrades != pricedTrades ||
       old.priceClusters != priceClusters ||
       old.minimum != minimum ||
-      old.maximum != maximum;
+      old.maximum != maximum ||
+      old.palette != palette;
 }

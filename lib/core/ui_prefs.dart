@@ -4,6 +4,24 @@ library;
 /// Whether amounts start hidden when the app is opened.
 const String hideAmountsOnStartupKey = 'hide_amounts_on_startup';
 
+const String appColorPresetKey = 'app_color_preset';
+
+enum AppColorPreset {
+  graphite('graphite', '石墨灰'),
+  highContrast('high_contrast', '高对比深色'),
+  light('light', '浅色');
+
+  const AppColorPreset(this.storageKey, this.label);
+
+  final String storageKey;
+  final String label;
+
+  static AppColorPreset fromStorage(String? value) => values.firstWhere(
+    (preset) => preset.storageKey == value,
+    orElse: () => graphite,
+  );
+}
+
 /// 总览页焦点滚轮卡每面停留的时长（毫秒）。
 ///
 /// 存进 `settings` 表（key-value），由 `spotlightHoldMsProvider` 监听，

@@ -10,6 +10,7 @@ import '../../../core/nav_history.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/holding_type_conversion.dart';
+import '../../../services/market/history_lookup.dart';
 import '../../components/form_fields.dart';
 import '../../tokens.dart';
 import 'invested_profit_field.dart';
@@ -245,9 +246,9 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                     ),
                     const SizedBox(height: 8),
                     if (value == AssetType.liability)
-                      const Text(
+                      Text(
                         '负债持仓：信用卡、贷款等欠款（净资产中扣除）',
-                        style: TextStyle(fontSize: 12.5, color: T.text2),
+                        style: TextStyle(fontSize: 12.5, color: context.palette.text2),
                       )
                     else ...[
                       DropdownButtonFormField<AssetType>(
@@ -271,7 +272,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                             '归类为「${category.label}」，产品类型为'
                             '「${_typePickerLabel(value)}」——资产配置、'
                             '配置比例告警与品类筛选都按「${category.label}」统计。',
-                            style: const TextStyle(fontSize: 12, color: T.text2),
+                            style: TextStyle(fontSize: 12, color: context.palette.text2),
                           ),
                         ),
                     ],
@@ -498,7 +499,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                       alignment: Alignment.centerLeft,
                       child: Text(
                         '选择后保存时将自动从该来源赎回对应金额',
-                        style: T.label(size: 12, color: T.text2),
+                        style: context.palette.label(size: 12, color: context.palette.text2),
                       ),
                     ),
                   ],
@@ -797,11 +798,19 @@ Future<void> showUpdatePriceDialog(
 Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, HoldingRow holding) async {
   final dao = ref.read(daoProvider);
   final today = DateUtils.dateOnly(DateTime.now());
-  final recorded = decodeNavHistory(holding.manualNavHistory);
+  final history = HistoryPriceLookup(decodeNavHistory(holding.manualNavHistory));
+  String prefill(DateTime date) {
+    final recorded = history.priceOnOrBefore(todayKey(date));
+    if (recorded != null) return recorded.toString();
+    final latest = holding.latestPrice;
+    if (date == today && latest.isFinite && latest > 0) return latest.toString();
+    return '';
+  }
+
   var day = today;
   var saving = false;
   String? error;
-  final controller = TextEditingController(text: recorded[todayKey(day)]?.toString());
+  final controller = TextEditingController(text: prefill(day));
   await showDialog<void>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -823,10 +832,7 @@ Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, Holdin
                   );
                   if (selected == null || !context.mounted) return;
                   setState(() {
-                    if (selected != day) {
-                      final value = recorded[todayKey(selected)];
-                      controller.text = value?.toString() ?? '';
-                    }
+                    if (selected != day) controller.text = prefill(selected);
                     day = selected;
                     error = null;
                   });
@@ -840,7 +846,7 @@ Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, Holdin
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
               ),
               const SizedBox(height: 8),
-              Text(error ?? '保存今天的净值会同时更新最新单价。', style: T.label(color: error == null ? T.text3 : T.down)),
+              Text(error ?? '保存今天的净值会同时更新最新单价。', style: context.palette.label(color: error == null ? context.palette.text3 : context.palette.down)),
             ],
           ),
           actions: [
@@ -1020,7 +1026,7 @@ Future<void> showEditHoldingDialog(
                     child: Text(
                       '⚠️ 持仓类型「${holding.assetType}」来自更新版本的 App，'
                       '当前版本无法识别。已锁定类型，以免保存时数据被降级。',
-                      style: T.label(size: 12, color: T.warning),
+                      style: context.palette.label(size: 12, color: context.palette.warning),
                     ),
                   ),
                 DropdownButtonFormField<AssetType>(
@@ -1043,7 +1049,7 @@ Future<void> showEditHoldingDialog(
                     padding: const EdgeInsets.only(top: 8, bottom: 4),
                     child: Text(
                       '⚠️ $conversionNotice',
-                      style: T.label(size: 12, color: T.warning),
+                      style: context.palette.label(size: 12, color: context.palette.warning),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -1088,12 +1094,12 @@ Future<void> showEditHoldingDialog(
                           : AssetCategory.fromStorageOrNull(v);
                     }),
                   ),
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(top: 4),
                     child: Text(
                       '决定资产配置、配置比例告警与品类筛选里的归类。'
                       '黄金ETF / 商品ETF 等请在此指定标的归类。',
-                      style: TextStyle(fontSize: 11.5, color: T.text3),
+                      style: TextStyle(fontSize: 11.5, color: context.palette.text3),
                     ),
                   ),
                 ],
@@ -1216,7 +1222,7 @@ Future<void> showEditHoldingDialog(
                           Text(
                             '⚠️ 仅切换币种标签：数量 / 成本单价 / 最新净值不会自动换算，'
                             '请确认这些字段已按新币种填写',
-                            style: T.label(size: 12, color: T.warning),
+                            style: context.palette.label(size: 12, color: context.palette.warning),
                           ),
                         ],
                       ],
@@ -1228,7 +1234,7 @@ Future<void> showEditHoldingDialog(
                 if (validationError != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(validationError!, style: T.label(color: T.up)),
+                    child: Text(validationError!, style: context.palette.label(color: context.palette.up)),
                   ),
               ],
             ),
@@ -1442,7 +1448,7 @@ Future<void> confirmDeleteHolding(
             Text(
               '⚠️ 收益日历中该产品的历史收益将永久删除。'
               '如需保留历史，可改用「归档」。',
-              style: const TextStyle(color: T.warning, fontSize: 12.5),
+              style: TextStyle(color: context.palette.warning, fontSize: 12.5),
             ),
           ],
         ],
@@ -1450,7 +1456,7 @@ Future<void> confirmDeleteHolding(
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: T.up),
+          style: FilledButton.styleFrom(backgroundColor: context.palette.up),
           onPressed: () => Navigator.pop(context, true),
           child: const Text('删除'),
         ),

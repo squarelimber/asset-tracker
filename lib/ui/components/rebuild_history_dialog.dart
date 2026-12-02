@@ -69,7 +69,7 @@ Future<void> showRebuildHistoryDialog(
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(result.message ?? (result.ok ? '历史快照已重建' : '重建未完成')),
-      backgroundColor: result.ok ? null : T.up,
+      backgroundColor: result.ok ? null : context.palette.errorFill,
     ),
   );
 }
@@ -93,7 +93,7 @@ class _RebuildProgressDialog extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             const SizedBox(width: T.s3),
-            Expanded(child: Text('正在重建历史快照…', style: T.label())),
+            Expanded(child: Text('正在重建历史快照…', style: context.palette.label())),
           ],
         ),
       ),

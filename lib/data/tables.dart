@@ -131,15 +131,13 @@ class Transactions extends Table {
   /// Entry order independent of the editable date and randomized row ID.
   IntColumn get recordedAtMicros => integer().nullable()();
 
+  /// Original identity for a legacy transaction whose editable fields changed.
+  TextColumn get legacySyncKey => text().nullable()();
+
   /// Actual ledger edit time when a restore gave the row a newer sync version.
   DateTimeColumn get ledgerUpdatedAt => dateTime().nullable()();
 
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
-
-  @override
-  List<Set<Column>> get uniqueKeys => [
-    {accountId, holdingId, type, occurredAt, amount},
-  ];
 }
 
 /// Latest market price cache written by the market data engine.

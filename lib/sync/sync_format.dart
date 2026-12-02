@@ -96,6 +96,7 @@ class SyncFormatter {
     if (t.redemptionGroup != null) 'redemptionGroup': t.redemptionGroup,
     if (t.opensHolding != null) 'opensHolding': t.opensHolding,
     if (t.recordedAtMicros != null) 'recordedAtMicros': t.recordedAtMicros,
+    if (t.legacySyncKey != null) 'legacySyncKey': t.legacySyncKey,
     'updatedAt': t.updatedAt.toIso8601String(),
   };
 

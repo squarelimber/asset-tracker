@@ -18,3 +18,8 @@ const String historyDirtyClear = '0';
 /// semantics in place and the net-worth curve shows a permanent step where
 /// the type changed. Read and cleared by the backfill service.
 const String historyFullRebuildKey = 'history_full_rebuild';
+
+const String portfolioIntradaySamplesKey = 'portfolio_intraday_samples';
+
+/// Changes on restore so in-flight calculations can discard old samples.
+const String ledgerRestoreRevisionKey = 'ledger_restore_revision';

@@ -186,14 +186,14 @@ class _AlertsPageState extends ConsumerState<AlertsPage> {
                 checked == null
                     ? '上次检查：暂无记录'
                     : '上次检查：${Formats.dateTime(checked)}',
-                style: T.label(),
+                style: context.palette.label(),
               ),
               const SizedBox(height: 4),
-              Text(_notificationStatus, style: T.label()),
+              Text(_notificationStatus, style: context.palette.label()),
               const SizedBox(height: 4),
               Text(
                 '开启应用通知时，启动或刷新行情会检查；也可手动检查。关闭 App 后不会定时检查，通知发送失败不会自动补发。',
-                style: T.label(),
+                style: context.palette.label(),
               ),
               if (!kIsWeb)
                 Align(
@@ -225,9 +225,9 @@ class _AlertsPageState extends ConsumerState<AlertsPage> {
                           children: [
                             for (final e in list)
                               DataRow(
-                                leading: const Icon(
+                                leading: Icon(
                                   Icons.notifications_outlined,
-                                  color: T.text2,
+                                  color: context.palette.text2,
                                 ),
                                 title: e.title,
                                 subtitle: Text(
@@ -264,7 +264,7 @@ class _AlertsPageState extends ConsumerState<AlertsPage> {
                           children: [
                             for (final rule in list)
                               DataRow(
-                                leading: const Icon(Icons.tune, color: T.text2),
+                                leading: Icon(Icons.tune, color: context.palette.text2),
                                 title: rule.name,
                                 subtitle: Text(_paramsSummary(rule)),
                                 onTap: () =>

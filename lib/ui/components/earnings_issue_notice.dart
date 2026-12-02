@@ -17,9 +17,9 @@ class EarningsIssueNotice extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text('受影响：${issue.date}', style: T.mono(size: 11, color: T.warning)),
-      Text(issue.message, style: T.label(color: T.warning)),
-      if (issue.canRebuild && kIsWeb) Text('请在手机或桌面端重建后同步。', style: T.label()),
+      Text('受影响：${issue.date}', style: context.palette.mono(size: 11, color: context.palette.warning)),
+      Text(issue.message, style: context.palette.label(color: context.palette.warning)),
+      if (issue.canRebuild && kIsWeb) Text('请在手机或桌面端重建后同步。', style: context.palette.label()),
       Wrap(
         spacing: T.s2,
         children: [

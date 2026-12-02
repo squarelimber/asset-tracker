@@ -177,7 +177,7 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
           Text(
             '在 NAS 或局域网服务器上部署同步服务（见仓库 server/ 目录），'
             '填入地址后即可在多台设备间按需同步。所有数据经你自己的服务器传输，不上传第三方。',
-            style: T.label(),
+            style: context.palette.label(),
           ),
           const SizedBox(height: T.s3),
           TerminalCard(
@@ -247,16 +247,16 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
           ),
           if (_error != null) ...[
             const SizedBox(height: T.s3),
-            Text(_error!, style: T.label(color: T.up)),
+            Text(_error!, style: context.palette.label(color: context.palette.up)),
           ],
           if (_result != null) ...[
             const SizedBox(height: T.s3),
-            Text(_result!, style: T.label()),
+            Text(_result!, style: context.palette.label()),
           ],
           if (_localMergeStatus case final status?)
-            Text(status, style: T.label()),
+            Text(status, style: context.palette.label()),
           if (_uploadStatus case final status?)
-            Text(status, style: T.label()),
+            Text(status, style: context.palette.label()),
           const SizedBox(height: T.s4),
           const SectionHeader(label: '同步状态'),
           TerminalCard(
@@ -280,7 +280,7 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
           Text(
             '冲突处理：同一行在两台设备上都被修改时，自动采用修改时间较新的一版；'
             '删除在一台设备上生效后，其他设备不会复活该记录。',
-            style: T.label(color: T.text3),
+            style: context.palette.label(color: context.palette.text3),
           ),
         ],
       ),

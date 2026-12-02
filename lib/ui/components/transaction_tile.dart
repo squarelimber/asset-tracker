@@ -47,8 +47,8 @@ class TransactionTile extends ConsumerWidget {
         type == TransactionType.dividend;
     final isSplit = type == TransactionType.split;
     final color = repaymentLabel != null || isSplit
-        ? T.text3
-        : T.changeColor(isIn ? 1 : -1);
+        ? context.palette.text3
+        : context.palette.changeColor(isIn ? 1 : -1);
     final realized =
         type == TransactionType.sell &&
             !txn.internalMove &&
@@ -84,11 +84,11 @@ class TransactionTile extends ConsumerWidget {
         ),
         title: Text(
           repaymentLabel ?? type.label,
-          style: T.mono(size: 13, color: T.text1),
+          style: context.palette.mono(size: 13, color: context.palette.text1),
         ),
         subtitle: Text(
           subtitleParts.join(' · '),
-          style: T.mono(size: 11, color: T.text3),
+          style: context.palette.mono(size: 11, color: context.palette.text3),
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -102,10 +102,10 @@ class TransactionTile extends ConsumerWidget {
                     ? '×${Formats.smartNum(txn.amount)}'
                     : '${repaymentLabel != null ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
                 textAlign: TextAlign.end,
-                style: T.mono(size: 13, weight: FontWeight.w600, color: color),
+                style: context.palette.mono(size: 13, weight: FontWeight.w600, color: color),
               ),
             ),
-            const Icon(Icons.chevron_right, size: 18, color: T.text3),
+            Icon(Icons.chevron_right, size: 18, color: context.palette.text3),
             IconButton(
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.delete_outline, size: 18),
@@ -122,7 +122,7 @@ class TransactionTile extends ConsumerWidget {
                         child: const Text('取消'),
                       ),
                       FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: T.up),
+                        style: FilledButton.styleFrom(backgroundColor: context.palette.up),
                         onPressed: () => Navigator.pop(context, true),
                         child: const Text('删除'),
                       ),
@@ -144,7 +144,7 @@ class TransactionTile extends ConsumerWidget {
                     content: Text(
                       result.ok ? '已删除并回滚' : (result.message ?? '删除失败'),
                     ),
-                    backgroundColor: result.ok ? null : T.up,
+                    backgroundColor: result.ok ? null : context.palette.errorFill,
                   ),
                 );
               },

@@ -37,7 +37,7 @@ class DayEarningsPanel extends ConsumerWidget {
         error: (error, stack) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('收益明细加载失败', style: TextStyle(color: T.text2)),
+            Text('收益明细加载失败', style: TextStyle(color: context.palette.text2)),
             TextButton(
               onPressed: () => ref.invalidate(snapshotsProvider),
               child: const Text('重试'),
@@ -60,11 +60,11 @@ class DayEarningsPanel extends ConsumerWidget {
                   : data.spansMultipleDays
                   ? '中间缺少快照 · 区间收益 ${signed(data.profit!)}'
                   : '日历收益 ${signed(data.profit!)}',
-              style: T.mono(
+              style: context.palette.mono(
                 size: 13,
                 color: data.profit == null
-                    ? T.text2
-                    : T.changeColor(data.profit!),
+                    ? context.palette.text2
+                    : context.palette.changeColor(data.profit!),
               ),
             ),
             const SizedBox(height: 8),
@@ -76,9 +76,9 @@ class DayEarningsPanel extends ConsumerWidget {
                     (kIsWeb
                         ? '持仓明细与总收益无法核对。请在手机或桌面端重建历史快照后同步。'
                         : '持仓明细与总收益无法核对，请重建历史快照后重试。'),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
-                  color: T.warning,
+                  color: context.palette.warning,
                   height: 1.6,
                 ),
               ),
@@ -87,9 +87,9 @@ class DayEarningsPanel extends ConsumerWidget {
                 data.baselineDate == null
                     ? '首个快照日无前日基准，收益记为 0'
                     : '对比基准 ${data.baselineDate}；明细合计 ${signed(data.detailTotal)}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
-                  color: T.text2,
+                  color: context.palette.text2,
                   height: 1.6,
                 ),
               ),
@@ -101,7 +101,7 @@ class DayEarningsPanel extends ConsumerWidget {
                     padding: const EdgeInsets.symmetric(vertical: 7),
                     child: Row(
                       children: [
-                        Icon(row.type.icon, size: 16, color: row.type.color),
+                        Icon(row.type.icon, size: 16, color: context.palette.dataColor(row.type.color)),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -115,7 +115,7 @@ class DayEarningsPanel extends ConsumerWidget {
                               ),
                               Text(
                                 '市值 ${money(row.value)}',
-                                style: T.mono(size: 11, color: T.text3),
+                                style: context.palette.mono(size: 11, color: context.palette.text3),
                               ),
                             ],
                           ),
@@ -123,24 +123,24 @@ class DayEarningsPanel extends ConsumerWidget {
                         const SizedBox(width: 10),
                         Text(
                           signed(row.profit),
-                          style: T.mono(
+                          style: context.palette.mono(
                             size: 13,
-                            color: T.changeColor(row.profit),
+                            color: context.palette.changeColor(row.profit),
                           ),
                         ),
-                        const Icon(
+                        Icon(
                           Icons.chevron_right,
                           size: 18,
-                          color: T.text3,
+                          color: context.palette.text3,
                         ),
                       ],
                     ),
                   ),
                 ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 '当日收益根据相邻快照计算，分项剔除内部资金流转带来的历史收益迁移；负债不计入投资收益。合计按原始精度计算，分项四舍五入可能产生分币尾差。',
-                style: TextStyle(fontSize: 11, color: T.text3, height: 1.6),
+                style: TextStyle(fontSize: 11, color: context.palette.text3, height: 1.6),
               ),
             ],
           ],

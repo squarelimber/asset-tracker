@@ -87,7 +87,8 @@ class StatsPage extends ConsumerWidget {
                     );
                   }
                   final verifiedMonths = <String, double>{
-                    for (final entry in months.entries) entry.key: ?entry.value,
+                    for (final month in recentMonthlyProfitKeys(months.keys))
+                      month: ?months[month],
                   };
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -96,7 +97,7 @@ class StatsPage extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('月度收益', style: T.label(size: 12)),
+                            Text('月度收益', style: context.palette.label(size: 12)),
                             const SizedBox(height: T.s2),
                             MonthlyProfitChart(
                               months: months,
@@ -113,7 +114,7 @@ class StatsPage extends ConsumerWidget {
                       ),
                       Text(
                         '月度收益按快照计算，剔除本金进出。快照断档跨月时，相关月份显示为待核对。',
-                        style: T.label(),
+                        style: context.palette.label(),
                       ),
                       const SizedBox(height: T.s3),
                       if (verifiedMonths.isNotEmpty)
@@ -202,13 +203,14 @@ class _MonthSummary extends StatelessWidget {
       if (months[key]! < months[worst]!) worst = key;
     }
     final positive = months.values.where((value) => value > 0).length;
+    final percentage = (positive / months.length * 100).toStringAsFixed(0);
     return Column(
       children: [
         _StatLine(label: '最佳月份 $best', value: months[best]!, hide: hide),
         _StatLine(label: '最差月份 $worst', value: months[worst]!, hide: hide),
         _StatLine(
           label: '盈利月份占比',
-          text: '${(positive / months.length * 100).toStringAsFixed(0)}%',
+          text: '$percentage%（$positive/${months.length} 个月）',
         ),
       ],
     );
@@ -230,7 +232,7 @@ class _TradeSummary extends StatelessWidget {
         if (unavailable) ...[
           Text(
             '缺少 ${missing.join('、')} 汇率，交易统计待折算。',
-            style: T.label(color: T.warning),
+            style: context.palette.label(color: context.palette.warning),
           ),
           const SizedBox(height: T.s2),
         ],
@@ -279,7 +281,7 @@ class _TradeSummary extends StatelessWidget {
         const SizedBox(height: T.s2),
         Text(
           '金额按当前或缓存汇率折合人民币。净现金流统计相关现金持仓的收支与买卖，不含内部转账。已落袋收益按当前成本估算。',
-          style: T.label(),
+          style: context.palette.label(),
         ),
       ],
     );
@@ -313,13 +315,13 @@ class _StatLine extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: T.s2),
       child: Row(
         children: [
-          Expanded(child: Text(label, style: T.label(size: 12))),
+          Expanded(child: Text(label, style: context.palette.label(size: 12))),
           const SizedBox(width: T.s2),
           Flexible(
             child: Text(
               display,
               textAlign: TextAlign.right,
-              style: T.mono(size: 13),
+              style: context.palette.mono(size: 13),
             ),
           ),
         ],

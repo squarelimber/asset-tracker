@@ -44,11 +44,14 @@ class AllocationBars extends StatelessWidget {
   final String Function(double)? amountFormat;
 
   /// Top 5 + merged 其他 (desktop stacked-bar segments).
-  static List<AllocationEntry> top5WithOther(List<AllocationEntry> entries) {
+  static List<AllocationEntry> top5WithOther(
+    List<AllocationEntry> entries, {
+    Color otherColor = T.text3,
+  }) {
     if (entries.length <= 5) return entries;
     final other = AllocationEntry(
       label: '其他',
-      color: T.text3,
+      color: otherColor,
       value: entries.skip(5).fold(0.0, (a, e) => a + e.value),
       pct: entries.skip(5).fold(0.0, (a, e) => a + e.pct),
       selectable: false,
@@ -86,10 +89,10 @@ class _BarList extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text(e.label, style: const TextStyle(fontSize: 13, color: T.text1))),
-                      Text(fmt(e.value), style: T.mono(size: 12, color: T.text2)),
+                      Expanded(child: Text(e.label, style: TextStyle(fontSize: 13, color: context.palette.text1))),
+                      Text(fmt(e.value), style: context.palette.mono(size: 12, color: context.palette.text2)),
                       const SizedBox(width: T.s2),
-                      Text(Formats.pct1(e.pct), style: T.mono(size: 12, color: T.text2)),
+                      Text(Formats.pct1(e.pct), style: context.palette.mono(size: 12, color: context.palette.text2)),
                     ],
                   ),
                   if (e.targetPct != null)
@@ -110,7 +113,7 @@ class _BarList extends StatelessWidget {
                             LinearProgressIndicator(
                               value: e.pct.clamp(0.0, 1.0),
                               minHeight: 6,
-                              backgroundColor: T.surface2,
+                              backgroundColor: context.palette.surface2,
                               valueColor: AlwaysStoppedAnimation(e.color),
                             ),
                             if (e.targetPct != null && targetX > 0 && targetX < 1)
@@ -120,7 +123,7 @@ class _BarList extends StatelessWidget {
                                 bottom: 0,
                                 child: Container(
                                   width: 2,
-                                  color: T.text1,
+                                  color: context.palette.text1,
                                 ),
                               ),
                           ],
@@ -150,7 +153,10 @@ class _DesktopBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final segs = AllocationBars.top5WithOther(entries);
+    final segs = AllocationBars.top5WithOther(
+      entries,
+      otherColor: context.palette.text3,
+    );
     return Column(
       children: [
         SizedBox(
@@ -180,7 +186,7 @@ class _DesktopBars extends StatelessWidget {
                             fit: BoxFit.scaleDown,
                             child: Text(
                               Formats.pct1(segs[i].pct),
-                              style: T.mono(size: 11, color: Colors.black.withValues(alpha: 0.75), weight: FontWeight.w700),
+                              style: context.palette.mono(size: 11, color: Colors.black.withValues(alpha: 0.75), weight: FontWeight.w700),
                             ),
                           )
                         : null,
@@ -203,13 +209,13 @@ class _DesktopBars extends StatelessWidget {
                   children: [
                     Container(width: 8, height: 8, decoration: BoxDecoration(color: e.color, borderRadius: BorderRadius.circular(2))),
                     const SizedBox(width: T.s1),
-                    Text(e.label, style: const TextStyle(fontSize: 12, color: T.text2)),
+                    Text(e.label, style: TextStyle(fontSize: 12, color: context.palette.text2)),
                     const SizedBox(width: T.s1),
                     Text(
                       e.targetPct != null
                           ? '${Formats.pct1(e.pct)} / 目标${Formats.pct1(e.targetPct!)}'
                           : Formats.pct1(e.pct),
-                      style: T.mono(size: 12, color: T.text1),
+                      style: context.palette.mono(size: 12, color: context.palette.text1),
                     ),
                   ],
                 ),
@@ -234,18 +240,18 @@ class _DeviationText extends StatelessWidget {
   Widget build(BuildContext context) {
     final dev = actual - target;
     final color = dev > 0.05
-        ? T.up
+        ? context.palette.up
         : dev < -0.05
-            ? T.down
-            : T.text3;
+            ? context.palette.down
+            : context.palette.text3;
     final sign = dev >= 0 ? '+' : '';
     return Row(
       children: [
-        Text('目标 ${Formats.pct1(target)}', style: T.mono(size: 11, color: T.text3)),
+        Text('目标 ${Formats.pct1(target)}', style: context.palette.mono(size: 11, color: context.palette.text3)),
         const SizedBox(width: T.s1),
         Text(
           '偏差 $sign${Formats.pct1(dev)}',
-          style: T.mono(size: 11, color: color),
+          style: context.palette.mono(size: 11, color: color),
         ),
       ],
     );

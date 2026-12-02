@@ -48,6 +48,7 @@ Future<void> showHoldingMenu(
 }) async {
   final type = AssetType.fromStorage(holding.assetType);
   final closed = isHoldingClosed(holding);
+  final palette = context.palette;
   final overlay =
       Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
   final anchor = overlay.globalToLocal(at);
@@ -59,16 +60,17 @@ Future<void> showHoldingMenu(
     ),
     items: [
       if (!closed && type != AssetType.liability)
-        _item('txn', Icons.receipt_long, '记一笔交易'),
-      if (!closed) _item('price', Icons.update, '更新价格'),
-      _item('edit', Icons.edit, '编辑'),
+        _item(palette, 'txn', Icons.receipt_long, '记一笔交易'),
+      if (!closed) _item(palette, 'price', Icons.update, '更新价格'),
+      _item(palette, 'edit', Icons.edit, '编辑'),
       _item(
+        palette,
         holding.archived ? 'unarchive' : 'archive',
         Icons.archive_outlined,
         holding.archived ? '取消归档' : '归档',
       ),
       const PopupMenuDivider(),
-      _item('delete', Icons.delete_outline, '删除', color: T.up),
+      _item(palette, 'delete', Icons.delete_outline, '删除', color: palette.up),
     ],
   );
   if (value == null || !context.mounted) return;
@@ -129,6 +131,7 @@ Future<void> setHoldingArchived(
 }
 
 PopupMenuItem<String> _item(
+  AppPalette palette,
   String value,
   IconData icon,
   String label, {
@@ -138,9 +141,9 @@ PopupMenuItem<String> _item(
     value: value,
     child: Row(
       children: [
-        Icon(icon, size: 18, color: color ?? T.text2),
+        Icon(icon, size: 18, color: color ?? palette.text2),
         const SizedBox(width: 10),
-        Text(label, style: TextStyle(color: color ?? T.text1)),
+        Text(label, style: TextStyle(color: color ?? palette.text1)),
       ],
     ),
   );

@@ -27,7 +27,7 @@ class CategoryEarningsSummaryCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text('本月分类收益', style: T.label(size: 12))),
+              Expanded(child: Text('本月分类收益', style: context.palette.label(size: 12))),
               TextButton(
                 onPressed: () => context.push('/category-earnings'),
                 child: const Text('查看全部'),
@@ -35,10 +35,10 @@ class CategoryEarningsSummaryCard extends ConsumerWidget {
             ],
           ),
           report.when(
-            loading: () => Text('正在加载分类收益…', style: T.label()),
+            loading: () => Text('正在加载分类收益…', style: context.palette.label()),
             error: (_, _) => Row(
               children: [
-                Expanded(child: Text('分类收益加载失败', style: T.label())),
+                Expanded(child: Text('分类收益加载失败', style: context.palette.label())),
                 TextButton(
                   onPressed: () {
                     ref.invalidate(snapshotsProvider);
@@ -54,11 +54,11 @@ class CategoryEarningsSummaryCard extends ConsumerWidget {
               if (!value.verified) {
                 return Text(
                   '本月分类收益待核对，查看详情处理。',
-                  style: T.label(color: T.warning),
+                  style: context.palette.label(color: context.palette.warning),
                 );
               }
               if (value.isEmpty || value.categories.isEmpty) {
-                return Text('本月暂无可展示的分类收益', style: T.label());
+                return Text('本月暂无可展示的分类收益', style: context.palette.label());
               }
               return Column(
                 children: [
@@ -92,12 +92,12 @@ class _CategorySummaryRow extends StatelessWidget {
         children: [
           Icon(
             category.category.icon,
-            color: category.category.color,
+            color: context.palette.dataColor(category.category.color),
             size: 16,
           ),
           const SizedBox(width: T.s2),
           Expanded(
-            child: Text(category.category.label, style: T.label(size: 12)),
+            child: Text(category.category.label, style: context.palette.label(size: 12)),
           ),
           Flexible(
             child: Text(
@@ -106,14 +106,14 @@ class _CategorySummaryRow extends StatelessWidget {
                   : '${category.profit >= 0 ? '+' : '-'}${Formats.money(category.profit.abs())}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: T.mono(
+              style: context.palette.mono(
                 size: 13,
-                color: hidden ? T.text2 : T.changeColor(category.profit),
+                color: hidden ? context.palette.text2 : context.palette.changeColor(category.profit),
               ),
             ),
           ),
           const SizedBox(width: T.s2),
-          const Icon(Icons.chevron_right, size: 16, color: T.text3),
+          Icon(Icons.chevron_right, size: 16, color: context.palette.text3),
         ],
       ),
     ),

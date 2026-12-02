@@ -96,10 +96,10 @@ class _RotatingSpotlightCardState extends ConsumerState<RotatingSpotlightCard> {
         _scheduleNext();
       },
       child: Material(
-        color: T.surface,
+        color: context.palette.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(T.rCard),
-          side: const BorderSide(color: T.borderSoft),
+          side: BorderSide(color: context.palette.borderSoft),
         ),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
@@ -109,9 +109,9 @@ class _RotatingSpotlightCardState extends ConsumerState<RotatingSpotlightCard> {
                   children: [
                     for (var i = 0; i < 3; i++) ...[
                       if (i > 0)
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.symmetric(vertical: 12),
-                          child: VerticalDivider(width: 1, color: T.borderSoft),
+                          child: VerticalDivider(width: 1, color: context.palette.borderSoft),
                         ),
                       Expanded(child: faces[i].build(context)),
                     ],
@@ -133,10 +133,10 @@ class _RotatingSpotlightCardState extends ConsumerState<RotatingSpotlightCard> {
                     IconButton(
                       tooltip: '下一项',
                       onPressed: _advance,
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.skip_next_outlined,
                         size: 18,
-                        color: T.text2,
+                        color: context.palette.text2,
                       ),
                     ),
                   ],
@@ -346,8 +346,8 @@ class _FaceContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const mainText = T.text1;
-    const subText = T.text3;
+    final mainText = context.palette.text1;
+    final subText = context.palette.text3;
     final has = name != null;
     return InkWell(
       onTap: onTap,
@@ -358,7 +358,7 @@ class _FaceContent extends StatelessWidget {
         child: Row(
           children: [
             if (has) ...[
-              Icon(type!.icon, size: 16, color: T.text2),
+              Icon(type!.icon, size: 16, color: context.palette.text2),
               const SizedBox(width: T.s2),
             ],
             Expanded(
@@ -368,7 +368,7 @@ class _FaceContent extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(fontSize: 10, color: subText),
+                    style: TextStyle(fontSize: 10, color: subText),
                   ),
                   const SizedBox(height: 2),
                   if (has)
@@ -376,7 +376,7 @@ class _FaceContent extends StatelessWidget {
                       name!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: mainText,
@@ -387,7 +387,7 @@ class _FaceContent extends StatelessWidget {
                       emptyText ?? '',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: subText),
+                      style: TextStyle(fontSize: 12, color: subText),
                     ),
                 ],
               ),
@@ -399,14 +399,14 @@ class _FaceContent extends StatelessWidget {
                     : (delta ?? 0) >= 0
                     ? '+${Formats.amount(delta!)}'
                     : Formats.amount(delta!),
-                style: T.mono(
+                style: context.palette.mono(
                   size: 13,
                   weight: FontWeight.w700,
-                  color: T.changeColor(delta ?? 0),
+                  color: context.palette.changeColor(delta ?? 0),
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.chevron_right, size: 16, color: subText),
+              Icon(Icons.chevron_right, size: 16, color: subText),
             ],
           ],
         ),

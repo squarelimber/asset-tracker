@@ -36,8 +36,8 @@ class AssetOverviewCard extends StatelessWidget {
 
   String _amount(double value) =>
       hidden ? Formats.masked() : Formats.amount(value);
-  Color get _profitColor =>
-      todayProfit == null ? T.text3 : T.changeColor(todayProfit!);
+  Color _profitColor(AppPalette palette) =>
+      todayProfit == null ? palette.text3 : palette.changeColor(todayProfit!);
   String get _profit => todayProfit == null
       ? '--'
       : hidden
@@ -50,22 +50,19 @@ class AssetOverviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 1100;
+    final palette = context.palette;
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF263341), Color(0xFF22272F)],
-        ),
+        gradient: palette.overviewGradient,
         borderRadius: BorderRadius.circular(T.rCard),
-        border: Border.all(color: T.border),
+        border: Border.all(color: palette.border),
       ),
-      child: wide ? _desktop() : _compact(),
+      child: wide ? _desktop(palette) : _compact(palette),
     );
   }
 
-  Widget _desktop() => Column(
+  Widget _desktop(AppPalette palette) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Row(
@@ -75,7 +72,7 @@ class AssetOverviewCard extends StatelessWidget {
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
           const SizedBox(width: T.s3),
-          Text('CNY', style: T.mono(size: 11, color: T.text2)),
+          Text('CNY', style: palette.mono(size: 11, color: palette.text2)),
           const Spacer(),
           if (onOpenEarnings != null)
             TextButton.icon(
@@ -93,28 +90,37 @@ class AssetOverviewCard extends StatelessWidget {
           children: [
             Expanded(
               flex: 3,
-              child: _metric('净资产', _amount(netWorth), size: 28),
+              child: _metric(palette, '净资产', _amount(netWorth), size: 28),
             ),
-            _divider(),
+            _divider(palette.borderSoft),
             Expanded(
               flex: 2,
               child: _earningsAction(
                 _metric(
+                  palette,
                   todayLabel,
                   _profit,
-                  color: _profitColor,
+                  color: _profitColor(palette),
                   detail: _percentage,
                   source: todaySource,
                   opensDetails: _todayAction != null,
                 ),
               ),
             ),
-            _divider(),
-            Expanded(flex: 2, child: _metric('总资产', _amount(totalAssets))),
-            _divider(),
+            _divider(palette.borderSoft),
             Expanded(
               flex: 2,
-              child: _metric('总负债', _amount(totalLiabilities), color: T.text2),
+              child: _metric(palette, '总资产', _amount(totalAssets)),
+            ),
+            _divider(palette.borderSoft),
+            Expanded(
+              flex: 2,
+              child: _metric(
+                palette,
+                '总负债',
+                _amount(totalLiabilities),
+                color: palette.text2,
+              ),
             ),
           ],
         ),
@@ -122,14 +128,14 @@ class AssetOverviewCard extends StatelessWidget {
     ],
   );
 
-  Widget _compact() => Column(
+  Widget _compact(AppPalette palette) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Row(
         children: [
-          Text('净资产', style: T.label(size: 12)),
+          Text('净资产', style: palette.label(size: 12)),
           const SizedBox(width: 8),
-          Text('CNY', style: T.mono(size: 10, color: T.text2)),
+          Text('CNY', style: palette.mono(size: 10, color: palette.text2)),
           const Spacer(),
           if (onOpenEarnings != null)
             IconButton(
@@ -140,7 +146,7 @@ class AssetOverviewCard extends StatelessWidget {
           if (onToggleHidden != null) _privacyButton(),
         ],
       ),
-      _number(_amount(netWorth), size: 28),
+      _number(palette, _amount(netWorth), size: 28),
       const SizedBox(height: 14),
       _earningsAction(
         Column(
@@ -148,16 +154,25 @@ class AssetOverviewCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                _metricLabel(todayLabel, opensDetails: _todayAction != null),
+                _metricLabel(
+                  palette,
+                  todayLabel,
+                  opensDetails: _todayAction != null,
+                ),
                 const SizedBox(width: T.s2),
                 Flexible(
-                  child: _number(_profit, size: 14, color: _profitColor),
+                  child: _number(
+                    palette,
+                    _profit,
+                    size: 14,
+                    color: _profitColor(palette),
+                  ),
                 ),
                 if (_percentage != null) ...[
                   const SizedBox(width: 8),
                   Text(
                     _percentage!,
-                    style: T.mono(size: 11, color: _profitColor),
+                    style: palette.mono(size: 11, color: _profitColor(palette)),
                   ),
                 ],
               ],
@@ -165,7 +180,7 @@ class AssetOverviewCard extends StatelessWidget {
             if (todaySource case final source?)
               Padding(
                 padding: const EdgeInsets.only(top: T.s1),
-                child: Text(source, style: T.label(color: T.text3)),
+                child: Text(source, style: palette.label(color: palette.text3)),
               ),
           ],
         ),
@@ -176,14 +191,17 @@ class AssetOverviewCard extends StatelessWidget {
       ),
       Row(
         children: [
-          Expanded(child: _metric('总资产', _amount(totalAssets), size: 16)),
+          Expanded(
+            child: _metric(palette, '总资产', _amount(totalAssets), size: 16),
+          ),
           const SizedBox(width: 20),
           Expanded(
             child: _metric(
+              palette,
               '总负债',
               _amount(totalLiabilities),
               size: 16,
-              color: T.text2,
+              color: palette.text2,
             ),
           ),
         ],
@@ -199,9 +217,9 @@ class AssetOverviewCard extends StatelessWidget {
     selectedIcon: const Icon(Icons.visibility_off_outlined, size: 18),
   );
 
-  Widget _divider() => const Padding(
-    padding: EdgeInsets.symmetric(horizontal: 20),
-    child: VerticalDivider(width: 1, color: T.borderSoft),
+  Widget _divider(Color color) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    child: VerticalDivider(width: 1, color: color),
   );
 
   Widget _earningsAction(Widget child) => _todayAction == null
@@ -221,7 +239,12 @@ class AssetOverviewCard extends StatelessWidget {
           ),
         );
 
-  Widget _number(String text, {required double size, Color? color}) => SizedBox(
+  Widget _number(
+    AppPalette palette,
+    String text, {
+    required double size,
+    Color? color,
+  }) => SizedBox(
     height: size + 8,
     child: FittedBox(
       fit: BoxFit.scaleDown,
@@ -229,12 +252,13 @@ class AssetOverviewCard extends StatelessWidget {
       child: Text(
         text,
         maxLines: 1,
-        style: T.mono(size: size, weight: FontWeight.w500, color: color),
+        style: palette.mono(size: size, weight: FontWeight.w500, color: color),
       ),
     ),
   );
 
   Widget _metric(
+    AppPalette palette,
     String label,
     String value, {
     double size = 22,
@@ -245,23 +269,28 @@ class AssetOverviewCard extends StatelessWidget {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      _metricLabel(label, opensDetails: opensDetails),
+      _metricLabel(palette, label, opensDetails: opensDetails),
       const SizedBox(height: 8),
-      _number(value, size: size, color: color),
+      _number(palette, value, size: size, color: color),
       if (detail != null) ...[
         const SizedBox(height: 4),
-        Text(detail, style: T.mono(size: 11, color: color)),
+        Text(detail, style: palette.mono(size: 11, color: color)),
       ],
-      if (source != null) Text(source, style: T.label(color: T.text3)),
+      if (source != null)
+        Text(source, style: palette.label(color: palette.text3)),
     ],
   );
 
-  Widget _metricLabel(String label, {required bool opensDetails}) => Row(
+  Widget _metricLabel(
+    AppPalette palette,
+    String label, {
+    required bool opensDetails,
+  }) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Text(label, style: T.label()),
+      Text(label, style: palette.label()),
       if (opensDetails)
-        const Icon(Icons.chevron_right, color: T.text2, size: 14),
+        Icon(Icons.chevron_right, color: palette.text2, size: 14),
     ],
   );
 }

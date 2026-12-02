@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/app/theme.dart';
+import 'package:asset_tracker/core/formats.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/trade_stats.dart';
 import 'package:asset_tracker/ui/pages/stats/stats_page.dart';
@@ -99,5 +100,40 @@ void main() {
     await tester.pump();
     await tester.scrollUntilVisible(find.text('现金支付买入'), 200);
     expect(find.text('¥12,345.00'), findsOneWidget);
+  });
+
+  testWidgets('盈利月份占比与近 12 个月图表使用同一范围', (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    var totalValue = 1000.0;
+    final snapshots = List.generate(16, (index) {
+      if (index >= 1 && index <= 8) totalValue += 100;
+      if (index >= 10) totalValue -= 100;
+      final date = DateTime(2025, index + 2, 0);
+      return SnapshotRow(
+        date: todayKey(date),
+        currency: 'CNY',
+        totalValue: totalValue,
+        totalCost: 1000,
+        liabilities: 0,
+        createdAt: date,
+      );
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          snapshotsProvider.overrideWith((ref) => Stream.value(snapshots)),
+          statsProvider.overrideWith((ref) async => stats),
+        ],
+        child: MaterialApp(theme: AppTheme.dark(), home: const StatsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('盈利月份占比'), 150);
+    expect(find.text('42%（5/12 个月）'), findsOneWidget);
+    expect(find.text('最佳月份 2025-05'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
   });
 }

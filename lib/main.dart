@@ -17,11 +17,16 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   AppDatabase db;
   bool hideAmountsOnStartup;
+  AppColorPreset colorPresetOnStartup;
   try {
     db = AppDatabase();
     await DataMigrationService(db).run();
+    final dao = AssetDao(db);
     hideAmountsOnStartup =
-        await AssetDao(db).getSetting(hideAmountsOnStartupKey) == 'true';
+        await dao.getSetting(hideAmountsOnStartupKey) == 'true';
+    colorPresetOnStartup = AppColorPreset.fromStorage(
+      await dao.getSetting(appColorPresetKey),
+    );
   } catch (e) {
     // A corrupt or unreadable database must not leave a dead app: show a
     // recoverable error screen instead of crashing before the first frame.
@@ -38,7 +43,7 @@ Future<void> main() async {
         databaseProvider.overrideWithValue(db),
         hideAmountsProvider.overrideWith((ref) => hideAmountsOnStartup),
       ],
-      child: const AssetTrackerApp(),
+      child: AssetTrackerApp(initialColorPreset: colorPresetOnStartup),
     ),
   );
   // After the first frame: evaluate alert rules and show a local

@@ -6,6 +6,29 @@ import 'package:flutter/material.dart';
 import '../../core/formats.dart';
 import '../tokens.dart';
 
+/// Calendar months shown by the chart, ending at the latest available month.
+List<String> recentMonthlyProfitKeys(Iterable<String> keys) {
+  final dates = keys
+      .map((month) => DateTime.tryParse('$month-01'))
+      .whereType<DateTime>()
+      .toList()
+    ..sort();
+  if (dates.isEmpty) return const [];
+  final last = dates.last;
+  final first = dates.first;
+  final start = DateTime(last.year, last.month - 11);
+  final begin = first.isAfter(start) ? first : start;
+  final months = <String>[];
+  for (
+    var date = begin;
+    !date.isAfter(last);
+    date = DateTime(date.year, date.month + 1)
+  ) {
+    months.add(todayKey(date).substring(0, 7));
+  }
+  return months;
+}
+
 /// Monthly investment profit. Missing months remain gaps in the chart.
 class MonthlyProfitChart extends StatefulWidget {
   const MonthlyProfitChart({
@@ -37,33 +60,11 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
     }
   }
 
-  List<String> _recentCalendarMonths() {
-    final dates =
-        widget.months.keys
-            .map((month) => DateTime.tryParse('$month-01'))
-            .whereType<DateTime>()
-            .toList()
-          ..sort();
-    if (dates.isEmpty) return const [];
-    final last = dates.last;
-    final first = dates.first;
-    final start = DateTime(last.year, last.month - 11);
-    final begin = first.isAfter(start) ? first : start;
-    final months = <String>[];
-    for (
-      var date = begin;
-      !date.isAfter(last);
-      date = DateTime(date.year, date.month + 1)
-    ) {
-      months.add('${date.year}-${date.month.toString().padLeft(2, '0')}');
-    }
-    return months;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final keys = _recentCalendarMonths();
+    final keys = recentMonthlyProfitKeys(widget.months.keys);
     if (keys.isEmpty) return const SizedBox.shrink();
+    final palette = context.palette;
     final now = DateTime.now();
     final current = '${now.year}-${now.month.toString().padLeft(2, '0')}';
     final selected = _selected != null && keys.contains(_selected)
@@ -98,8 +99,8 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
               value: selected,
               isDense: true,
               underline: const SizedBox.shrink(),
-              dropdownColor: T.surface2,
-              style: T.label(size: 13, color: T.text1),
+              dropdownColor: palette.surface2,
+              style: context.palette.label(size: 13, color: context.palette.text1),
               items: [
                 for (final key in keys.reversed)
                   DropdownMenuItem(
@@ -123,12 +124,12 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
                   ? '****'
                   : '${selectedValue >= 0 ? '+' : ''}${Formats.money(selectedValue)}',
               key: const ValueKey('monthly-profit-value'),
-              style: T.mono(
+              style: context.palette.mono(
                 size: 16,
                 weight: FontWeight.w600,
                 color: widget.hideAmounts || selectedValue == null
-                    ? T.text1
-                    : T.changeColor(selectedValue),
+                    ? context.palette.text1
+                    : context.palette.changeColor(selectedValue),
               ),
             ),
           ],
@@ -149,14 +150,14 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
                   borderData: FlBorderData(show: false),
                   extraLinesData: ExtraLinesData(
                     horizontalLines: [
-                      HorizontalLine(y: 0, color: T.text3, strokeWidth: 1),
+                      HorizontalLine(y: 0, color: context.palette.text3, strokeWidth: 1),
                     ],
                   ),
                   gridData: FlGridData(
                     drawVerticalLine: false,
                     horizontalInterval: step,
                     getDrawingHorizontalLine: (_) =>
-                        FlLine(color: T.borderSoft, strokeWidth: 1),
+                        FlLine(color: palette.borderSoft, strokeWidth: 1),
                   ),
                   titlesData: FlTitlesData(
                     topTitles: const AxisTitles(
@@ -177,7 +178,7 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
                             Formats.amountCompact(value),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: T.mono(size: 10, color: T.text3),
+                            style: context.palette.mono(size: 10, color: context.palette.text3),
                           ),
                         ),
                       ),
@@ -215,7 +216,7 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
                                 marker,
                               ].where((part) => part.isNotEmpty).join('\n'),
                               textAlign: TextAlign.center,
-                              style: T.mono(size: 10, color: T.text3),
+                              style: context.palette.mono(size: 10, color: context.palette.text3),
                             ),
                           );
                         },
@@ -248,7 +249,7 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
                             width: 12,
                             borderRadius: BorderRadius.circular(2),
                             color: switch (widget.months[keys[index]]) {
-                              final amount? => T.changeColor(amount),
+                              final amount? => context.palette.changeColor(amount),
                               null => Colors.transparent,
                             },
                           ),
@@ -271,7 +272,7 @@ class _MonthlyProfitChartState extends State<MonthlyProfitChart> {
                 if (containsUnverified) '待：跨月区间收益待核对',
                 if (!widget.hideAmounts && containsZero) '0：零收益',
               ].join('  ·  '),
-              style: T.label(),
+              style: context.palette.label(),
             ),
           ),
         if (widget.onOpenCalendar != null || widget.onOpenProducts != null)

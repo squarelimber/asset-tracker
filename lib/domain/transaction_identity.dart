@@ -1,13 +1,35 @@
+import 'dart:convert';
+
 import '../core/enums.dart';
 import '../data/database.dart';
 
 extension TransactionHistoryTimestamp on TransactionRow {
   DateTime get historyUpdatedAt => ledgerUpdatedAt ?? updatedAt;
+
+  String? get syncKeyBeforeLedgerEdit =>
+      legacySyncKey ??
+      (recordedAtMicros == null ? legacyTransactionSyncKey(this) : null);
 }
+
+/// Values that identified an old sequential-ID flow before it was edited.
+String legacyTransactionSyncKey(TransactionRow row) => jsonEncode([
+  row.accountId,
+  row.holdingId,
+  row.cashSourceId,
+  row.cashTargetId,
+  row.type,
+  row.occurredAt.millisecondsSinceEpoch,
+  row.quantity,
+  row.price,
+  row.amount,
+  row.currency,
+]);
 
 bool isExternalSale(TransactionRow row) =>
     row.type == TransactionType.sell.storageName &&
-    !row.internalMove && row.cashTargetId == null && row.holdingId != null;
+    !row.internalMove &&
+    row.cashTargetId == null &&
+    row.holdingId != null;
 
 bool isRedemptionLeg(TransactionRow row) =>
     row.internalMove &&

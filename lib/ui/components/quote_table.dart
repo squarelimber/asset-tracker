@@ -51,19 +51,19 @@ class QuoteTable extends StatelessWidget {
               Expanded(
                 child: Text(
                   group,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: T.text1,
+                    color: context.palette.text1,
                   ),
                 ),
               ),
               if (sessionLabel != null)
                 Text(
                   sessionLabel!,
-                  style: T.label(
+                  style: context.palette.label(
                     size: 11,
-                    color: sessionOpen ? T.accent : T.text3,
+                    color: sessionOpen ? context.palette.accent : context.palette.text3,
                   ),
                 ),
             ],
@@ -73,14 +73,14 @@ class QuoteTable extends StatelessWidget {
             children: [
               Expanded(
                 flex: 4,
-                child: Text('名称', style: T.label(size: 11, color: T.text3)),
+                child: Text('名称', style: context.palette.label(size: 11, color: context.palette.text3)),
               ),
               Expanded(
                 flex: 3,
                 child: Text(
                   '最新',
                   textAlign: TextAlign.right,
-                  style: T.label(size: 11, color: T.text3),
+                  style: context.palette.label(size: 11, color: context.palette.text3),
                 ),
               ),
               Expanded(
@@ -88,7 +88,7 @@ class QuoteTable extends StatelessWidget {
                 child: Text(
                   '涨跌幅',
                   textAlign: TextAlign.right,
-                  style: T.label(size: 11, color: T.text3),
+                  style: context.palette.label(size: 11, color: context.palette.text3),
                 ),
               ),
             ],
@@ -98,8 +98,8 @@ class QuoteTable extends StatelessWidget {
               onTap: onQuoteTap == null ? null : () => onQuoteTap!(r),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 48),
-                decoration: const BoxDecoration(
-                  border: Border(top: BorderSide(color: T.borderSoft)),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: context.palette.borderSoft)),
                 ),
                 child: Row(
                   children: [
@@ -113,15 +113,15 @@ class QuoteTable extends StatelessWidget {
                             r.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: T.text1,
+                              color: context.palette.text1,
                             ),
                           ),
                           if (r.unit != null && r.unit != 'point')
                             Text(
                               r.unit!,
-                              style: T.label(size: 11, color: T.text3),
+                              style: context.palette.label(size: 11, color: context.palette.text3),
                             ),
                         ],
                       ),
@@ -135,7 +135,7 @@ class QuoteTable extends StatelessWidget {
                           r.fxSymbol != null
                               ? r.price.toStringAsFixed(4)
                               : Formats.num(r.price),
-                          style: T.mono(size: 13),
+                          style: context.palette.mono(size: 13),
                         ),
                       ),
                     ),
@@ -146,9 +146,9 @@ class QuoteTable extends StatelessWidget {
                         alignment: Alignment.centerRight,
                         child: Text(
                           '${r.changePct >= 0 ? '+' : ''}${Formats.pct(r.changePct)}',
-                          style: T.mono(
+                          style: context.palette.mono(
                             size: 12,
-                            color: T.changeColor(r.changePct),
+                            color: context.palette.changeColor(r.changePct),
                           ),
                         ),
                       ),

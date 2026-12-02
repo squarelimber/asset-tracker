@@ -9,6 +9,42 @@ import 'package:asset_tracker/data/database.dart';
 
 /// 「滚动卡停留时间」设置的契约测试：档位文案、持久化读取、脏值兜底。
 void main() {
+  test('app palette loads from settings in a new app session', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final dao = AssetDao(db);
+    ProviderContainer session() {
+      final container = ProviderContainer(
+        overrides: [daoProvider.overrideWithValue(dao)],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    expect(
+      await session().read(appColorPresetProvider.future),
+      AppColorPreset.graphite,
+    );
+    await dao.setSetting(
+      appColorPresetKey,
+      AppColorPreset.highContrast.storageKey,
+    );
+    expect(
+      await session().read(appColorPresetProvider.future),
+      AppColorPreset.highContrast,
+    );
+    await dao.setSetting(appColorPresetKey, AppColorPreset.light.storageKey);
+    expect(
+      await session().read(appColorPresetProvider.future),
+      AppColorPreset.light,
+    );
+    await dao.setSetting(appColorPresetKey, 'unrecognized');
+    expect(
+      await session().read(appColorPresetProvider.future),
+      AppColorPreset.graphite,
+    );
+  });
+
   test('档位文案：整秒不带小数，其余保留一位', () {
     expect(spotlightHoldLabel(5000), '5 秒');
     expect(spotlightHoldLabel(1500), '1.5 秒');

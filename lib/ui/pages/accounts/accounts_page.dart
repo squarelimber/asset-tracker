@@ -199,10 +199,10 @@ class _AccountCard extends ConsumerWidget {
                       account.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
-                        color: T.text1,
+                        color: context.palette.text1,
                       ),
                     ),
                   ),
@@ -214,7 +214,7 @@ class _AccountCard extends ConsumerWidget {
                           (hide
                               ? '****'
                               : '${Formats.money(total)} · ${list!.length} 项'),
-                      style: T.mono(size: 12, color: T.text2),
+                      style: context.palette.mono(size: 12, color: context.palette.text2),
                       textAlign: TextAlign.end,
                     ),
                   ),
@@ -238,15 +238,15 @@ class _AccountCard extends ConsumerWidget {
                 ],
               ),
               if (account.note != null && account.note!.trim().isNotEmpty)
-                Text(account.note!, style: T.label(size: 11, color: T.text3)),
+                Text(account.note!, style: context.palette.label(size: 11, color: context.palette.text3)),
               if (status == null) ...[
-                Text('资产市值 · 折合人民币', style: T.label(size: 11, color: T.text3)),
+                Text('资产市值 · 折合人民币', style: context.palette.label(size: 11, color: context.palette.text3)),
                 if (liabilities != 0)
                   Text(
                     hide
                         ? '负债 ****  ·  净资产 ****'
                         : '负债 ${Formats.money(liabilities)}  ·  净资产 ${Formats.money(total - liabilities)}',
-                    style: T.mono(size: 11, color: T.text2),
+                    style: context.palette.mono(size: 11, color: context.palette.text2),
                   ),
               ],
               if (status == null && list!.isNotEmpty) ...[
@@ -260,13 +260,13 @@ class _AccountCard extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(vertical: T.s1),
                 child: Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         '账户详情（持仓 · 流水）',
-                        style: TextStyle(fontSize: 12, color: T.text3),
+                        style: TextStyle(fontSize: 12, color: context.palette.text3),
                       ),
                     ),
-                    Icon(Icons.chevron_right, size: 16, color: T.text3),
+                    Icon(Icons.chevron_right, size: 16, color: context.palette.text3),
                   ],
                 ),
               ),
@@ -295,7 +295,7 @@ class _AccountCard extends ConsumerWidget {
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: T.up),
+            style: FilledButton.styleFrom(backgroundColor: context.palette.up),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),
@@ -387,7 +387,7 @@ class _AccountTypeBar extends StatelessWidget {
                   Text(
                     '${e.key.label} '
                     '${Formats.pct(total == 0 ? 0 : e.value / total)}',
-                    style: T.mono(size: 11, color: T.text2),
+                    style: context.palette.mono(size: 11, color: context.palette.text2),
                   ),
                   if (!hide) ...[
                     const SizedBox(width: T.s1),
@@ -395,7 +395,7 @@ class _AccountTypeBar extends StatelessWidget {
                     // amount read as one run ("0.00%0.0万").
                     Text(
                       '· ${Formats.amountCompact(e.value)}',
-                      style: T.mono(size: 11, color: T.text3),
+                      style: context.palette.mono(size: 11, color: context.palette.text3),
                     ),
                   ],
                 ],

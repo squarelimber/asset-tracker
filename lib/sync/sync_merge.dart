@@ -312,7 +312,7 @@ class SyncMerger {
     final winner = newer.containsKey('occurredAt')
         ? {
             ...newer,
-            for (final field in ['redemptionGroup', 'opensHolding', 'recordedAtMicros'])
+            for (final field in ['redemptionGroup', 'opensHolding', 'recordedAtMicros', 'legacySyncKey'])
               if (newer[field] == null && other[field] != null)
                 field: other[field],
           }

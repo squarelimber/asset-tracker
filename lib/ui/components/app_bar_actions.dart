@@ -36,7 +36,7 @@ class TerminalAppBarActions extends ConsumerWidget {
             icon: Badge(
               isLabelVisible: unread > 0,
               label: Text('$unread'),
-              backgroundColor: T.up,
+              backgroundColor: context.palette.up,
               child: const Icon(Icons.notifications_outlined),
             ),
             onPressed: () => context.push('/alerts'),

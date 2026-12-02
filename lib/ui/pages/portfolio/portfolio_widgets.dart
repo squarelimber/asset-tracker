@@ -57,7 +57,7 @@ class AllocationCard extends ConsumerWidget {
                 ),
               ],
             ),
-            const Text('暂无资产配置数据', style: TextStyle(color: T.text3)),
+            Text('暂无资产配置数据', style: TextStyle(color: context.palette.text3)),
           ],
         ),
       );
@@ -151,14 +151,14 @@ class AllocationCard extends ConsumerWidget {
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('资产类别', style: T.label(color: T.text3)),
+                        Text('资产类别', style: context.palette.label(color: context.palette.text3)),
                         const SizedBox(height: 2),
                         Text(
                           '${catEntries.length} 类',
-                          style: T.mono(
+                          style: context.palette.mono(
                             size: narrow ? 13 : 15,
                             weight: FontWeight.w700,
-                            color: T.text1,
+                            color: context.palette.text1,
                           ),
                         ),
                       ],
@@ -183,23 +183,23 @@ class AllocationCard extends ConsumerWidget {
                           Text(
                             '实际',
                             textAlign: TextAlign.end,
-                            style: T.label(color: T.text3),
+                            style: context.palette.label(color: context.palette.text3),
                           ),
                           if (!narrow)
                             Text(
                               '金额',
                               textAlign: TextAlign.end,
-                              style: T.label(color: T.text3),
+                              style: context.palette.label(color: context.palette.text3),
                             ),
                           Text(
                             '目标',
                             textAlign: TextAlign.end,
-                            style: T.label(color: T.text3),
+                            style: context.palette.label(color: context.palette.text3),
                           ),
                           Text(
                             '偏离',
                             textAlign: TextAlign.end,
-                            style: T.label(color: T.text3),
+                            style: context.palette.label(color: context.palette.text3),
                           ),
                         ],
                       ),
@@ -223,9 +223,9 @@ class AllocationCard extends ConsumerWidget {
                                   const SizedBox(width: 5),
                                   Text(
                                     e.cat.label,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12,
-                                      color: T.text1,
+                                      color: context.palette.text1,
                                     ),
                                   ),
                                 ],
@@ -244,18 +244,18 @@ class AllocationCard extends ConsumerWidget {
                                           total == 0
                                               ? '--'
                                               : Formats.pct0(e.value / total),
-                                          style: T.mono(
+                                          style: context.palette.mono(
                                             size: 12,
-                                            color: T.text2,
+                                            color: context.palette.text2,
                                           ),
                                         ),
                                         // 隐藏金额时显示掩码占位，保留
                                         // 行高与对齐（不留空变形）。
                                         Text(
                                           amountCompact(e.value),
-                                          style: T.mono(
+                                          style: context.palette.mono(
                                             size: 9,
-                                            color: T.text3,
+                                            color: context.palette.text3,
                                           ),
                                         ),
                                       ],
@@ -265,7 +265,7 @@ class AllocationCard extends ConsumerWidget {
                                           ? '--'
                                           : Formats.pct0(e.value / total),
                                       textAlign: TextAlign.end,
-                                      style: T.mono(size: 12, color: T.text2),
+                                      style: context.palette.mono(size: 12, color: context.palette.text2),
                                     ),
                             ),
                             if (!narrow)
@@ -276,7 +276,7 @@ class AllocationCard extends ConsumerWidget {
                                 child: Text(
                                   amountCompact(e.value),
                                   textAlign: TextAlign.end,
-                                  style: T.mono(size: 11, color: T.text3),
+                                  style: context.palette.mono(size: 11, color: context.palette.text3),
                                 ),
                               ),
                             // 目标%：计划启用后每类都显示 —— 计划里没写的类按 0% 处理
@@ -288,7 +288,7 @@ class AllocationCard extends ConsumerWidget {
                                     ? Formats.pct0((plan[e.cat] ?? 0) / 100)
                                     : '--',
                                 textAlign: TextAlign.end,
-                                style: T.mono(size: 12, color: T.text2),
+                                style: context.palette.mono(size: 12, color: context.palette.text2),
                               ),
                             ),
                             // 偏离 pp：超配红 / 低配绿 / 无计划灰。
@@ -302,10 +302,11 @@ class AllocationCard extends ConsumerWidget {
                                       )
                                     : '',
                                 textAlign: TextAlign.end,
-                                style: T.mono(
+                                style: context.palette.mono(
                                   size: 11,
                                   weight: FontWeight.w600,
                                   color: _devColor(
+                                    context.palette,
                                     e.value / total - (plan[e.cat] ?? 0) / 100,
                                   ),
                                 ),
@@ -325,10 +326,10 @@ class AllocationCard extends ConsumerWidget {
   }
 
   /// 偏离着色：超配（实际 > 目标）红、低配绿、±0.5pp 内视为持平灰。
-  static Color _devColor(double dev) {
-    if (dev > 0.005) return T.up;
-    if (dev < -0.005) return T.down;
-    return T.text3;
+  static Color _devColor(AppPalette palette, double dev) {
+    if (dev > 0.005) return palette.up;
+    if (dev < -0.005) return palette.down;
+    return palette.text3;
   }
 }
 
@@ -380,7 +381,10 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
     final pct = (last / first - 1) * 100;
     return Text(
       '${idx.label} ${pct >= 0 ? '+' : ''}${Formats.pct(pct / 100)}',
-      style: T.mono(size: 10, color: idx.color),
+      style: context.palette.mono(
+        size: 10,
+        color: context.palette.dataColor(idx.color),
+      ),
     );
   }
 
@@ -399,18 +403,18 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   '指数对比',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: T.text1,
+                    color: context.palette.text1,
                   ),
                 ),
                 const SizedBox(height: T.s2),
                 Text(
                   '在收益率视图中显示。已选 ${selection.length} / $_maxBenchmarks',
-                  style: T.label(size: 12),
+                  style: context.palette.label(size: 12),
                 ),
                 const SizedBox(height: T.s3),
                 Wrap(
@@ -584,7 +588,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
               padding: const EdgeInsets.only(bottom: T.s2),
               child: Text(
                 '${Formats.date(_customFrom!)} 至 ${Formats.date(_customTo!)}',
-                style: T.mono(size: 11, color: T.text2),
+                style: context.palette.mono(size: 11, color: context.palette.text2),
               ),
             ),
           snapshots.when(
@@ -607,7 +611,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                   child: Center(
                     child: Text(
                       all.isEmpty ? '暂无净值记录' : '所选区间没有净值记录',
-                      style: const TextStyle(color: T.text3),
+                      style: TextStyle(color: context.palette.text3),
                     ),
                   ),
                 );
@@ -629,7 +633,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
               final mainPct = isRate
                   ? (rateDelta ?? 0) / 100
                   : (stats?.profitPct ?? 0);
-              final color = T.changeColor(mainValue);
+              final color = context.palette.changeColor(mainValue);
               final hideAmounts = ref.watch(hideAmountsProvider);
               String moneyText(double v) =>
                   hideAmounts ? Formats.masked() : Formats.money(v);
@@ -653,7 +657,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                                 children: [
                                   Text(
                                     isRate ? '区间收益' : '区间年化',
-                                    style: T.mono(size: 11, color: T.text3),
+                                    style: context.palette.mono(size: 11, color: context.palette.text3),
                                   ),
                                   const SizedBox(width: 4),
                                   Tooltip(
@@ -680,12 +684,12 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                                           ],
                                         ),
                                       ),
-                                      child: const Padding(
+                                      child: Padding(
                                         padding: EdgeInsets.all(2),
                                         child: Icon(
                                           Icons.info_outline,
                                           size: 13,
-                                          color: T.text3,
+                                          color: context.palette.text3,
                                         ),
                                       ),
                                     ),
@@ -698,7 +702,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                                     ? '年化 ${rateAnnualized == null ? '--' : Formats.pct(rateAnnualized)}'
                                           ' · ${stats.days} 天'
                                     : '${stats.days} 天',
-                                style: T.mono(size: 11, color: T.text3),
+                                style: context.palette.mono(size: 11, color: context.palette.text3),
                               ),
                               // 方案①：已选指数的区间收益率（与资产同区间、
                               // 同起点），一眼对比「我的收益率 vs 指数」。
@@ -728,7 +732,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                               isRate
                                   ? '${mainValue >= 0 ? '+' : ''}${Formats.pct(mainPct)}'
                                   : '${mainValue >= 0 ? '+' : ''}${moneyText(mainValue)}',
-                              style: T.mono(
+                              style: context.palette.mono(
                                 size: 22,
                                 weight: FontWeight.w700,
                                 color: color,
@@ -739,9 +743,9 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                               isRate
                                   ? '${stats.profit >= 0 ? '+' : ''}${moneyText(stats.profit)}'
                                   : '${stats.profitPct >= 0 ? '+' : ''}${Formats.pct(stats.profitPct)}',
-                              style: T.mono(
+                              style: context.palette.mono(
                                 size: 12,
-                                color: isRate ? T.text2 : color,
+                                color: isRate ? context.palette.text2 : color,
                               ),
                             ),
                           ],
@@ -758,11 +762,11 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                         spacing: 14,
                         runSpacing: 4,
                         children: [
-                          _LegendDot(gradient: T.trendGradient, label: '资产'),
+                          _LegendDot(gradient: context.palette.trendGradient, label: '资产'),
                           for (final code in _benchSelected)
                             if (_benchData.containsKey(code))
                               _LegendDot(
-                                color: _benchColor(code),
+                                color: context.palette.dataColor(_benchColor(code)),
                                 label: _benchIndexes
                                     .firstWhere((b) => b.code == code)
                                     .label,
@@ -800,7 +804,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('净值数据加载失败', style: T.mono(size: 12, color: T.text2)),
+                  Text('净值数据加载失败', style: context.palette.mono(size: 12, color: context.palette.text2)),
                   const SizedBox(width: 8),
                   TextButton(
                     onPressed: () => ref.invalidate(snapshotsProvider),
@@ -890,6 +894,7 @@ class _TrendChartState extends State<_TrendChart> {
     final view = widget.view;
     final rates = widget.rates;
     final hideAmounts = widget.hideAmounts;
+    final palette = context.palette;
 
     // Keep measurements neutral; P&L readouts carry red/green semantics.
     final isRate = view == _TrendView.returnRate;
@@ -985,7 +990,7 @@ class _TrendChartState extends State<_TrendChart> {
         if (!isPhone) {
           plotLeft = 48.0;
         } else {
-          final labelStyle = T.mono(size: yLabelSize, color: T.text3);
+          final labelStyle = context.palette.mono(size: yLabelSize, color: context.palette.text3);
           final tp = TextPainter(textDirection: TextDirection.ltr);
           var widest = 0.0;
           for (final tick in ticks.ticks) {
@@ -1043,7 +1048,7 @@ class _TrendChartState extends State<_TrendChart> {
                           drawVerticalLine: false,
                           horizontalInterval: ticks.step,
                           getDrawingHorizontalLine: (v) => FlLine(
-                            color: T.borderSoft,
+                            color: palette.borderSoft,
                             strokeWidth: 1,
                             dashArray: const [4, 4],
                           ),
@@ -1072,9 +1077,9 @@ class _TrendChartState extends State<_TrendChart> {
                                     ),
                                     child: Text(
                                       valueText(v),
-                                      style: T.mono(
+                                      style: context.palette.mono(
                                         size: yLabelSize,
-                                        color: T.text3,
+                                        color: context.palette.text3,
                                       ),
                                     ),
                                   ),
@@ -1107,7 +1112,7 @@ class _TrendChartState extends State<_TrendChart> {
                                   padding: EdgeInsets.only(left: leftPad),
                                   child: Text(
                                     label,
-                                    style: T.mono(size: 10, color: T.text3),
+                                    style: context.palette.mono(size: 10, color: context.palette.text3),
                                   ),
                                 );
                               },
@@ -1157,12 +1162,12 @@ class _TrendChartState extends State<_TrendChart> {
                           LineChartBarData(
                             spots: points,
                             isCurved: false,
-                            color: T.trendFrom,
+                            color: palette.trendFrom,
                             barWidth: 1.6,
                             dotData: const FlDotData(show: false),
                             belowBarData: BarAreaData(
                               show: true,
-                              gradient: T.trendAreaGradient,
+                              gradient: palette.trendAreaGradient,
                             ),
                           ),
                           for (final entry in benchSeries.entries)
@@ -1170,7 +1175,7 @@ class _TrendChartState extends State<_TrendChart> {
                               spots: entry.value,
                               isCurved: false,
                               curveSmoothness: 0.25,
-                              color: entry.key.color.withValues(alpha: 0.8),
+                              color: palette.dataColor(entry.key.color).withValues(alpha: 0.8),
                               barWidth: 1.5,
                               dotData: const FlDotData(show: false),
                             ),
@@ -1202,6 +1207,7 @@ class _TrendChartState extends State<_TrendChart> {
                                 lastX: points.last.x,
                                 lastValue: lastValue,
                                 hideAmounts: hideAmounts,
+                                palette: palette,
                               ),
                             ),
                           ),
@@ -1292,6 +1298,7 @@ class _TrendOverlayPainter extends CustomPainter {
     required this.lastX,
     required this.lastValue,
     required this.hideAmounts,
+    required this.palette,
   });
 
   final int? hoverIndex;
@@ -1305,6 +1312,7 @@ class _TrendOverlayPainter extends CustomPainter {
   final double lastX;
   final double lastValue;
   final bool hideAmounts;
+  final AppPalette palette;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1320,7 +1328,7 @@ class _TrendOverlayPainter extends CustomPainter {
     canvas.drawCircle(
       lastPoint,
       3,
-      Paint()..color = T.trendTo.withValues(alpha: 0.9),
+      Paint()..color = palette.trendTo.withValues(alpha: 0.9),
     );
     final idx = hoverIndex;
     if (idx == null || idx < 0 || idx >= list.length) return;
@@ -1329,7 +1337,7 @@ class _TrendOverlayPainter extends CustomPainter {
     final value = isRate ? rates[idx] - rateBase : list[idx].totalValue;
 
     final paint = Paint()
-      ..color = T.text3.withValues(alpha: 0.5)
+      ..color = palette.text3.withValues(alpha: 0.5)
       ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
     final x = xOf(idx.toDouble());
@@ -1372,7 +1380,7 @@ class _TrendOverlayPainter extends CustomPainter {
     var widest = 0.0;
     for (final line in lines) {
       final tp = TextPainter(
-        text: TextSpan(text: line, style: T.mono(size: 11)),
+        text: TextSpan(text: line, style: palette.mono(size: 11)),
         textDirection: TextDirection.ltr,
       )..layout();
       painters.add(tp);
@@ -1390,9 +1398,9 @@ class _TrendOverlayPainter extends CustomPainter {
     if (left + boxW > size.width) left = size.width - boxW - 2;
     const top = 6.0;
     final rect = Rect.fromLTWH(left, top, boxW, boxH);
-    final bg = Paint()..color = T.surface2.withValues(alpha: 0.96);
+    final bg = Paint()..color = palette.surface2.withValues(alpha: 0.96);
     final border = Paint()
-      ..color = T.border
+      ..color = palette.border
       ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
     final rr = RRect.fromRectAndRadius(rect, const Radius.circular(8));
@@ -1402,13 +1410,13 @@ class _TrendOverlayPainter extends CustomPainter {
     var y = top + padY;
     for (var i = 0; i < painters.length; i++) {
       final color = switch (i) {
-        0 => T.text2,
-        1 => T.text1,
-        _ => deltaValue == null ? T.text2 : T.changeColor(deltaValue),
+        0 => palette.text2,
+        1 => palette.text1,
+        _ => deltaValue == null ? palette.text2 : palette.changeColor(deltaValue),
       };
       painters[i].text = TextSpan(
         text: lines[i],
-        style: T.mono(size: 11, color: color),
+        style: palette.mono(size: 11, color: color),
       );
       painters[i].layout();
       painters[i].paint(canvas, Offset(left + padX, y));
@@ -1441,7 +1449,8 @@ class _TrendOverlayPainter extends CustomPainter {
       old.xSpan != xSpan ||
       old.lastX != lastX ||
       old.lastValue != lastValue ||
-      old.hideAmounts != hideAmounts;
+      old.hideAmounts != hideAmounts ||
+      old.palette != palette;
 }
 
 class _LegendDot extends StatelessWidget {
@@ -1463,7 +1472,7 @@ class _LegendDot extends StatelessWidget {
           painter: _LinePainter(color: color, gradient: gradient),
         ),
         const SizedBox(width: 5),
-        Text(label, style: T.mono(size: 11, color: T.text2)),
+        Text(label, style: context.palette.mono(size: 11, color: context.palette.text2)),
       ],
     );
   }

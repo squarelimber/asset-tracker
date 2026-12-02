@@ -284,6 +284,94 @@ void main() {
     }
   });
 
+  test('a corrected legacy income retains one ID and one balance across sync', () async {
+    final holding = await seedHolding(amount: 100);
+    final account = (await dao.getHolding(holding))!.accountId;
+    final id = await dao.createTransaction(TransactionsCompanion.insert(
+      id: const Value(1),
+      accountId: account,
+      cashTargetId: Value(holding),
+      type: TransactionType.income.storageName,
+      amount: 100,
+      costMovedAmount: const Value(100),
+      occurredAt: DateTime(2026, 1, 2),
+      updatedAt: Value(DateTime(2026, 1, 2)),
+    ));
+    expect((await service.sync()).ok, isTrue);
+    final secondDb = AppDatabase(NativeDatabase.memory());
+    addTearDown(secondDb.close);
+    final secondDao = AssetDao(secondDb);
+    final second = SyncService(secondDao,
+      apiFactory: (url, token) => SyncApi(url, token: token, client: server.client),
+    );
+    const target = (url: 'http://fake:8787', token: null as String?);
+    expect((await second.sync(target: target)).ok, isTrue);
+
+    final ledger = TransactionService(dao);
+    final original = (await dao.getTransaction(id))!;
+    final preview = await ledger.previewCorrection(original, amount: 120);
+    final saved = await ledger.saveCorrection(preview);
+    expect(saved.ok, isTrue, reason: saved.message);
+    final uploaded = await service.sync();
+    expect(uploaded.ok, isTrue, reason: uploaded.message);
+    expect((await second.sync(target: target)).ok, isTrue);
+    expect((await service.sync()).ok, isTrue);
+
+    for (final device in [dao, secondDao]) {
+      final row = (await device.getTransactions()).single;
+      expect(row.id, id);
+      expect(row.amount, 120);
+      expect((await device.getHolding(holding))!.quantity, 120);
+    }
+    expect(server.snapshot['transactions'], hasLength(1));
+  });
+
+  test('same-time purchases from different cash holdings survive sync', () async {
+    final firstCash = await seedHolding(amount: 100);
+    final account = (await dao.getHolding(firstCash))!.accountId;
+    final secondCash = await dao.createHolding(HoldingsCompanion.insert(
+      accountId: account, name: 'Second cash', assetType: 'cash',
+      quantity: const Value(100), costPrice: const Value(100),
+    ));
+    final fund = await dao.createHolding(HoldingsCompanion.insert(
+      accountId: account, name: 'Fund', assetType: 'etf',
+    ));
+    final otherDb = AppDatabase(NativeDatabase.memory());
+    addTearDown(otherDb.close);
+    final otherDao = AssetDao(otherDb);
+    final other = SyncService(otherDao,
+      apiFactory: (url, token) => SyncApi(url, token: token, client: server.client),
+    );
+    const target = (url: 'http://fake:8787', token: null as String?);
+    expect((await service.sync()).ok, isTrue);
+    expect((await other.sync(target: target)).ok, isTrue);
+    final when = DateTime(2026, 7, 20, 10);
+    final tiedVersion = DateTime.now().add(const Duration(seconds: 5));
+    for (final (device, source) in [(dao, firstCash), (otherDao, secondCash)]) {
+      final result = await TransactionService(device).record(
+        accountId: account, holdingId: fund, cashSourceId: source,
+        type: TransactionType.buy, quantity: 10, price: 1, amount: 10,
+        occurredAt: when,
+      );
+      expect(result.ok, isTrue, reason: result.message);
+      for (final id in [firstCash, secondCash, fund]) {
+        await device.updateHolding((await device.getHolding(id))!, now: tiedVersion);
+      }
+    }
+    expect((await service.sync()).ok, isTrue);
+    final merged = await other.sync(target: target);
+    expect(merged.ok, isTrue, reason: merged.message);
+    expect((await service.sync()).ok, isTrue);
+
+    for (final device in [dao, otherDao]) {
+      expect((await device.getTransactions()).map((row) => row.cashSourceId),
+          unorderedEquals([firstCash, secondCash]));
+      expect((await device.getHolding(fund))!.quantity, 20);
+      expect((await device.getHolding(firstCash))!.quantity, 90);
+      expect((await device.getHolding(secondCash))!.quantity, 90);
+    }
+  });
+
   test(
     'downloaded changes still schedule a rebuild when the upload fails',
     () async {

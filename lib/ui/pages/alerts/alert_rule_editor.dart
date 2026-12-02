@@ -275,7 +275,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
                     onChanged: (v) => setState(() => _followTarget = v),
                   ),
                   if (_followTarget)
-                    Text('目标配置仅保存在本机，可通过备份转移；同步规则不会同步此目标。', style: T.label()),
+                    Text('目标配置仅保存在本机，可通过备份转移；同步规则不会同步此目标。', style: context.palette.label()),
                   if (!_followTarget)
                     TextFormField(
                       controller: _primary,
@@ -295,7 +295,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
                       equityPct == null
                           ? '当前权益占比：暂无数据'
                           : '当前权益占比：${equityPct.toStringAsFixed(1)}%',
-                      style: T.label(),
+                      style: context.palette.label(),
                     ),
                   ),
                 ] else if (_type == AlertRuleType.cashflow) ...[
@@ -323,7 +323,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
                     value: _shortMonth,
                     onChanged: (v) => setState(() => _shortMonth = v),
                   ),
-                  Text('仅在 App 检查时触发；关闭 App 后不会定时检查。', style: T.label()),
+                  Text('仅在 App 检查时触发；关闭 App 后不会定时检查。', style: context.palette.label()),
                 ] else ...[
                   TextFormField(
                     controller: _primary,
@@ -342,7 +342,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
                         largest == null
                             ? '当前最大持仓占比：暂无完整数据'
                             : '当前最大持仓：${largest.name} · ${(largestValue / summary!.totalAssets * 100).toStringAsFixed(1)}%',
-                        style: T.label(),
+                        style: context.palette.label(),
                       ),
                     ),
                   if (_type == AlertRuleType.drawdown)
@@ -352,7 +352,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
                         summary?.todayChangePct == null
                             ? '当前单日变化：暂无数据'
                             : '当前单日变化：${(summary!.todayChangePct! * 100).toStringAsFixed(2)}%',
-                        style: T.label(),
+                        style: context.palette.label(),
                       ),
                     ),
                 ],

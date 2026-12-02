@@ -4,6 +4,7 @@ import '../core/history_sync.dart';
 import '../data/asset_dao.dart';
 import '../data/database.dart';
 import '../domain/holding_valuation.dart';
+import '../domain/transaction_identity.dart';
 import '../domain/transaction_service.dart';
 import 'sync_api.dart';
 import 'sync_format.dart';
@@ -293,13 +294,19 @@ class SyncService {
             'accountId', 'holdingId', 'cashSourceId', 'cashTargetId',
             'type', 'quantity', 'price', 'amount', 'currency',
           ];
-          final order = row['recordedAtMicros'];
-          final otherOrder = other['recordedAtMicros'];
+          final order = (row['recordedAtMicros'] as num?)?.toInt();
+          final otherOrder = (other['recordedAtMicros'] as num?)?.toInt();
           // A holding may legitimately be repointed by sync dedup. Only
           // compare the existing numeric links on legacy transactions.
-          final incompatible = order != null && otherOrder != null
-              ? order != otherOrder
-              : immutable.any((field) => row[field] != other[field]);
+          final originalKey = row['legacySyncKey'] as String?;
+          final otherKey = other['legacySyncKey'] as String?;
+          final incompatible = switch ((order, otherOrder, originalKey, otherKey)) {
+            (final int a, final int b, _, _) => a != b,
+            (_, _, final String a, final String b) => a != b,
+            (_, _, final String key, null) || (_, _, null, final String key) =>
+              !_matchesLegacyEdit(row, other, key),
+            _ => immutable.any((field) => row[field] != other[field]),
+          };
           if (!incompatible &&
               !remappedReference(row, 'accountId', accountIds) &&
               !['holdingId', 'cashSourceId', 'cashTargetId'].any(
@@ -359,6 +366,18 @@ class SyncService {
     }
     await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
     return true;
+  }
+
+  static bool _matchesLegacyEdit(
+    Map<String, dynamic> row,
+    Map<String, dynamic> other,
+    String originalKey,
+  ) {
+    final currentKey = legacyTransactionSyncKey(_rowToTransaction(row));
+    final otherKey = legacyTransactionSyncKey(_rowToTransaction(other));
+    // Legacy peers can return an already corrected row without the new key.
+    return currentKey == otherKey ||
+        originalKey == (row['legacySyncKey'] == null ? currentKey : otherKey);
   }
 
   Future<void> _apply(MergeOutcome outcome) async {
@@ -523,66 +542,12 @@ class SyncService {
       case SyncTables.transactions:
         final id = (row['id'] as num?)?.toInt();
         if (id == null) return;
+        final incoming = _rowToTransaction(row).copyWith(updatedAt: updatedAt);
         final txn = await _dao.getTransaction(id);
-        if (txn != null) {
-          if (txn.updatedAt.isAfter(updatedAt)) return;
-          await _dao.updateTransaction(_rowToTransaction(row), now: updatedAt);
-        } else {
-          // A locally recorded flow can collide with the incoming row on
-          // the business unique key (account/holding/type/time/amount)
-          // while having a different id. The two rows are equivalent by
-          // definition — skip instead of failing the whole sync round.
-          try {
-            await _dao.createTransaction(
-              TransactionsCompanion.insert(
-                id: Value(id),
-                accountId: (row['accountId'] as num?)?.toInt() ?? 0,
-                holdingId: row['holdingId'] == null
-                    ? const Value.absent()
-                    : Value((row['holdingId'] as num).toInt()),
-                cashSourceId: row['cashSourceId'] == null
-                    ? const Value.absent()
-                    : Value((row['cashSourceId'] as num).toInt()),
-                cashTargetId: row['cashTargetId'] == null
-                    ? const Value.absent()
-                    : Value((row['cashTargetId'] as num).toInt()),
-                type: row['type']?.toString() ?? 'transfer_in',
-                quantity: row['quantity'] == null
-                    ? const Value.absent()
-                    : Value((row['quantity'] as num).toDouble()),
-                price: row['price'] == null
-                    ? const Value.absent()
-                    : Value((row['price'] as num).toDouble()),
-                amount: (row['amount'] as num?)?.toDouble() ?? 0,
-                currency: Value(row['currency']?.toString() ?? 'CNY'),
-                occurredAt: parseIso(row['occurredAt']) ?? DateTime.now(),
-                note: row['note'] == null
-                    ? const Value.absent()
-                    : Value(row['note'].toString()),
-                costMoved: row['costMoved'] == null
-                    ? const Value.absent()
-                    : Value(row['costMoved'] == true),
-                // Absent from peers that predate the column; keep NULL so the
-                // replay falls back to the raw amount on our side too.
-                costMovedAmount: row['costMovedAmount'] == null
-                    ? const Value.absent()
-                    : Value((row['costMovedAmount'] as num).toDouble()),
-                // Absent from peers that predate the column: internal-leg
-                // rows from an older build keep the legacy realized reading.
-                internalMove: row['internalMove'] == null
-                    ? const Value.absent()
-                    : Value(row['internalMove'] == true),
-                redemptionGroup: Value(row['redemptionGroup'] as String?),
-                opensHolding: Value(row['opensHolding'] as bool?),
-                recordedAtMicros: Value((row['recordedAtMicros'] as num?)?.toInt()),
-                ledgerUpdatedAt: Value(parseIso(row['ledgerUpdatedAt'])),
-                externalSellPrincipal: Value((row['externalSellPrincipal'] as num?)?.toDouble()),
-                updatedAt: Value(updatedAt),
-              ),
-            );
-          } on Exception catch (e) {
-            if (!e.toString().contains('UNIQUE constraint failed')) rethrow;
-          }
+        if (txn == null) {
+          await _dao.createTransaction(incoming.toCompanion(false));
+        } else if (!txn.updatedAt.isAfter(updatedAt)) {
+          await _dao.updateTransaction(incoming, now: updatedAt);
         }
       case SyncTables.snapshots:
         final date = row['date']?.toString() ?? '';
@@ -712,6 +677,7 @@ class SyncService {
         redemptionGroup: row['redemptionGroup'] as String?,
         opensHolding: row['opensHolding'] as bool?,
         recordedAtMicros: (row['recordedAtMicros'] as num?)?.toInt(),
+        legacySyncKey: row['legacySyncKey'] as String?,
         ledgerUpdatedAt: parseIso(row['ledgerUpdatedAt']),
         externalSellPrincipal: (row['externalSellPrincipal'] as num?)?.toDouble(),
         updatedAt: parseIso(row['updatedAt']) ?? DateTime.now(),

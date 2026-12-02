@@ -23,7 +23,7 @@ class IntradayLineChart extends StatelessWidget {
     this.lastMinute = 900,
     this.morningEnd = 690,
     this.maxGap = 10,
-    this.color = T.accent,
+    this.color,
     this.height = 175,
     this.gridAtBounds = false,
   });
@@ -35,7 +35,7 @@ class IntradayLineChart extends StatelessWidget {
   final int lastMinute;
   final int morningEnd;
   final int maxGap;
-  final Color color;
+  final Color? color;
   final double height;
   final bool gridAtBounds;
 
@@ -79,12 +79,12 @@ class IntradayLineChart extends StatelessWidget {
       high + padding,
       targetCount: height <= 175 ? 3 : 4,
     );
-    const gridLine = FlLine(
-      color: T.borderSoft,
+    final gridLine = FlLine(
+      color: context.palette.borderSoft,
       strokeWidth: 1,
       dashArray: [4, 4],
     );
-    final labelStyle = T.mono(size: 10, color: T.text3);
+    final labelStyle = context.palette.mono(size: 10, color: context.palette.text3);
     final painter = TextPainter(
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
@@ -161,7 +161,7 @@ class IntradayLineChart extends StatelessWidget {
                     for (final group in groups)
                       LineChartBarData(
                         spots: group,
-                        color: color,
+                        color: color ?? context.palette.accent,
                         barWidth: 1.8,
                         dotData: FlDotData(show: group.length == 1),
                       ),
@@ -173,7 +173,7 @@ class IntradayLineChart extends StatelessWidget {
                           getDotPainter: (_, _, _, _) => FlDotCirclePainter(
                             radius: 4,
                             color: m.color,
-                            strokeColor: T.surface,
+                            strokeColor: context.palette.surface,
                             strokeWidth: 1,
                           ),
                         ),
@@ -187,7 +187,7 @@ class IntradayLineChart extends StatelessWidget {
                         for (final p in items)
                           LineTooltipItem(
                             '${minuteLabel(fromAxis(p.x.round()))}  ${formatValue(p.y)}',
-                            T.mono(size: 11),
+                            context.palette.mono(size: 11),
                           ),
                       ],
                     ),

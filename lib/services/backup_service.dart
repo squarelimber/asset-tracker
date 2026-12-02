@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../core/formats.dart';
+import '../core/history_sync.dart';
 import '../data/asset_dao.dart';
 import '../data/database.dart';
 import '../domain/target_allocation.dart' show targetAllocationKey;
@@ -175,6 +176,11 @@ class BackupService {
         ]) {
           await table();
         }
+        await _dao.deleteSetting(portfolioIntradaySamplesKey);
+        final revision = int.tryParse(
+          await _dao.getSetting(ledgerRestoreRevisionKey) ?? '',
+        ) ?? 0;
+        await _dao.setSetting(ledgerRestoreRevisionKey, '${revision + 1}');
         // Explicit ids for every row: the validation model and the actual
         // written rows must agree (a used device's real AUTOINCREMENT
         // sequence would hand out different ids than maxExplicit+1 and
@@ -288,6 +294,7 @@ class BackupService {
               redemptionGroup: Value(t['redemptionGroup'] as String?),
               opensHolding: Value(t['opensHolding'] as bool?),
               recordedAtMicros: Value((t['recordedAtMicros'] as num?)?.toInt()),
+              legacySyncKey: Value(t['legacySyncKey'] as String?),
               ledgerUpdatedAt: Value(_parseDate(t['ledgerUpdatedAt']) ??
                   _parseDate(t['updatedAt']) ?? _parseDate(t['occurredAt'])),
               updatedAt: Value(restoredAt),
@@ -469,6 +476,7 @@ class BackupService {
     if (t.redemptionGroup != null) 'redemptionGroup': t.redemptionGroup,
     if (t.opensHolding != null) 'opensHolding': t.opensHolding,
     if (t.recordedAtMicros != null) 'recordedAtMicros': t.recordedAtMicros,
+    if (t.legacySyncKey != null) 'legacySyncKey': t.legacySyncKey,
     'updatedAt': t.updatedAt.toIso8601String(),
   };
 

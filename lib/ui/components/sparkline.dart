@@ -21,7 +21,7 @@ class Sparkline extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CustomPaint(
         size: Size(width, height),
-        painter: _SparklinePainter(values, color ?? T.accent),
+        painter: _SparklinePainter(values, color ?? context.palette.accent),
       );
 }
 

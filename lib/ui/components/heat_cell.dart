@@ -39,10 +39,10 @@ class HeatCell extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: T.heat(value, min, max),
+        color: context.palette.heat(value, min, max),
         borderRadius: BorderRadius.circular(4),
         border: Border.all(
-          color: borderColor ?? T.borderSoft,
+          color: borderColor ?? context.palette.borderSoft,
           width: borderColor == null ? 1 : 2,
         ),
       ),
@@ -53,9 +53,9 @@ class HeatCell extends StatelessWidget {
               ? null
               : Text(
                   label!,
-                  style: T.mono(
+                  style: context.palette.mono(
                     size: labelSize,
-                    color: value == 0 ? T.text2 : T.text1,
+                    color: value == 0 ? context.palette.text2 : context.palette.text1,
                     weight: FontWeight.w600,
                   ),
                 )),

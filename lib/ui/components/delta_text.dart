@@ -14,7 +14,7 @@ class DeltaText extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text ?? Formats.pct1(value),
-      style: T.mono(size: size, color: T.changeColor(value), weight: FontWeight.w600),
+      style: context.palette.mono(size: size, color: context.palette.changeColor(value), weight: FontWeight.w600),
     );
   }
 }

@@ -139,7 +139,7 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
               const SizedBox(height: T.s2),
               Text(
                 '${range.from} 至 ${range.to}',
-                style: T.mono(size: 12, color: T.text2),
+                style: context.palette.mono(size: 12, color: context.palette.text2),
               ),
               const SizedBox(height: T.s4),
               ...report.when(
@@ -164,12 +164,12 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
               const SizedBox(height: T.s2),
               Text(
                 '按当前资产分类汇总历史收益，修改分类后，历史收益也会重新归类。包含区间内已清仓或归档的产品。',
-                style: T.label(),
+                style: context.palette.label(),
               ),
               const SizedBox(height: T.s2),
               Text(
                 '收益沿用收益日历的历史快照口径，剔除本金进出。收益率为区间收益除以期初市值；期初市值不大于零时显示 --。',
-                style: T.label(),
+                style: context.palette.label(),
               ),
             ],
           ),
@@ -185,15 +185,15 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.info_outline, size: 20, color: T.warning),
+                  Icon(Icons.info_outline, size: 20, color: context.palette.warning),
                   SizedBox(width: T.s2),
                   Expanded(child: Text('该区间收益待核对')),
                 ],
               ),
               const SizedBox(height: T.s2),
-              Text('核对完成后可查看分类收益。', style: T.label()),
+              Text('核对完成后可查看分类收益。', style: context.palette.label()),
               for (final issue in report.issues) ...[
                 const SizedBox(height: T.s3),
                 EarningsIssueNotice(issue: issue),
@@ -210,13 +210,13 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
             padding: const EdgeInsets.symmetric(vertical: T.s5),
             child: Column(
               children: [
-                const Icon(Icons.bar_chart_outlined, size: 32, color: T.text3),
+                Icon(Icons.bar_chart_outlined, size: 32, color: context.palette.text3),
                 const SizedBox(height: T.s3),
                 const Text('该区间暂无收益快照'),
                 const SizedBox(height: T.s2),
                 Text(
                   '可以切换时间区间，或记录持仓后再来查看。',
-                  style: T.label(),
+                  style: context.palette.label(),
                   textAlign: TextAlign.center,
                 ),
               ],
@@ -242,7 +242,7 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('区间收益', style: T.label(size: 12)),
+            Text('区间收益', style: context.palette.label(size: 12)),
             const SizedBox(height: T.s2),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -256,12 +256,12 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
                       child: Text(
                         hidden ? '****' : _money(report.totalProfit),
                         key: const ValueKey('category-summary-profit'),
-                        style: T.mono(
+                        style: context.palette.mono(
                           size: 28,
                           weight: FontWeight.w600,
                           color: hidden
-                              ? T.text1
-                              : T.changeColor(report.totalProfit),
+                              ? context.palette.text1
+                              : context.palette.changeColor(report.totalProfit),
                         ),
                       ),
                     ),
@@ -273,18 +273,18 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Text('区间收益率', style: T.label()),
+                      Text('区间收益率', style: context.palette.label()),
                       const SizedBox(height: T.s1),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
                           hidden ? '****' : _rate(report.totalRate),
                           key: const ValueKey('category-summary-rate'),
-                          style: T.mono(
+                          style: context.palette.mono(
                             size: 17,
                             color: hidden
-                                ? T.text1
-                                : T.changeColor(report.totalRate ?? 0),
+                                ? context.palette.text1
+                                : context.palette.changeColor(report.totalRate ?? 0),
                           ),
                         ),
                       ),
@@ -296,7 +296,7 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
             const SizedBox(height: T.s3),
             Text(
               '${categories.length} 类资产 · ${report.days} 天快照记录',
-              style: T.label(),
+              style: context.palette.label(),
             ),
           ],
         ),
@@ -313,7 +313,7 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
             ),
             Text(
               initial == null ? '按收益金额排序' : '优先展示${initial.label}',
-              style: T.label(),
+              style: context.palette.label(),
             ),
           ],
         ),
@@ -378,7 +378,7 @@ class _CategoryCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Icon(category.icon, size: 20, color: category.color),
+                        Icon(category.icon, size: 20, color: context.palette.dataColor(category.color)),
                         const SizedBox(width: T.s3),
                         Expanded(
                           child: Column(
@@ -392,7 +392,7 @@ class _CategoryCard extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(height: T.s1),
-                              Text('${products.length} 个产品', style: T.label()),
+                              Text('${products.length} 个产品', style: context.palette.label()),
                             ],
                           ),
                         ),
@@ -405,12 +405,12 @@ class _CategoryCard extends StatelessWidget {
                                 fit: BoxFit.scaleDown,
                                 child: Text(
                                   hidden ? '****' : _money(entry.profit),
-                                  style: T.mono(
+                                  style: context.palette.mono(
                                     size: 17,
                                     weight: FontWeight.w600,
                                     color: hidden
-                                        ? T.text1
-                                        : T.changeColor(entry.profit),
+                                        ? context.palette.text1
+                                        : context.palette.changeColor(entry.profit),
                                   ),
                                 ),
                               ),
@@ -419,7 +419,7 @@ class _CategoryCard extends StatelessWidget {
                                 fit: BoxFit.scaleDown,
                                 child: Text(
                                   hidden ? '****' : _rate(entry.rate),
-                                  style: T.mono(size: 12, color: T.text2),
+                                  style: context.palette.mono(size: 12, color: context.palette.text2),
                                 ),
                               ),
                             ],
@@ -429,7 +429,7 @@ class _CategoryCard extends StatelessWidget {
                         Icon(
                           expanded ? Icons.expand_less : Icons.expand_more,
                           size: 20,
-                          color: T.text3,
+                          color: context.palette.text3,
                         ),
                       ],
                     ),
@@ -452,8 +452,8 @@ class _CategoryCard extends StatelessWidget {
           if (expanded)
             Container(
               key: ValueKey('category-products-${category.storageName}'),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: T.borderSoft)),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: context.palette.borderSoft)),
               ),
               padding: const EdgeInsets.symmetric(
                 horizontal: T.s4,
@@ -463,7 +463,7 @@ class _CategoryCard extends StatelessWidget {
                 children: [
                   for (var index = 0; index < products.length; index++) ...[
                     if (index > 0)
-                      const Divider(height: 1, color: T.borderSoft),
+                      Divider(height: 1, color: context.palette.borderSoft),
                     _ProductRow(product: products[index], hidden: hidden),
                   ],
                 ],
@@ -495,7 +495,7 @@ class _ProductRow extends StatelessWidget {
               Text(product.name, style: const TextStyle(fontSize: 12)),
               if (product.closed) ...[
                 const SizedBox(height: T.s1),
-                Text('期末已清仓', style: T.label(size: 10)),
+                Text('期末已清仓', style: context.palette.label(size: 10)),
               ],
             ],
           ),
@@ -510,9 +510,9 @@ class _ProductRow extends StatelessWidget {
                 fit: BoxFit.scaleDown,
                 child: Text(
                   hidden ? '****' : _money(product.profit),
-                  style: T.mono(
+                  style: context.palette.mono(
                     size: 13,
-                    color: hidden ? T.text1 : T.changeColor(product.profit),
+                    color: hidden ? context.palette.text1 : context.palette.changeColor(product.profit),
                   ),
                 ),
               ),
@@ -521,7 +521,7 @@ class _ProductRow extends StatelessWidget {
                 fit: BoxFit.scaleDown,
                 child: Text(
                   hidden ? '****' : _rate(product.rate),
-                  style: T.mono(size: 11, color: T.text2),
+                  style: context.palette.mono(size: 11, color: context.palette.text2),
                 ),
               ),
             ],
@@ -549,7 +549,7 @@ class _ProfitBar extends StatelessWidget {
         child: FractionallySizedBox(
           widthFactor: (positive ? profit > 0 : profit < 0) ? fraction : 0,
           child: ColoredBox(
-            color: T.changeColor(profit),
+            color: context.palette.changeColor(profit),
             child: const SizedBox(height: 4),
           ),
         ),
@@ -561,8 +561,8 @@ class _ProfitBar extends StatelessWidget {
         child: Row(
           children: [
             half(false),
-            const ColoredBox(
-              color: T.border,
+            ColoredBox(
+              color: context.palette.border,
               child: SizedBox(width: 1, height: 6),
             ),
             half(true),

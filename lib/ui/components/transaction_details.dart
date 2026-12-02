@@ -210,16 +210,16 @@ class _TransactionDetails extends ConsumerWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 80, child: Text(label, style: T.label(size: 13))),
+          SizedBox(width: 80, child: Text(label, style: context.palette.label(size: 13))),
           Expanded(
             child: Text(
               value,
               textAlign: TextAlign.right,
-              style: T.mono(size: 13),
+              style: context.palette.mono(size: 13),
             ),
           ),
           if (holdingId != null)
-            const Icon(Icons.chevron_right, size: 18, color: T.text3),
+            Icon(Icons.chevron_right, size: 18, color: context.palette.text3),
         ],
       ),
     );

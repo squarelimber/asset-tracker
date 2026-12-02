@@ -203,7 +203,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
       children: [
         Text(
           '${widget.symbol.toUpperCase()} · 腾讯行情 · ${_showIntraday ? '分时' : '未复权'}',
-          style: T.label(),
+          style: context.palette.label(),
         ),
         const SizedBox(height: T.s2),
         Wrap(
@@ -212,19 +212,19 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
           children: [
             Text(
               '持有市值 ${hide ? '****' : Formats.money(value, holding.currency)}',
-              style: T.mono(size: 12),
+              style: context.palette.mono(size: 12),
             ),
             if (!isHoldingClosed(holding))
               Text(
                 '持仓收益 ${hide ? '****' : Formats.money(profit, holding.currency)}',
-                style: T.mono(
+                style: context.palette.mono(
                   size: 12,
-                  color: hide ? T.text1 : T.changeColor(profit),
+                  color: hide ? context.palette.text1 : context.palette.changeColor(profit),
                 ),
               ),
             Text(
               '成本价 ${hide ? '****' : Formats.plainNum(holding.costPrice)}',
-              style: T.mono(size: 12),
+              style: context.palette.mono(size: 12),
             ),
           ],
         ),
@@ -295,10 +295,10 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
                 children: [
                   Text(
                     '数据截至 ${Formats.date(bars.last.date)}',
-                    style: T.label(),
+                    style: context.palette.label(),
                   ),
                   if (DateTime.now().difference(bars.last.date).inDays > 14)
-                    Text('行情已较长时间未更新，证券可能已停牌或退市。', style: T.label()),
+                    Text('行情已较长时间未更新，证券可能已停牌或退市。', style: context.palette.label()),
                   TerminalCard(
                     child: KlineChart(
                       bars: bars,
@@ -309,12 +309,12 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
                     ),
                   ),
                   if (matched < markers.length)
-                    Text('部分交易无对应 K 线，可在下方交易流水查看。', style: T.label()),
+                    Text('部分交易无对应 K 线，可在下方交易流水查看。', style: context.palette.label()),
                 ],
               );
             },
           ),
-        if (transactions.isLoading) Text('交易标记加载中…', style: T.label()),
+        if (transactions.isLoading) Text('交易标记加载中…', style: context.palette.label()),
         if (transactions.hasError)
           TextButton(
             onPressed: () =>
@@ -325,10 +325,10 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
           hide
               ? 'B 买入 · S 卖出 · T 同日买卖（按本地记录日期）。金额隐藏时，标记仅显示日期。'
               : 'B 买入 · S 卖出 · T 同日买卖（按本地记录日期）。标记按原始成交价格定位，相邻标记可能合并。',
-          style: T.label(),
+          style: context.palette.label(),
         ),
         if (widget.symbol.startsWith('us'))
-          Text('美股交易请将记录日期设为交易所的成交日期。', style: T.label()),
+          Text('美股交易请将记录日期设为交易所的成交日期。', style: context.palette.label()),
         const SizedBox(height: T.s4),
       ],
     );
@@ -375,7 +375,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
                   (
                     minute: trade.time.hour * 60 + trade.time.minute,
                     value: price,
-                    color: trade.transaction.type == 'buy' ? T.up : T.down,
+                    color: trade.transaction.type == 'buy' ? context.palette.up : context.palette.down,
                   ),
         ];
         return TerminalCard(
@@ -384,7 +384,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
             children: [
               Text(
                 '${data.date} · 截至 ${minuteLabel(data.points.last.minute)} · 北京时间',
-                style: T.label(),
+                style: context.palette.label(),
               ),
               IntradayLineChart(
                 points: data.points,
@@ -432,7 +432,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
                 ),
                 for (final marker in markers) ...[
                   const SizedBox(height: T.s2),
-                  Text(Formats.date(marker.date), style: T.label()),
+                  Text(Formats.date(marker.date), style: context.palette.label()),
                   for (final transaction in marker.transactions)
                     InkWell(
                       onTap: () => showTransactionDetails(context, transaction),
@@ -447,7 +447,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
                               '数量 ${hide ? '****' : Formats.smartNum(transaction.quantity!)}',
                             '金额 ${hide ? '****' : Formats.money(transaction.amount, transaction.currency)}',
                           ].join(' · '),
-                          style: T.mono(size: 12),
+                          style: context.palette.mono(size: 12),
                         ),
                       ),
                     ),

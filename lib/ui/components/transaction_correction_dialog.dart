@@ -142,7 +142,7 @@ class _TransactionCorrectionDialogState
               if (preview == null) ...[
                 Text(
                   '${type.label} · ${Formats.dateTime(original.occurredAt.toLocal())}',
-                  style: T.label(),
+                  style: context.palette.label(),
                 ),
                 if (shares) ...[
                   _numberField(_quantity, '成交份额'),
@@ -164,7 +164,7 @@ class _TransactionCorrectionDialogState
               ] else ...[
                 Text(
                   '${_value(original, shares: shares)} → ${_value(preview.revised, shares: shares)}',
-                  style: T.mono(size: 15, weight: FontWeight.w600),
+                  style: context.palette.mono(size: 15, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: T.s2),
                 if (preview.reconciledClosedQuantity > 0) ...[
@@ -175,8 +175,8 @@ class _TransactionCorrectionDialogState
                   const SizedBox(height: T.s2),
                 ],
                 if (preview.usesSnapshotPrincipal)
-                  Text('部分旧买入本金按已存快照成本核对，收益沿用历史估算口径。', style: T.label()),
-                Text('将核对 ${preview.replayedRows} 条关联流水', style: T.label()),
+                  Text('部分旧买入本金按已存快照成本核对，收益沿用历史估算口径。', style: context.palette.label()),
+                Text('将核对 ${preview.replayedRows} 条关联流水', style: context.palette.label()),
                 for (final impact in preview.holdings)
                   _holdingImpact(impact.before, impact.after),
                 const SizedBox(height: T.s3),
@@ -186,18 +186,18 @@ class _TransactionCorrectionDialogState
                     '${Formats.money(gain.before)} → ${Formats.money(gain.after)}',
                   )
                 else
-                  Text('现有快照信息不足，历史盈亏金额待重算。', style: T.label()),
+                  Text('现有快照信息不足，历史盈亏金额待重算。', style: context.palette.label()),
                 Text(
                   '受影响的历史收益从 ${Formats.date(preview.historyFrom.toLocal())} 起更新。',
                 ),
                 Text(
                   kIsWeb ? '同步至手机或桌面端后可重建历史快照。' : '各日收益金额会在历史快照重建后更新。',
-                  style: T.label(),
+                  style: context.palette.label(),
                 ),
               ],
               if (_error case final error?) ...[
                 const SizedBox(height: T.s2),
-                Text(error, style: T.label(color: T.warning)),
+                Text(error, style: context.palette.label(color: context.palette.warning)),
               ],
             ],
           ),
@@ -293,7 +293,7 @@ class _TransactionCorrectionDialogState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(before.name, style: T.label(size: 13, color: T.text1)),
+          Text(before.name, style: context.palette.label(size: 13, color: context.palette.text1)),
           Text(
             '${shares ? '持仓份额' : '余额'} ${quantity(before)} → ${quantity(after)}',
           ),
@@ -302,7 +302,7 @@ class _TransactionCorrectionDialogState
             Text(
               '当前估算盈亏 ${Formats.money(gain(before), before.currency)} → '
               '${Formats.money(gain(after), after.currency)}',
-              style: T.label(),
+              style: context.palette.label(),
             ),
         ],
       ),

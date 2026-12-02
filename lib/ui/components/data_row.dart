@@ -32,7 +32,7 @@ class DataRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final titleStyle = TextStyle(fontSize: 14, color: dimmed ? T.text3 : T.text1);
+    final titleStyle = TextStyle(fontSize: 14, color: dimmed ? context.palette.text3 : context.palette.text1);
     final titleCol = <Widget>[
       if (titleSuffix == null)
         Text(title, style: titleStyle)
@@ -68,7 +68,7 @@ class DataRow extends StatelessWidget {
             ),
           ),
           trailing,
-          if (showChevron) const Icon(Icons.chevron_right, size: 18, color: T.text3),
+          if (showChevron) Icon(Icons.chevron_right, size: 18, color: context.palette.text3),
         ],
       ),
     );

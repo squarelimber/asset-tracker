@@ -57,6 +57,7 @@ class MarketService {
       : _overrides = sources ?? const {};
 
   final AssetDao _dao;
+  Future<MarketRefreshResult>? _refreshInFlight;
 
   /// Source overrides merged over the platform defaults. Used by tests to
   /// feed deterministic quotes through the real write-back path.
@@ -99,7 +100,13 @@ class MarketService {
 
   /// Refresh prices for all market-linked holdings. Fully exited positions
   /// (quantity <= 0) are skipped: they have no live position to price.
-  Future<MarketRefreshResult> refreshAll() async {
+  /// Concurrent callers share the ongoing refresh.
+  Future<MarketRefreshResult> refreshAll() =>
+      _refreshInFlight ??= _refreshAll().whenComplete(() {
+        _refreshInFlight = null;
+      });
+
+  Future<MarketRefreshResult> _refreshAll() async {
     final holdings = (await _dao.getHoldings())
         .where((h) =>
             AssetType.fromStorage(h.assetType).isMarketLinked && h.quantity > 0)
@@ -155,19 +162,10 @@ class MarketService {
           failed++;
           continue;
         }
-        // Keep the last valid price when the quote looks like it came from a
-        // different instrument on the same code (see price_sanity.dart).
-        if (!isPlausiblePriceRefresh(
-          source: quote.source,
-          previousPrice: h.latestPrice,
-          newPrice: quote.price,
-        )) {
+        if (!await _writeQuote(h, source, symbol, quote)) {
           failed++;
           continue;
         }
-        await _dao.updateHoldingPrice(h.id, quote.price);
-        await _dao.upsertPriceCache(
-            _priceCacheCompanion(quoteCacheKey(source, symbol), quote));
         updated++;
       }
     });
@@ -277,20 +275,39 @@ class MarketService {
     if (matching.isEmpty) return null;
     final quote = matching.first;
     if (!quote.isSuccess) return null;
-    // Same collision guard as refreshAll: refuse to overwrite a valid price
-    // with one that looks like a different instrument.
+    final written = await _dao.transaction(
+      () => _writeQuote(holding, source, symbol, quote),
+    );
+    return written ? quote : null;
+  }
+
+  /// Called inside the write transaction after the network request finished.
+  Future<bool> _writeQuote(
+    HoldingRow requested,
+    MarketSource source,
+    String symbol,
+    MarketQuote quote,
+  ) async {
+    final current = await _dao.getHolding(requested.id);
+    if (current == null ||
+        current.createdAt != requested.createdAt ||
+        current.assetType != requested.assetType ||
+        current.marketSource != requested.marketSource ||
+        current.symbol != requested.symbol ||
+        current.currency != requested.currency) {
+      return false;
+    }
     if (!isPlausiblePriceRefresh(
       source: quote.source,
-      previousPrice: holding.latestPrice,
+      previousPrice: current.latestPrice,
       newPrice: quote.price,
     )) {
-      return null;
+      return false;
     }
-    await _dao.transaction(() async {
-      await _dao.updateHoldingPrice(holding.id, quote.price);
-      await _dao.upsertPriceCache(
-          _priceCacheCompanion(quoteCacheKey(source, symbol), quote));
-    });
-    return quote;
+    await _dao.updateHoldingPrice(current.id, quote.price);
+    await _dao.upsertPriceCache(
+      _priceCacheCompanion(quoteCacheKey(source, symbol), quote),
+    );
+    return true;
   }
 }

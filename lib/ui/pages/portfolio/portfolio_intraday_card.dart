@@ -61,7 +61,7 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                 '今日盈亏走势',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
-              Text('盘中估算', style: T.label(color: T.text3)),
+              Text('盘中估算', style: context.palette.label(color: context.palette.text3)),
             ],
           ),
           const SizedBox(height: T.s2),
@@ -79,7 +79,7 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                       history.hasError || samples.hasError
                           ? '今日分时加载失败'
                           : '暂无可用的今日分时行情',
-                      style: T.label(),
+                      style: context.palette.label(),
                     ),
                   ),
                   TextButton(
@@ -99,21 +99,21 @@ class PortfolioIntradayTrend extends ConsumerWidget {
               children: [
                 Text(
                   hidden ? Formats.masked() : _signedMoney(points.last.profit),
-                  style: T.mono(
+                  style: context.palette.mono(
                     size: 22,
                     weight: FontWeight.w700,
-                    color: hidden ? T.text2 : T.changeColor(points.last.profit),
+                    color: hidden ? context.palette.text2 : context.palette.changeColor(points.last.profit),
                   ),
                 ),
                 Text(
                   '截至 ${minuteLabel(points.last.minute)} · $day',
-                  style: T.label(),
+                  style: context.palette.label(),
                 ),
               ],
             ),
             const SizedBox(height: T.s2),
             if (hidden)
-              Text('金额已隐藏', style: T.label())
+              Text('金额已隐藏', style: context.palette.label())
             else ...[
               IntradayLineChart(
                 points: [
@@ -122,7 +122,7 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                 formatValue: _signedMoney,
                 formatAxisValue: (v) =>
                     '${v < 0 ? '-' : ''}¥${Formats.num(v.abs())}',
-                color: const Color(0xFF8EADCA),
+                color: context.palette.dataColor(const Color(0xFF8EADCA)),
                 gridAtBounds: true,
                 height: Responsive.isPhone(context) ? 150 : 210,
               ),
@@ -131,7 +131,7 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                 hasHistory
                     ? '按 A 股时段重算，分时行情覆盖 ${rebuilt.covered}/${rebuilt.eligible} 项份额型持仓。其余资产及汇率按固定值估算。'
                     : '根据本机记录的净值点计算，已扣除外部资金进出。',
-                style: T.label(),
+                style: context.palette.label(),
               ),
             ],
           ],
