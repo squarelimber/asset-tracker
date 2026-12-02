@@ -1,18 +1,19 @@
 # Asset Tracker
 
-A local-first asset tracker that keeps every position — stocks, funds, gold, deposits, bank wealth products, crypto, property, liabilities — accurate without daily manual bookkeeping. Prices update themselves; your data never leaves your device unless you want it to.
+A local-first asset tracker for stocks, funds, gold, deposits, bank wealth products, crypto, property and liabilities. Your ledger stays on your device. The app looks up instrument codes with public market-data providers for names and prices.
 
-**Live web version:** https://squarelimber.github.io/asset-tracker/
+**v0.11.16** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.11.16/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.11.16/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.11.16)
 
 ## Why
 
-Most portfolio apps force a choice: a cloud service that wants your financial data, or a spreadsheet you update by hand. Asset Tracker takes a third path — a real database on your own device, live market prices from free public endpoints, and an optional sync server **you** host. There is no account, no telemetry, and no third party in the loop.
+Asset Tracker combines a database on your device with prices from public market feeds. You can use it without creating an account. To share a ledger across your devices, you can run your own sync server.
 
 ## Features
 
 ### Tracking
 
 - **13 asset types** — cash, bank deposits, demand & fixed wealth products, bank wealth management (银行理财), stocks, on- & off-exchange funds, gold accumulation, bonds, crypto, futures, property, and liabilities (credit cards & loans)
+- **Add a holding** — select the asset type first. Cash and liabilities need only a name and balance. For mainland stocks and funds, enter the six-digit code to fill in the name, then enter the share count and unit cost. You can keep a custom name or enter one manually when a lookup fails. Expand **更多选项** to change the purchase date, currency or risk level.
 - **Transaction history and corrections** — log buys, sells, dividends, income, expenses, transfers, card spending, and unit splits. View execution details and preview changes to trade amounts, quantities, or prices and their effect on linked holdings. Closed positions can reconcile a transposed sale quantity and price against the complete recorded share ledger. Date edits check historical balances before saving.
 - **Amount-based and share-based holdings** — a deposit account and a stock position are modelled the way they actually behave, with cost basis conserved across transfers and redemptions
 - **Liabilities tracked separately** — repayments and borrowing are plain transfers; debt never pollutes asset totals or allocation ratios
@@ -23,7 +24,7 @@ Most portfolio apps force a choice: a cloud service that wants your financial da
 - **Automatic quotes from free public sources** — A-shares & exchange funds (Sina / Tencent), fund NAVs (Eastmoney), gold (SGE spot), FX rates, crypto (CoinGecko)
 - **Web endpoints as fallback** — on desktop, each source falls back to its CORS-friendly web twin if the primary fails
 - **Sanity guard** — a quote that jumps implausibly against the last known price is rejected instead of written (a mis-mapped ticker cannot fabricate a 99% loss)
-- **Manual NAV for bank wealth products** — record or backfill dated NAV observations. Historical valuations use the observed NAV on each recorded date and interpolate between observations.
+- **Manual NAV for bank wealth products** — record or backfill dated NAV observations. The editor suggests the last NAV on or before the selected date and asks before discarding an edited value. Historical valuations use the observed NAV on each recorded date and interpolate between observations.
 - **Corporate actions** — dividend cost-basis method (ex-dividend drops don't distort returns), unit splits, forward-adjusted price history
 
 ### Analysis
@@ -34,6 +35,11 @@ Most portfolio apps force a choice: a cloud service that wants your financial da
 - **Risk statistics** — estimated Sharpe ratio and annualized volatility from consecutive usable daily snapshots, with an adjustable risk-free rate
 - **Multi-currency cost basis** — record the purchase-time FX rate per holding; currency gains and FX gains are accounted separately
 - **CSV export** — holdings, transactions, snapshots
+
+### Display and navigation
+
+- **Color themes** — open **设置 → 显示 → 配色方案** to choose 石墨灰 (default), 象牙纸, 深海琥珀, 白瓷鸢尾 or 可可月光. Each device remembers its selection.
+- **Phone back navigation** — return from a holding to the list that opened it, with the list state preserved. From a bottom tab's main page, Back takes you directly to 总览.
 
 ### Peace of mind
 
