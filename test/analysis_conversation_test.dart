@@ -15,7 +15,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 class StreamClient extends http.BaseClient {
-  StreamClient(this.events);
+  StreamClient(this.events, {this.fragment = true});
+  final bool fragment;
   final List<Map<String, dynamic>> events;
   final requests = <http.BaseRequest>[];
   @override
@@ -40,7 +41,9 @@ class StreamClient extends http.BaseClient {
     }
     final raw = events.map((e) => 'data: ${jsonEncode(e)}\n\n').join();
     return http.StreamedResponse(
-      Stream.fromIterable(utf8.encode(raw).map((b) => [b])),
+      fragment
+          ? Stream.fromIterable(utf8.encode(raw).map((b) => [b]))
+          : Stream.value(utf8.encode(raw)),
       200,
       headers: {'content-type': 'text/event-stream'},
     );
@@ -48,6 +51,22 @@ class StreamClient extends http.BaseClient {
 }
 
 void main() {
+  test('a long answer can arrive in thousands of short deltas', () async {
+    final transport = StreamClient([
+      for (var i = 0; i < 8000; i++)
+        {'type': 'delta', 'requestId': '0123456789abcdef', 'text': '甲乙'},
+      {'type': 'done'},
+    ], fragment: false);
+    final events = streamAnalysisConversation(
+      (url: 'https://server.example', token: 'token'),
+      {'metrics': []},
+      [],
+      '分析',
+      null,
+      client: transport,
+    );
+    expect((await events.last)['type'], 'done');
+  });
   const connection = (url: 'https://server.example', token: 'token');
   test(
     'stream client handles UTF-8 chunks and exposes request diagnostics',

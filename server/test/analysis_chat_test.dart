@@ -76,6 +76,9 @@ void main() {
     final service = AnalysisChatService(analysis, logger: logs.add,
         modelStream: (uri, body, key) async* {
       expect(body['stream'], true);
+      expect((body['messages'] as List).map((m) => m['role']),
+          ['system', 'user', 'assistant', 'user']);
+      expect(body['messages'][1]['content'], contains('生成报告'));
       expect(body['messages'].last['content'], '接下来观察什么？');
       expect(jsonEncode(body['messages']), contains('现金占比为 100%'));
       yield {'thinking': true};

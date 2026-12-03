@@ -154,16 +154,17 @@ Stream<AnalysisJson> streamAnalysisConversation(
   }
   var data = <String>[];
   var complete = false;
-  var received = 0;
+  var answerLength = 0;
   await for (final line
       in response.stream
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .timeout(const Duration(seconds: 90))) {
-    received += line.length;
-    if (received > 512 * 1024) throw const AnalysisFailure('回答超过接收限制，请缩小问题范围。');
     if (line.startsWith('data:')) {
       data.add(line.substring(5).trimLeft());
+      if (data.fold<int>(0, (sum, part) => sum + part.length) > 512 * 1024) {
+        throw const AnalysisFailure('对话事件过大，请检查分析服务。');
+      }
       continue;
     }
     if (line.isNotEmpty || data.isEmpty) continue;
@@ -183,6 +184,11 @@ Stream<AnalysisJson> streamAnalysisConversation(
     if (event['type'] == 'context' &&
         (event['news'] is! List || event['newsAt'] is! String)) {
       throw const AnalysisFailure('对话流缺少资讯上下文，请更新服务端。');
+    }
+    if (event['type'] == 'delta') {
+      answerLength += (event['text'] as String).length;
+      if (answerLength > 24000)
+        throw const AnalysisFailure('回答超过接收限制，请缩小问题范围。');
     }
     if (event['type'] == 'done') complete = true;
     yield event;

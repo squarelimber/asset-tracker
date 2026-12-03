@@ -2,6 +2,14 @@
 
 All notable changes to Asset Tracker. Entries are condensed from the commit history; dates follow the release tags.
 
+## [0.12.2] - 2026-12-03
+
+- 投资报告支持流式生成、停止、重试与连续追问。对话沿用同一份组合与资讯快照，完整问答保存在本机并可导出。
+- 手机端采用圆角提问气泡和紧凑输入栏，长报告按章节阅读。旧版已保存报告仍可打开。
+- 服务端记录生成阶段、错误码与请求编号，方便在 Docker 日志中定位模型认证、限流及连接问题。
+- 修复长报告分成大量短片段时被提前截断的问题，并兼容要求用户与助手消息交替的模型接口。
+- 自托管用户请保留原有 `.env` 和数据目录，更新本版本完整 `server/` 源码，在该目录运行 `docker compose up -d --build`，然后更新 APP。
+
 ## [0.12.1] - 2026-12-03
 
 ### Added

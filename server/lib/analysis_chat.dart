@@ -246,9 +246,9 @@ class AnalysisChatService {
                     'report': snapshot['report'],
                     'limited': snapshot['limited'],
                     ...news
-                  })}'
+                  })}\n\n${messages.first['content']}'
             },
-            ...messages,
+            ...messages.skip(1),
           ],
         };
         final answer = StringBuffer();
