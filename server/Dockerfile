@@ -5,7 +5,9 @@ FROM dart:stable AS build
 WORKDIR /app
 COPY pubspec.* ./
 RUN dart pub get
-COPY . .
+# Preserve the container-generated package config from "dart pub get".
+COPY bin/ ./bin/
+COPY lib/ ./lib/
 RUN dart compile exe bin/server.dart -o /app/server
 
 FROM debian:bookworm-slim

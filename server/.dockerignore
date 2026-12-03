@@ -1,0 +1,10 @@
+# Only server build inputs belong in the context. Keep host package paths,
+# environment files, databases and backups on the host.
+*
+!Dockerfile
+!pubspec.yaml
+!pubspec.lock
+!bin/
+!bin/**
+!lib/
+!lib/**

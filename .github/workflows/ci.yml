@@ -56,6 +56,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Simulate a server folder copied from Windows
+        working-directory: server
+        run: |
+          mkdir -p .dart_tool
+          printf '%s\n' '{"configVersion":2,"packages":[{"name":"shelf","rootUri":"file:///C:/Users/local-user/AppData/Local/Pub/Cache/shelf","packageUri":"lib/","languageVersion":"3.0"}]}' > .dart_tool/package_config.json
+
       - name: Build image
         working-directory: server
         run: docker build -t asset-sync-server .

@@ -132,7 +132,9 @@ void main() {
         ProviderScope(
           overrides: [
             databaseProvider.overrideWithValue(db),
-            analysisSnapshotProvider.overrideWith((ref) async => snapshot),
+            investmentSnapshotProvider.overrideWith(
+              (ref, query) async => snapshot,
+            ),
             savedAnalysisProvider.overrideWith((ref) => Stream.value(report)),
           ],
           child: const MaterialApp(home: PortfolioAnalysisPage()),
@@ -141,11 +143,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('继续观察现金占比。'), findsOneWidget);
       expect(find.textContaining('上次快照'), findsOneWidget);
-      await tester.ensureVisible(find.text('生成分析'));
-      await tester.tap(find.text('生成分析'));
+      await tester.tap(find.text('调整条件并重新生成'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('请先在「服务连接」'), findsOneWidget);
+      final confirm = find.text('已确认以上资金需求和风险偏好');
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('生成投资报告'));
+      await tester.tap(find.text('生成投资报告'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('请先在「AI 分析设置」'), findsOneWidget);
       expect(find.text('继续观察现金占比。'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds:1));
     },
   );
 }

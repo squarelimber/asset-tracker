@@ -172,11 +172,12 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('数据同步')),
       body: ListView(
+        padding: const EdgeInsets.all(T.s4),
         children: [
           const SectionHeader(label: '同步服务器'),
           Text(
-            '在 NAS 或局域网服务器上部署同步服务（见仓库 server/ 目录），'
-            '填入地址后即可在多台设备间按需同步。所有数据经你自己的服务器传输，不上传第三方。',
+            '配置服务器后，可在多台设备间同步账户、持仓和交易流水。'
+            '「立即同步」会合并本机与服务器数据，自动同步可按需开启。',
             style: context.palette.label(),
           ),
           const SizedBox(height: T.s3),

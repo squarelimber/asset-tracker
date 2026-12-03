@@ -22,6 +22,7 @@ import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
 import 'sync_settings_page.dart';
+import 'analysis_settings_page.dart';
 
 final backupServiceProvider = Provider<BackupService>(
   (ref) => BackupService(ref.watch(daoProvider)),
@@ -115,6 +116,21 @@ class SettingsPage extends ConsumerWidget {
                   showChevron: true,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const SyncSettingsPage()),
+                  ),
+                ),
+              ),
+              const SizedBox(height: T.s4),
+              const SectionHeader(label: 'AI 分析'),
+              const SizedBox(height: T.s3),
+              TerminalCard(
+                child: DataRow(
+                  leading: const Icon(Icons.insights_outlined),
+                  title: 'AI 分析设置',
+                  subtitle: const Text('AI 服务地址、模型配置状态、连接检查'),
+                  trailing: const SizedBox.shrink(),
+                  showChevron: true,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const AnalysisSettingsPage()),
                   ),
                 ),
               ),

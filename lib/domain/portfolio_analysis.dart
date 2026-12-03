@@ -20,8 +20,9 @@ class AnalysisSnapshot {
     this.quoteDate,
     this.fingerprint,
     this.hasAssets,
-    this.missingFx,
-  );
+    this.missingFx, {
+    this.reportContext = const {},
+  });
 
   final List<AnalysisJson> rows;
   final List<String> codes;
@@ -30,6 +31,7 @@ class AnalysisSnapshot {
   final String fingerprint;
   final bool hasAssets;
   final bool missingFx;
+  final AnalysisJson reportContext;
 
   factory AnalysisSnapshot.fromLedger(
     List<HoldingRow> holdings,
@@ -153,6 +155,11 @@ class AnalysisSnapshot {
     ],
     'codes': codes,
     'limited': warnings.isNotEmpty,
+    if (reportContext.isNotEmpty)
+      'report': {
+        for (final entry in reportContext.entries)
+          if (!entry.key.startsWith('local')) entry.key: entry.value,
+      },
   };
 }
 
@@ -169,7 +176,7 @@ class AnalysisReport {
     if (raw == null) return null;
     try {
       final m = jsonDecode(raw) as AnalysisJson;
-      if (m['version'] != 1 ||
+      if (![1, 2].contains(m['version']) ||
           m['fingerprint'] is! String ||
           DateTime.tryParse(m['generatedAt'] as String) == null ||
           DateTime.tryParse(m['newsAt'] as String) == null) {
@@ -209,6 +216,8 @@ class AnalysisReport {
       }
       final ids = {
         for (final r in [...m['metrics'], ...m['news']]) r['id'],
+        if (m['version'] == 2)
+          for (final fact in m['context']['facts']) fact['id'],
       };
       for (final i in m['insights']) {
         if (i['text'] is! String ||
@@ -222,6 +231,44 @@ class AnalysisReport {
           m['newsStatus'] is! String ||
           (m['quoteDate'] != null && m['quoteDate'] is! String)) {
         return null;
+      }
+      if (m['version'] == 2) {
+        final sections = m['sections'];
+        if (sections is! List ||
+            sections.length != 6 ||
+            m['context'] is! AnalysisJson) {
+          return null;
+        }
+        const keys = [
+          'summary',
+          'performance',
+          'holdings',
+          'market',
+          'actions',
+          'watch',
+        ];
+        final refs = {
+          ...ids,
+          for (final f in m['context']['facts'] as List) f['id'],
+        };
+        for (var index = 0; index < keys.length; index++) {
+          final section = sections[index];
+          if (section is! Map ||
+              section['id'] != keys[index] ||
+              section['items'] is! List ||
+              (section['items'] as List).isEmpty) {
+            return null;
+          }
+          for (final item in section['items']) {
+            if (item is! Map ||
+                item['text'] is! String ||
+                item['refs'] is! List ||
+                (item['refs'] as List).isEmpty ||
+                !(item['refs'] as List).every(refs.contains)) {
+              return null;
+            }
+          }
+        }
       }
       return AnalysisReport(m);
     } catch (_) {

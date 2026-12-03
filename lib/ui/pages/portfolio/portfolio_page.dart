@@ -26,7 +26,6 @@ import '../../tokens.dart';
 import '../holdings/open_holding_details.dart';
 import 'day_detail_sheet.dart';
 import 'portfolio_intraday.dart';
-import 'portfolio_analysis_page.dart';
 import 'portfolio_intraday_card.dart';
 import 'portfolio_widgets.dart';
 import 'portfolio_welcome.dart';
@@ -278,6 +277,18 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
         appBar: AppBar(
           title: const Text('总览'),
           actions: [
+            if (Responsive.isDesktop(context))
+              TextButton.icon(
+                onPressed: () => context.push('/portfolio-analysis'),
+                icon: const Icon(Icons.analytics_outlined, size: 18),
+                label: const Text('投资分析'),
+              )
+            else
+              IconButton(
+                tooltip: '投资分析',
+                onPressed: () => context.push('/portfolio-analysis'),
+                icon: const Icon(Icons.analytics_outlined),
+              ),
             const TerminalAppBarActions(),
             ValueListenableBuilder<bool>(
               valueListenable: _refreshing,
@@ -405,7 +416,6 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
               ),
             ),
           _KpiRow(summary: s),
-          const PortfolioAnalysisEntry(),
           const SizedBox(height: T.s3),
           PortfolioIntradayCard(day: _marketDay, session: _session),
           // 轮动焦点卡：今日最佳 / 今日最差 / 本月最佳（自动切换）。

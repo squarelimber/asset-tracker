@@ -66,6 +66,10 @@ Future<void> main(List<String> args) async {
   final store = SyncStore(dbPath);
   final analysis = PortfolioAnalysisService(Platform.environment);
   final router = Router()
+    ..get('/api/portfolio-analysis/status', (Request req) =>
+        token == null || token.isEmpty
+            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
+            : analysis.status(req))
     ..post('/api/portfolio-analysis', (Request req) =>
         token == null || token.isEmpty
             ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')

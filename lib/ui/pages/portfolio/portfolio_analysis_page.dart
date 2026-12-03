@@ -1,8 +1,9 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
@@ -11,30 +12,12 @@ import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/history_sync.dart';
 import '../../../domain/portfolio_analysis.dart';
+import '../../../domain/investment_report.dart';
+import '../../components/terminal_card.dart';
 import '../../../services/portfolio_analysis_service.dart';
-import '../../../sync/sync_service.dart';
+import '../../../services/file_export.dart';
 import '../../components/secondary_page_back_button.dart';
-import '../settings/sync_settings_page.dart';
-
-class PortfolioAnalysisEntry extends ConsumerWidget {
-  const PortfolioAnalysisEntry({super.key});
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final report = ref.watch(savedAnalysisProvider).valueOrNull;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.insights_outlined),
-      title: const Text('AI 组合分析'),
-      subtitle: Text(
-        report == null
-            ? '生成分析'
-            : '查看上次分析 · ${Formats.dateTime(report.generated)}',
-      ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => context.push('/portfolio-analysis'),
-    );
-  }
-}
+import '../settings/analysis_settings_page.dart';
 
 class PortfolioAnalysisPage extends ConsumerStatefulWidget {
   const PortfolioAnalysisPage({super.key});
@@ -45,42 +28,118 @@ class PortfolioAnalysisPage extends ConsumerStatefulWidget {
 
 class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
   String? _confirmedPlan;
+  InvestmentQuery _query = (
+    account: null,
+    months: 3,
+    purpose: 'growth',
+    years: 3,
+    cashNeed: 0,
+    loss: 20,
+  );
+  bool _profileLoaded = false;
+  bool _goalsConfirmed = false;
+  bool _showForm = false;
+  String? _stage;
+  final _anchors = {for (final key in reportSections.keys) key: GlobalKey()};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final raw = await ref
+          .read(daoProvider)
+          .getSetting('local.analysis.profile');
+      if (raw != null) {
+        final p = jsonDecode(raw);
+        final months = p['months'],
+            purpose = p['purpose'],
+            years = p['years'],
+            cash = p['cashNeed'],
+            loss = p['loss'];
+        if ([1, 3, 12].contains(months) &&
+            ['growth', 'income', 'reserve'].contains(purpose) &&
+            [1, 3, 5, 10].contains(years) &&
+            [0, 10, 20, 30, 50].contains(cash) &&
+            [5, 10, 20, 30, 50].contains(loss) &&
+            (p['account'] == null || p['account'] is int)) {
+          _query = (
+            account: p['account'],
+            months: months,
+            purpose: purpose,
+            years: years,
+            cashNeed: cash,
+            loss: loss,
+          );
+        }
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _profileLoaded = true);
+  }
+
+  void _change(InvestmentQuery next) => setState(() {
+    _query = next;
+    _goalsConfirmed = false;
+    _confirmedPlan = null;
+  });
+
   bool _busy = false;
+  bool _exporting = false;
   String? _error;
+
+  Future<void> _export(AnalysisReport report) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      await saveBytesToUser(
+        context,
+        Uint8List.fromList(utf8.encode(exportInvestmentReport(report))),
+        fileName:
+            'investment-report-${report.generated.toIso8601String().replaceAll(RegExp(r'[:.]'), '-')}.txt',
+        mime: 'text/plain',
+        typeGroup: const XTypeGroup(label: '投资分析报告', extensions: ['txt']),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('导出报告失败，请重试。')));
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   Future<void> _generate(AnalysisSnapshot snapshot, bool useTargets) async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
+      _stage = '正在准备组合快照…';
     });
     try {
       final dao = ref.read(daoProvider);
-      final (url, token, revision) = await dao.transaction(
+      final (connection, revision) = await dao.transaction(
         () async => (
-          await dao.getSetting(SyncSettingsKeys.serverUrl),
-          await dao.getSetting(SyncSettingsKeys.token),
+          await loadAnalysisConnection(dao),
           await dao.getSetting(ledgerRestoreRevisionKey),
         ),
       );
       if (!mounted) return;
-      final endpoint = Uri.tryParse((url ?? '').trim());
-      if (endpoint == null ||
-          !['http', 'https'].contains(endpoint.scheme) ||
-          endpoint.host.isEmpty ||
-          endpoint.userInfo.isNotEmpty ||
-          endpoint.hasQuery ||
-          endpoint.hasFragment ||
-          token == null ||
-          token.trim().isEmpty) {
-        throw const AnalysisFailure('请先在「服务连接」填写自托管服务地址和访问令牌。只保存连接即可使用分析。');
+      final error = validateAnalysisConnection(connection);
+      if (error != null) {
+        throw const AnalysisFailure('请先在「AI 分析设置」填写有效的服务地址和访问令牌。');
       }
+      final endpoint = Uri.parse(connection.url);
       final agree = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('生成本次分析？'),
           content: Text(
-            '将向 ${endpoint.authority} 发送资产类别占比、数据完整性标记和 ${snapshot.codes.length} 个公开证券代码'
+            '将向 ${endpoint.authority} 发送持仓类型及占比、区间收益贡献与风险指标、你确认的投资目标和 ${snapshot.codes.length} 个公开证券代码'
             "${useTargets ? '，以及已确认的目标比例' : ''}。服务器使用代码匹配资讯，并将指标和相关标题交给配置的模型。金额、账户名称、备注和流水留在本机。",
           ),
           actions: [
@@ -96,11 +155,25 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
         ),
       );
       if (agree != true || !mounted) return;
-      final api = endpoint.replace(
-        path:
-            '${endpoint.path.replaceFirst(RegExp(r'/$'), '')}/api/portfolio-analysis',
+      await dao.setSetting(
+        'local.analysis.profile',
+        jsonEncode({
+          'account': _query.account,
+          'months': _query.months,
+          'purpose': _query.purpose,
+          'years': _query.years,
+          'cashNeed': _query.cashNeed,
+          'loss': _query.loss,
+        }),
       );
-      final report = await requestAnalysis(api, token, snapshot, useTargets);
+      if (!mounted) return;
+      setState(() => _stage = '正在匹配资讯并生成投资报告…');
+      final report = await requestAnalysis(
+        analysisApiUri(connection.url),
+        connection.token,
+        snapshot,
+        useTargets,
+      );
       if (!mounted) return;
       await dao.transaction(() async {
         if (await dao.getSetting(ledgerRestoreRevisionKey) != revision) {
@@ -108,10 +181,11 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
         }
         await dao.setSetting(analysisReportKey, jsonEncode(report.json));
       });
+      if (mounted) setState(() => _showForm = false);
     } on AnalysisFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = '未能完成报告，请检查网络与服务连接。');
+      if (mounted) setState(() => _error = '未能完成报告，请检查网络与 AI 服务连接。');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -189,94 +263,431 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     ];
   }
 
+  Widget _choice<T>(
+    String label,
+    T value,
+    List<(T, String)> values,
+    ValueChanged<T> changed,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: DropdownButtonFormField<T>(
+      key: ValueKey('$label:$value'),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        for (final v in values)
+          DropdownMenuItem(value: v.$1, child: Text(v.$2)),
+      ],
+      onChanged: _busy
+          ? null
+          : (next) {
+              if (next != null) changed(next);
+            },
+    ),
+  );
+
+  Widget _form(AnalysisSnapshot? snapshot) {
+    final accounts = ref.watch(accountsProvider).valueOrNull ?? [];
+    final validAccount =
+        _query.account == null || accounts.any((a) => a.id == _query.account);
+    final plan = snapshot == null
+        ? ''
+        : jsonEncode([
+            for (final r in snapshot.rows) [r['id'], r['target']],
+          ]);
+    final useTargets =
+        snapshot != null && !snapshot.missingFx && _confirmedPlan == plan;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _section('生成报告'),
+        _choice<int>(
+          '分析范围',
+          validAccount ? (_query.account ?? -1) : -2,
+          [
+            (-1, '整个组合'),
+            if (!validAccount) (-2, '原账户已删除，请重新选择'),
+            for (final a in accounts) (a.id, a.name),
+          ],
+          (v) => _change((
+            account: v == -1 ? null : v,
+            months: _query.months,
+            purpose: _query.purpose,
+            years: _query.years,
+            cashNeed: _query.cashNeed,
+            loss: _query.loss,
+          )),
+        ),
+        _choice<int>(
+          '分析周期',
+          _query.months,
+          [(1, '近一个月'), (3, '近三个月'), (12, '近一年')],
+          (v) => _change((
+            account: _query.account,
+            months: v,
+            purpose: _query.purpose,
+            years: _query.years,
+            cashNeed: _query.cashNeed,
+            loss: _query.loss,
+          )),
+        ),
+        _choice<String>(
+          '资金用途',
+          _query.purpose,
+          [('growth', '长期增值'), ('income', '稳健收益'), ('reserve', '备用资金')],
+          (v) => _change((
+            account: _query.account,
+            months: _query.months,
+            purpose: v,
+            years: _query.years,
+            cashNeed: _query.cashNeed,
+            loss: _query.loss,
+          )),
+        ),
+        _choice<int>(
+          '计划持有时间',
+          _query.years,
+          [(1, '一年'), (3, '三年'), (5, '五年'), (10, '十年及以上')],
+          (v) => _change((
+            account: _query.account,
+            months: _query.months,
+            purpose: _query.purpose,
+            years: v,
+            cashNeed: _query.cashNeed,
+            loss: _query.loss,
+          )),
+        ),
+        _choice<int>(
+          '近期用钱需求占所选资产',
+          _query.cashNeed,
+          [
+            (0, '暂无明确需求'),
+            (10, '约 10%'),
+            (20, '约 20%'),
+            (30, '约 30%'),
+            (50, '约 50%'),
+          ],
+          (v) => _change((
+            account: _query.account,
+            months: _query.months,
+            purpose: _query.purpose,
+            years: _query.years,
+            cashNeed: v,
+            loss: _query.loss,
+          )),
+        ),
+        _choice<int>(
+          '可接受的阶段亏损',
+          _query.loss,
+          [
+            (5, '约 5%'),
+            (10, '约 10%'),
+            (20, '约 20%'),
+            (30, '约 30%'),
+            (50, '约 50%'),
+          ],
+          (v) => _change((
+            account: _query.account,
+            months: _query.months,
+            purpose: _query.purpose,
+            years: _query.years,
+            cashNeed: _query.cashNeed,
+            loss: v,
+          )),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _goalsConfirmed,
+          title: const Text('已确认以上资金需求和风险偏好'),
+          onChanged: _busy
+              ? null
+              : (v) => setState(() => _goalsConfirmed = v == true),
+        ),
+        if (snapshot != null) ...[
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: useTargets,
+            title: const Text('本次采用以下目标配置'),
+            subtitle: Text(
+              [
+                for (final r in snapshot.rows)
+                  if (r['target'] != 0)
+                    '${AssetCategory.fromStorageOrNull(r['id'])!.label} ${Formats.smartNum((r['target'] as num).toDouble())}%',
+              ].join(' · '),
+            ),
+            onChanged: _busy || snapshot.missingFx
+                ? null
+                : (v) =>
+                      setState(() => _confirmedPlan = v == true ? plan : null),
+          ),
+          for (final w in snapshot.warnings) Text(w),
+          if (!snapshot.hasAssets) const Text('添加可估值的资产后即可生成报告。'),
+        ],
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed:
+              _busy ||
+                  !_profileLoaded ||
+                  !_goalsConfirmed ||
+                  !validAccount ||
+                  snapshot == null ||
+                  !snapshot.hasAssets
+              ? null
+              : () => _generate(snapshot, useTargets),
+          icon: const Icon(Icons.auto_awesome_outlined),
+          label: Text(_busy ? '正在生成…' : '生成投资报告'),
+        ),
+        if (_busy) ...[
+          const SizedBox(height: 12),
+          const LinearProgressIndicator(),
+          Text(_stage ?? '正在生成报告…'),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _fullReport(AnalysisReport report, AnalysisSnapshot? current) {
+    if (report.json['version'] != 2) {
+      return [
+        const Text('上次保存的是简版分析，可以按新的分析条件重新生成完整报告。'),
+        ..._report(report, current),
+      ];
+    }
+    final contextData = report.json['context'] as AnalysisJson;
+    final facts = (contextData['facts'] as List).cast<AnalysisJson>();
+    final news = report.entries('news');
+    final metrics = report.entries('metrics');
+    final refs = <String, String>{
+      for (final m in metrics) m['id']: _metric(m),
+      for (final f in facts) f['id']: '${f['label']} · ${f['value']}',
+      for (final n in news) n['id']: '${n['title']} · ${n['source']}',
+    };
+    final sections = (report.json['sections'] as List).cast<AnalysisJson>();
+    final stale = current != null && report.fingerprint != current.fingerprint;
+    final account = ref
+        .watch(accountsProvider)
+        .valueOrNull
+        ?.where((a) => a.id == contextData['localAccountId'])
+        .firstOrNull;
+    final scope = contextData['scope'] == 'account'
+        ? (account?.name ?? '所选账户')
+        : '整个组合';
+    final widgets = <Widget>[
+      _section('投资分析报告'),
+      Text('$scope · 近 ${contextData['periodMonths']} 个月'),
+      Text('生成于 ${Formats.dateTime(report.generated)}'),
+      Text(
+        '报价截至 ${report.json['quoteDate'] ?? '日期待核实'} · 资讯检查于 ${Formats.dateTime(DateTime.parse(report.json['newsAt']).toLocal())}',
+      ),
+      if (stale) const Text('持仓、分析条件或估值已变化，以下为上次快照。'),
+      for (final warning in report.json['warnings']) Text(warning),
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: const Text('报告范围与目标'),
+        children: [
+          for (final f in facts.where(
+            (f) => ['G1', 'D1', 'D2'].contains(f['id']),
+          ))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('${f['label']} · ${f['value']}'),
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final section in reportSections.entries)
+            TextButton(
+              onPressed: () {
+                final target = _anchors[section.key]!.currentContext;
+                if (target != null) {
+                  Scrollable.ensureVisible(
+                    target,
+                    duration: const Duration(milliseconds: 250),
+                    alignment: 0,
+                  );
+                }
+              },
+              child: Text(section.value),
+            ),
+        ],
+      ),
+    ];
+    for (final section in sections) {
+      final key = section['id'] as String;
+      widgets.add(
+        Container(key: _anchors[key], child: _section(reportSections[key]!)),
+      );
+      widgets.add(
+        TerminalCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final item in section['items']) ...[
+                Text(
+                  item['text'],
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('查看依据'),
+                  children: [
+                    for (final ref in item['refs'])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(refs[ref] ?? ref),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ),
+        ),
+      );
+      if (key == 'market') {
+        if (report.json['newsStatus'] != '') {
+          widgets.add(Text(report.json['newsStatus']));
+        }
+        if (news.isEmpty) widgets.add(const Text('本次来源未返回可核实的持仓相关新闻。'));
+        for (final n in news) {
+          widgets.add(
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(n['title']),
+              subtitle: Text(
+                '${n['relation']}\n${n['source']} · ${Formats.dateTime(DateTime.parse(n['published']).toLocal())}',
+              ),
+              trailing: const Icon(Icons.open_in_new, size: 18),
+              onTap: () => _open(n['url']),
+            ),
+          );
+          if (n['disclosure'] is String) {
+            widgets.add(
+              TextButton(
+                onPressed: () => _open(n['disclosure']),
+                child: const Text('查看关联披露'),
+              ),
+            );
+          }
+        }
+      }
+      if (key == 'actions') {
+        final scenarios = allocationScenarios(
+          metrics,
+          report.json['warnings'].isEmpty,
+        );
+        widgets.add(const SizedBox(height: 8));
+        widgets.add(const Text('本地配置模拟'));
+        if (scenarios.length == 1) {
+          widgets.add(const Text('确认合计为 100% 的目标且数据完整后，可比较新增资金与再平衡方案。'));
+        }
+        for (final scenario in scenarios) {
+          final weights = scenario['weights'] as Map;
+          widgets.add(
+            ExpansionTile(
+              title: Text(scenario['title']),
+              subtitle: Text(scenario['condition']),
+              children: [
+                for (final m in metrics)
+                  ListTile(
+                    dense: true,
+                    title: Text(
+                      AssetCategory.fromStorageOrNull(m['id'])!.label,
+                    ),
+                    subtitle: Text(
+                      '当前 ${Formats.smartNum((m['weight'] as num).toDouble())}% → 模拟 ${Formats.smartNum((weights[m['id']] as num).toDouble())}%',
+                    ),
+                  ),
+                Text(scenario['cost']),
+              ],
+            ),
+          );
+        }
+      }
+    }
+    return widgets;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final snapshot = ref.watch(analysisSnapshotProvider);
     final saved = ref.watch(savedAnalysisProvider);
+    final report = saved.valueOrNull;
+    final snapshot = _profileLoaded
+        ? ref.watch(investmentSnapshotProvider(_query))
+        : const AsyncValue<AnalysisSnapshot>.loading();
     return Scaffold(
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
-        title: const Text('AI 组合分析'),
+        title: const Text('投资分析'),
+        actions: [
+          if (report != null)
+            IconButton(
+              tooltip: '导出报告',
+              onPressed: _exporting || _busy ? null : () => _export(report),
+              icon: const Icon(Icons.ios_share),
+            ),
+          IconButton(
+            tooltip: 'AI 分析设置',
+            icon: const Icon(Icons.tune),
+            onPressed: _busy
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const AnalysisSettingsPage(),
+                    ),
+                  ),
+          ),
+        ],
       ),
       body: SafeArea(
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
-            if (saved.hasError) const Text('读取本机报告失败。'),
-            if (saved.valueOrNull case final report?)
-              ..._report(report, snapshot.valueOrNull),
-            ...snapshot.when(
-              loading: () => <Widget>[const LinearProgressIndicator()],
-              error: (_, _) => <Widget>[
-                TextButton(
-                  onPressed: () => ref.invalidate(analysisSnapshotProvider),
-                  child: const Text('读取组合失败，重试'),
-                ),
-              ],
-              data: (data) {
-                if (!data.hasAssets) {
-                  return <Widget>[
-                    const Text('添加可估值的资产后即可生成报告。'),
-                    for (final warning in data.warnings) Text(warning),
-                  ];
-                }
-                final plan = jsonEncode([
-                  for (final r in data.rows) [r['id'], r['target']],
-                ]);
-                final useTargets = !data.missingFx && _confirmedPlan == plan;
-                return <Widget>[
-                  _section('当前配置'),
-                  for (final r in data.rows)
-                    if (r['weight'] != 0 || useTargets)
-                      Text(
-                        _metric(
-                          useTargets
-                              ? r
-                              : {'id': r['id'], 'weight': r['weight']},
-                        ),
-                      ),
-                  for (final w in data.warnings) Text(w),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: useTargets,
-                    title: const Text('本次采用以下目标配置'),
-                    subtitle: Text(
-                      [
-                        for (final r in data.rows)
-                          if (r['target'] != 0)
-                            "${AssetCategory.fromStorageOrNull(r['id'])!.label} ${Formats.smartNum((r['target'] as num).toDouble())}%",
-                      ].join(' · '),
-                    ),
-                    onChanged: _busy || data.missingFx
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (saved.hasError) const Text('读取本机报告失败，请稍后重试。'),
+              if (report != null) ...[
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: _busy
                         ? null
-                        : (v) => setState(
-                            () => _confirmedPlan = v == true ? plan : null,
-                          ),
+                        : () => setState(() => _showForm = !_showForm),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: Text(_showForm ? '收起分析条件' : '调整条件并重新生成'),
                   ),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.insights_outlined),
-                    onPressed: _busy ? null : () => _generate(data, useTargets),
-                    label: Text(_busy ? '正在准备报告…' : '生成分析'),
+                ),
+                ..._fullReport(report, snapshot.valueOrNull),
+              ],
+              if (report == null || _showForm) ...[
+                if (snapshot.isLoading) const LinearProgressIndicator(),
+                if (snapshot.hasError)
+                  TextButton(
+                    onPressed: () =>
+                        ref.invalidate(investmentSnapshotProvider(_query)),
+                    child: const Text('读取组合失败，重试'),
                   ),
-                ];
-              },
-            ),
-            if (_error != null) Text(_error!),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const SyncSettingsPage(),
-                        ),
-                      ),
-                child: const Text('服务连接'),
-              ),
-            ),
-          ],
+                _form(snapshot.valueOrNull),
+              ],
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(_error!),
+                ),
+            ],
+          ),
         ),
       ),
     );

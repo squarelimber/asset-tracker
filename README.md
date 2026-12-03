@@ -2,7 +2,7 @@
 
 A local-first asset tracker for stocks, funds, gold, deposits, bank wealth products, crypto, property and liabilities. Your ledger stays on your device. The app looks up instrument codes with public market-data providers for names and prices.
 
-**v0.12.0** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.0/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.0/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.12.0)
+**v0.12.1** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.1/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.1/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.12.1)
 
 ## Why
 
@@ -29,7 +29,7 @@ Asset Tracker combines a database on your device with prices from public market 
 
 ### Analysis
 
-- **AI portfolio analysis** — open **总览 → AI 组合分析** to review locally calculated allocations. Confirm the displayed targets if you want a comparison against them. Generating a report is opt-in for each request. The report links qualitative observations to portfolio metrics or dated news and stores the latest result on the device for offline reading. An optional model connection is required for generation. [Configuration and news coverage](server/PORTFOLIO_ANALYSIS.md)
+- **Investment analysis reports** — open **总览 → 投资分析** from the app bar. Select an account and period, confirm your goals, and generate a six-section report covering performance, holdings, market news, adjustment options and follow-up observations. Metrics and allocation simulations are calculated on the device, with source references beside AI explanations. Reports remain available offline. [Server configuration and data coverage](server/PORTFOLIO_ANALYSIS.md)
 - **Dashboard** — historical portfolio trends, estimated intraday portfolio P&L for covered holdings, per-holding daily P&L, and allocation by type and category
 - **Earnings calendars** — review daily portfolio profit or monthly profit by product. Daily details show each holding's contribution, including realized gains on sales whose proceeds leave the tracked portfolio.
 - **Category earnings** — compare profit and return by allocation category for this month, this year, or a custom period; expand a category to inspect its products, including closed positions.
