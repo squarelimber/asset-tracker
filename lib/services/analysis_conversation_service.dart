@@ -187,8 +187,9 @@ Stream<AnalysisJson> streamAnalysisConversation(
     }
     if (event['type'] == 'delta') {
       answerLength += (event['text'] as String).length;
-      if (answerLength > 24000)
+      if (answerLength > 24000) {
         throw const AnalysisFailure('回答超过接收限制，请缩小问题范围。');
+      }
     }
     if (event['type'] == 'done') complete = true;
     yield event;
