@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:shelf/shelf.dart';
 import 'body_reader.dart';
+import 'analysis_diagnostics.dart';
 
 typedef Json = Map<String, dynamic>;
 typedef ReadJson = Future<dynamic> Function(Uri uri,
@@ -26,8 +27,11 @@ Future<dynamic> fetchAnalysisJson(Uri uri, {Json? body, String? token}) async {
     final response = await request
         .close()
         .timeout(Duration(seconds: body == null ? 10 : 50));
-    if (response.statusCode != 200)
-      throw const FormatException('upstream unavailable');
+    if (response.statusCode != 200) {
+      final raw = await readLimitedBody(response, 65536,
+          timeout: const Duration(seconds: 5));
+      throw upstreamProblem(response.statusCode, raw);
+    }
     final raw = (await readLimitedBody(response, 2 * 1024 * 1024,
             timeout: const Duration(seconds: 10)))
         .trim();
@@ -151,6 +155,15 @@ class PortfolioAnalysisService {
   final ReadJson read;
   final DateTime Function() now;
   bool _busy = false;
+  bool acquire() {
+    if (_busy) return false;
+    _busy = true;
+    return true;
+  }
+
+  void release() {
+    _busy = false;
+  }
 
   Response _reply(int status, Object data) =>
       Response(status, body: jsonEncode(data), headers: {
@@ -170,6 +183,7 @@ class PortfolioAnalysisService {
       'service': 'asset-tracker-analysis',
       'protocol': 1,
       'reportVersion': 2,
+      'chatVersion': 1,
       'endpointConfigured': endpointConfigured,
       'model': model,
       'configured': endpointConfigured && model.isNotEmpty,
@@ -178,122 +192,158 @@ class PortfolioAnalysisService {
 
   Response status(Request req) => _reply(200, configuration);
 
+  Future<Json> collectNews(Json snapshot, {AnalysisTrace? trace}) async {
+    final checked = now().toUtc();
+    final codes = (snapshot['codes'] as List).cast<String>().toSet();
+    final problems = <String>[];
+    if (codes.isEmpty) problems.add('组合中没有此资讯服务可匹配的证券代码');
+    final articles = <Json>[];
+    final stocks = codes
+        .where((s) => s.startsWith('stock:'))
+        .map((s) => s.substring(6))
+        .toList();
+    final feed = env['ASSET_AI_NEWS_FEED']?.trim() ?? '';
+    final tasks = <Future<void>>[];
+    final headlineCodes = codes.take(3).toList();
+    if (codes.length > headlineCodes.length) problems.add('财经报道检索占比最高的三个可识别标的');
+    if (headlineCodes.isNotEmpty) {
+      tasks.add(() async {
+        var failures = 0;
+        await Future.wait(headlineCodes.map((code) async {
+          try {
+            articles.addAll(await instrumentHeadlines(code, checked, read));
+          } catch (error) {
+            trace?.event('source_failed', fields: {
+              'source': 'headlines',
+              'errorType': error.runtimeType.toString()
+            });
+            failures++;
+          }
+        }));
+        if (failures > 0) problems.add('部分财经报道暂不可用');
+      }());
+    }
+    if (stocks.isNotEmpty) {
+      if (stocks.length > 50) problems.add('公司公告覆盖前 50 个股票代码');
+      tasks.add(() async {
+        try {
+          final data = await read(
+              Uri.https('np-anotice-stock.eastmoney.com', '/api/security/ann', {
+            'sr': '-1',
+            'ann_type': 'A',
+            'page_size': '50',
+            'page_index': '1',
+            'stock_list': stocks.take(50).join(','),
+          }));
+          if (data['success'] != 1) throw const FormatException();
+          for (final a in data['data']['list'] as List) {
+            final art = a['art_code'];
+            if (art is! String ||
+                !RegExp(r'^AN\d+$').hasMatch(art) ||
+                a['codes'] is! List) continue;
+            final publication = a['display_time']?.toString() ?? '';
+            if (publication.length < 19) continue;
+            final date = DateTime.tryParse(
+                '${publication.substring(0, 19).replaceFirst(' ', 'T')}+08:00');
+            if (!_recent(date, checked, 7)) continue;
+            for (final c in a['codes']) {
+              final code = c['stock_code'];
+              if (c['ann_type'].toString().split(',').contains('A') &&
+                  codes.contains('stock:$code') &&
+                  a['title'] is String) {
+                articles.add({
+                  'title': a['title'],
+                  'source': '东方财富公告',
+                  'published': date!.toUtc().toIso8601String(),
+                  'url':
+                      'https://data.eastmoney.com/notices/detail/$code/$art.html',
+                  'relation': '持有股票 $code 的公司公告'
+                });
+                break;
+              }
+            }
+          }
+        } catch (error) {
+          trace?.event('source_failed', fields: {
+            'source': 'news',
+            'errorType': error.runtimeType.toString()
+          });
+          problems.add('公司公告来源暂不可用');
+        }
+      }());
+    }
+    if (feed.isNotEmpty && codes.isNotEmpty) {
+      tasks.add(() async {
+        try {
+          if (!_https(feed)) throw const FormatException();
+          articles
+              .addAll(matchFeed(await read(Uri.parse(feed)), codes, checked));
+        } catch (error) {
+          trace?.event('source_failed', fields: {
+            'source': 'news',
+            'errorType': error.runtimeType.toString()
+          });
+          problems.add('授权新闻源暂不可用');
+        }
+      }());
+    }
+    await Future.wait(tasks);
+    articles
+        .sort((a, b) => (b['published'] as String).compareTo(a['published']));
+    final links = <String>{};
+    final titles = <String>{};
+    final news = articles
+        .where((n) => links.add(n['url']) && titles.add(n['title']))
+        .take(3)
+        .toList();
+    for (var i = 0; i < news.length; i++) {
+      news[i]['id'] = 'N${i + 1}';
+    }
+
+    return {
+      'news': news,
+      'newsAt': checked.toIso8601String(),
+      'newsStatus': problems.join('；')
+    };
+  }
+
   Future<Response> handle(Request req) async {
+    final trace = AnalysisTrace();
+    trace.event('started');
+    Response reply(int status, Map<String, dynamic> body) {
+      trace.event('response', fields: {'status': status});
+      return _reply(status, {'requestId': trace.id, ...body})
+          .change(headers: {'x-request-id': trace.id});
+    }
+
     final url = Uri.tryParse(env['ASSET_AI_ENDPOINT']?.trim() ?? '');
     final model = env['ASSET_AI_MODEL']?.trim();
     if (configuration['configured'] != true) {
-      return _reply(503, {'error': '服务端尚未配置 AI 模型'});
+      return reply(503, {'error': '服务端尚未配置 AI 模型'});
     }
-    if (_busy) return _reply(429, {'error': '报告正在生成，请稍后重试'});
+    if (_busy) return reply(429, {'error': '报告正在生成，请稍后重试'});
     _busy = true;
     try {
+      trace.enter('request_validation');
       final Json snapshot;
       try {
         snapshot =
             parseSnapshot(jsonDecode(await readLimitedBody(req.read(), 65536)));
       } on FormatException {
-        return _reply(400, {'error': '组合快照无效'});
+        return reply(400, {'error': '组合快照无效'});
       } on BodyTooLarge {
-        return _reply(413, {'error': '组合快照超过大小限制'});
+        return reply(413, {'error': '组合快照超过大小限制'});
       } on SlowBody {
-        return _reply(408, {'error': '请求超时'});
+        return reply(408, {'error': '请求超时'});
       }
-      final checked = now().toUtc();
-      final codes = (snapshot['codes'] as List).cast<String>().toSet();
-      final problems = <String>[];
-      if (codes.isEmpty) problems.add('组合中没有此资讯服务可匹配的证券代码');
-      final articles = <Json>[];
-      final stocks = codes
-          .where((s) => s.startsWith('stock:'))
-          .map((s) => s.substring(6))
-          .toList();
-      final feed = env['ASSET_AI_NEWS_FEED']?.trim() ?? '';
-      final tasks = <Future<void>>[];
-      final headlineCodes = codes.take(3).toList();
-      if (codes.length > headlineCodes.length)
-        problems.add('财经报道检索占比最高的三个可识别标的');
-      if (headlineCodes.isNotEmpty) {
-        tasks.add(() async {
-          var failures = 0;
-          await Future.wait(headlineCodes.map((code) async {
-            try {
-              articles.addAll(await instrumentHeadlines(code, checked, read));
-            } catch (_) {
-              failures++;
-            }
-          }));
-          if (failures > 0) problems.add('部分财经报道暂不可用');
-        }());
-      }
-      if (stocks.isNotEmpty) {
-        if (stocks.length > 50) problems.add('公司公告覆盖前 50 个股票代码');
-        tasks.add(() async {
-          try {
-            final data = await read(Uri.https(
-                'np-anotice-stock.eastmoney.com', '/api/security/ann', {
-              'sr': '-1',
-              'ann_type': 'A',
-              'page_size': '50',
-              'page_index': '1',
-              'stock_list': stocks.take(50).join(','),
-            }));
-            if (data['success'] != 1) throw const FormatException();
-            for (final a in data['data']['list'] as List) {
-              final art = a['art_code'];
-              if (art is! String ||
-                  !RegExp(r'^AN\d+$').hasMatch(art) ||
-                  a['codes'] is! List) continue;
-              final publication = a['display_time']?.toString() ?? '';
-              if (publication.length < 19) continue;
-              final date = DateTime.tryParse(
-                  '${publication.substring(0, 19).replaceFirst(' ', 'T')}+08:00');
-              if (!_recent(date, checked, 7)) continue;
-              for (final c in a['codes']) {
-                final code = c['stock_code'];
-                if (c['ann_type'].toString().split(',').contains('A') &&
-                    codes.contains('stock:$code') &&
-                    a['title'] is String) {
-                  articles.add({
-                    'title': a['title'],
-                    'source': '东方财富公告',
-                    'published': date!.toUtc().toIso8601String(),
-                    'url':
-                        'https://data.eastmoney.com/notices/detail/$code/$art.html',
-                    'relation': '持有股票 $code 的公司公告'
-                  });
-                  break;
-                }
-              }
-            }
-          } catch (_) {
-            problems.add('公司公告来源暂不可用');
-          }
-        }());
-      }
-      if (feed.isNotEmpty && codes.isNotEmpty) {
-        tasks.add(() async {
-          try {
-            if (!_https(feed)) throw const FormatException();
-            articles
-                .addAll(matchFeed(await read(Uri.parse(feed)), codes, checked));
-          } catch (_) {
-            problems.add('授权新闻源暂不可用');
-          }
-        }());
-      }
-      await Future.wait(tasks);
-      articles
-          .sort((a, b) => (b['published'] as String).compareTo(a['published']));
-      final links = <String>{};
-      final titles = <String>{};
-      final news = articles
-          .where((n) => links.add(n['url']) && titles.add(n['title']))
-          .take(3)
-          .toList();
-      for (var i = 0; i < news.length; i++) {
-        news[i]['id'] = 'N${i + 1}';
-      }
-
+      trace.enter('news');
+      final collected = await collectNews(snapshot, trace: trace);
+      final news = (collected['news'] as List).cast<Json>();
+      final checked = DateTime.parse(collected['newsAt']);
+      final problems = [
+        if (collected['newsStatus'] != '') collected['newsStatus']
+      ];
+      trace.event('news_ready', fields: {'count': news.length});
       final metrics = snapshot['metrics'] as List;
       final refs = {
         for (final m in [...metrics, ...news]) m['id']
@@ -322,10 +372,11 @@ class PortfolioAnalysisService {
           'summary 提供主要机会、风险和优先事项；performance 解释收益来源与有效区间；'
           'holdings 解释集中度、流动性、负债、目标适配；market 解释新闻传导途径、事实与待观察影响；'
           'actions 比较维持、后续新增资金与主动再平衡，说明条件与费用；watch 给出有触发条件的观察事项。'
-          '每项必须引用存在的指标、事实或新闻 id。text 只写定性解释，禁止写数字、百分比、链接，数值由客户端展示引用事实。'
+          '每项必须引用存在的指标、事实或新闻 id。数值必须来自提供的事实并写明单位及日期，避免虚构收益或价格预测。'
           '缺失收益、基金穿透、最大回撤、汇率拆分时必须明确待核实，禁止补造结论。'
           '风险容忍度是用户偏好，不能当实际回撤。未确认目标或数据不完整时，调整方案写为核实后再评估。'
           '保持条件式表达，避免保证收益和直接下单指令。';
+      trace.enter('model_request');
       final result = await read(url!, token: env['ASSET_AI_KEY'], body: {
         'model': model,
         'stream': false,
@@ -356,6 +407,7 @@ class PortfolioAnalysisService {
           }
         ]
       });
+      trace.enter('model_response');
       final content = result['choices'][0]['message']['content'] as String;
       final decoded = jsonDecode(content
           .trim()
@@ -364,13 +416,16 @@ class PortfolioAnalysisService {
       if (full) {
         final sections = decoded['sections'];
         if (sections is! List || sections.length != sectionKeys.length)
-          throw const FormatException();
+          throw const AnalysisProblem(
+              'REPORT_FORMAT_INVALID', '模型返回的报告结构不完整，可改用对话式分析重试。');
         final clean = <Json>[];
         for (var i = 0; i < sectionKeys.length; i++) {
           final section = sections[i];
           if (section is! Map ||
               section['id'] != sectionKeys[i] ||
-              section['items'] is! List) throw const FormatException();
+              section['items'] is! List)
+            throw const AnalysisProblem(
+                'REPORT_FORMAT_INVALID', '模型返回的报告结构不完整，可改用对话式分析重试。');
           final items = <Json>[];
           for (final item in section['items']) {
             if (item is! Map ||
@@ -380,16 +435,17 @@ class PortfolioAnalysisService {
             final citations = item['refs'] as List;
             if (text.isEmpty ||
                 text.length > 800 ||
-                RegExp(r'\d|[%％]|https?://').hasMatch(text) ||
                 citations.isEmpty ||
                 !citations.every(refs.contains)) continue;
             items.add({'text': text, 'refs': citations.toSet().toList()});
             if (items.length == 4) break;
           }
-          if (items.length < 2) throw const FormatException();
+          if (items.isEmpty)
+            throw const AnalysisProblem(
+                'REPORT_CITATIONS_INVALID', '报告章节缺少有效的数据引用，可改用对话式分析重试。');
           clean.add({'id': sectionKeys[i], 'items': items});
         }
-        return _reply(200, {
+        return reply(200, {
           'sections': clean,
           'insights': [
             for (final i in (clean.first['items'] as List).take(3))
@@ -424,15 +480,16 @@ class PortfolioAnalysisService {
         if (insights.length == 3) break;
       }
       if (insights.isEmpty) throw const FormatException();
-      return _reply(200, {
+      return reply(200, {
         'insights': insights,
         'news': news,
         'newsAt': checked.toIso8601String(),
         'newsStatus': problems.join('；'),
         'generatedAt': now().toUtc().toIso8601String()
       });
-    } catch (_) {
-      return _reply(502, {'error': '模型未返回可核验的分析，请检查服务配置或稍后重试'});
+    } catch (error, stack) {
+      final failure = trace.failure(error, stack: stack);
+      return reply(describeAnalysisError(error, trace.stage).status, failure);
     } finally {
       _busy = false;
     }

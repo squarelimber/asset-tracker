@@ -110,7 +110,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('查看已保存报告'));
+      await tester.tap(find.text('查看已保存报告'));
+      await tester.pumpAndSettle();
       expect(find.text('投资分析报告'), findsOneWidget);
+      await tester.ensureVisible(find.widgetWithText(TextButton, '调整方案'));
       await tester.tap(find.widgetWithText(TextButton, '调整方案'));
       await tester.pumpAndSettle();
       final scenario = find.text('新增相当于当前资产 10% 的资金');

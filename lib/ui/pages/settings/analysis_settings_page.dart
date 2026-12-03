@@ -224,6 +224,11 @@ class _AnalysisSettingsPageState extends ConsumerState<AnalysisSettingsPage> {
                           : '完整报告需要升级服务端',
                     ),
                     Text(
+                      _status!['chatVersion'] == 1
+                          ? '支持流式对话与追问'
+                          : '流式对话需要升级服务端',
+                    ),
+                    Text(
                       _status!['endpointConfigured'] == true
                           ? '模型接口已配置'
                           : '模型接口待配置',
@@ -235,7 +240,7 @@ class _AnalysisSettingsPageState extends ConsumerState<AnalysisSettingsPage> {
                     ),
                     Text(
                       _status!['configured'] == true &&
-                              _status!['reportVersion'] == 2
+                              _status!['chatVersion'] == 1
                           ? '可以尝试生成分析报告'
                           : _status!['configured'] == true
                           ? '请更新服务端以生成完整报告'

@@ -74,11 +74,10 @@ Future<AnalysisJson> checkAnalysisConnection(
         )
         .timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) {
-      throw AnalysisFailure(switch (response.statusCode) {
-        401 || 403 => '访问令牌被拒绝，请核对服务器访问令牌。',
-        404 => '当前服务器缺少 AI 状态接口，请升级服务端后重新检查。',
-        _ => '服务器返回异常，请检查服务运行状态。',
-      });
+      throw analysisResponseFailure(
+        response.statusCode,
+        utf8.decode(response.bodyBytes),
+      );
     }
     final status = jsonDecode(utf8.decode(response.bodyBytes));
     if (status is! AnalysisJson ||
@@ -167,6 +166,32 @@ class AnalysisFailure implements Exception {
   final String message;
 }
 
+AnalysisFailure analysisResponseFailure(int status, String raw) {
+  try {
+    final data = jsonDecode(raw);
+    if (data is Map &&
+        data['error'] is String &&
+        data['code'] is String &&
+        data['requestId'] is String) {
+      final error = data['error'] as String;
+      final code = data['code'] as String;
+      final id = data['requestId'] as String;
+      if (error.length <= 300 &&
+          RegExp(r'^[A-Z0-9_]+$').hasMatch(code) &&
+          RegExp(r'^[a-f0-9]{16}$').hasMatch(id)) {
+        return AnalysisFailure('$error\n错误码 $code · 请求编号 $id');
+      }
+    }
+  } catch (_) {}
+  return AnalysisFailure(switch (status) {
+    401 || 403 => '服务器访问令牌无效，请检查 AI 分析设置。',
+    404 => '当前服务器缺少此功能，请升级服务端。',
+    429 => '已有分析正在生成或服务限流，请稍后重试。',
+    503 => '服务端尚未配置模型接口和模型名称。',
+    _ => '分析服务返回 HTTP $status，请查看服务器日志。',
+  });
+}
+
 Future<AnalysisReport> requestAnalysis(
   Uri endpoint,
   String token,
@@ -204,13 +229,10 @@ Future<AnalysisReport> requestAnalysis(
         )
         .timeout(const Duration(seconds: 90));
     if (result.statusCode != 200) {
-      throw AnalysisFailure(switch (result.statusCode) {
-        401 || 403 => '服务器拒绝访问，请核对访问令牌。',
-        404 => '服务器没有组合分析接口，请更新服务端。',
-        503 => '请在服务端配置 AI 模型地址和模型名。',
-        429 => '服务繁忙，请稍后再试。',
-        _ => '报告生成失败，请检查模型服务后重试。',
-      });
+      throw analysisResponseFailure(
+        result.statusCode,
+        utf8.decode(result.bodyBytes),
+      );
     }
     final data = jsonDecode(utf8.decode(result.bodyBytes)) as AnalysisJson;
     if (snapshot.reportContext.isNotEmpty && data['sections'] is! List) {

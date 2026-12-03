@@ -5,12 +5,12 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../services/analysis_conversation_service.dart';
+import 'investment_conversation.dart';
 
 import '../../../app/providers.dart';
-import '../../../core/analysis_keys.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
-import '../../../core/history_sync.dart';
 import '../../../domain/portfolio_analysis.dart';
 import '../../../domain/investment_report.dart';
 import '../../components/terminal_card.dart';
@@ -27,6 +27,8 @@ class PortfolioAnalysisPage extends ConsumerStatefulWidget {
 }
 
 class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
+  final _conversation = GlobalKey<InvestmentConversationState>();
+  final _formAnchor = GlobalKey();
   String? _confirmedPlan;
   InvestmentQuery _query = (
     account: null,
@@ -122,12 +124,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     });
     try {
       final dao = ref.read(daoProvider);
-      final (connection, revision) = await dao.transaction(
-        () async => (
-          await loadAnalysisConnection(dao),
-          await dao.getSetting(ledgerRestoreRevisionKey),
-        ),
-      );
+      final connection = await loadAnalysisConnection(dao);
       if (!mounted) return;
       final error = validateAnalysisConnection(connection);
       if (error != null) {
@@ -168,20 +165,11 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
       );
       if (!mounted) return;
       setState(() => _stage = '正在匹配资讯并生成投资报告…');
-      final report = await requestAnalysis(
-        analysisApiUri(connection.url),
-        connection.token,
+      final complete = await _conversation.currentState!.start(
         snapshot,
         useTargets,
       );
-      if (!mounted) return;
-      await dao.transaction(() async {
-        if (await dao.getSetting(ledgerRestoreRevisionKey) != revision) {
-          throw const AnalysisFailure('账本已恢复，请按当前数据重新生成。');
-        }
-        await dao.setSetting(analysisReportKey, jsonEncode(report.json));
-      });
-      if (mounted) setState(() => _showForm = false);
+      if (mounted && complete) setState(() => _showForm = false);
     } on AnalysisFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
@@ -622,6 +610,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
   @override
   Widget build(BuildContext context) {
     final saved = ref.watch(savedAnalysisProvider);
+    final chat = ref.watch(savedConversationProvider).valueOrNull;
     final report = saved.valueOrNull;
     final snapshot = _profileLoaded
         ? ref.watch(investmentSnapshotProvider(_query))
@@ -631,10 +620,38 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
         leading: const SecondaryPageBackButton(),
         title: const Text('投资分析'),
         actions: [
-          if (report != null)
+          if (chat != null || report != null)
             IconButton(
               tooltip: '导出报告',
-              onPressed: _exporting || _busy ? null : () => _export(report),
+              onPressed: _exporting || _busy
+                  ? null
+                  : () async {
+                      if (chat == null) {
+                        await _export(report!);
+                        return;
+                      }
+                      setState(() => _exporting = true);
+                      try {
+                        await saveBytesToUser(
+                          context,
+                          Uint8List.fromList(utf8.encode(chat.exportText())),
+                          fileName: 'investment-conversation.txt',
+                          mime: 'text/plain',
+                          typeGroup: const XTypeGroup(
+                            label: '投资分析对话',
+                            extensions: ['txt'],
+                          ),
+                        );
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('导出对话失败，请重试。')),
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _exporting = false);
+                      }
+                    },
               icon: const Icon(Icons.ios_share),
             ),
           IconButton(
@@ -658,20 +675,29 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (saved.hasError) const Text('读取本机报告失败，请稍后重试。'),
-              if (report != null) ...[
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() => _showForm = !_showForm),
-                    icon: const Icon(Icons.edit_outlined),
-                    label: Text(_showForm ? '收起分析条件' : '调整条件并重新生成'),
-                  ),
-                ),
-                ..._fullReport(report, snapshot.valueOrNull),
-              ],
-              if (report == null || _showForm) ...[
+              InvestmentConversation(
+                key: _conversation,
+                current: snapshot.valueOrNull,
+                onNew: () {
+                  setState(() => _showForm = true);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    final anchor = _formAnchor.currentContext;
+                    if (anchor != null) {
+                      Scrollable.ensureVisible(
+                        anchor,
+                        duration: const Duration(milliseconds: 200),
+                      );
+                    }
+                  });
+                },
+                onBusy: (value) {
+                  if (mounted) setState(() => _busy = value);
+                },
+                onPhase: (value) {
+                  if (mounted) setState(() => _stage = value);
+                },
+              ),
+              if (chat == null || _showForm) ...[
                 if (snapshot.isLoading) const LinearProgressIndicator(),
                 if (snapshot.hasError)
                   TextButton(
@@ -679,8 +705,13 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
                         ref.invalidate(investmentSnapshotProvider(_query)),
                     child: const Text('读取组合失败，重试'),
                   ),
-                _form(snapshot.valueOrNull),
+                Container(key: _formAnchor, child: _form(snapshot.valueOrNull)),
               ],
+              if (report != null)
+                ExpansionTile(
+                  title: const Text('查看已保存报告'),
+                  children: _fullReport(report, snapshot.valueOrNull),
+                ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),

@@ -179,6 +179,7 @@ class BackupService {
         }
         await _dao.deleteSetting(portfolioIntradaySamplesKey);
         await _dao.deleteSetting(analysisReportKey);
+        await _dao.deleteSetting(analysisConversationKey);
         final revision = int.tryParse(
           await _dao.getSetting(ledgerRestoreRevisionKey) ?? '',
         ) ?? 0;

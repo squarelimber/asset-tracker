@@ -10,6 +10,8 @@ import 'package:sqlite3/open.dart' show OperatingSystem, open;
 import 'package:asset_sync_server/body_reader.dart';
 import 'package:asset_sync_server/rate_limit.dart';
 import 'package:asset_sync_server/portfolio_analysis.dart';
+import 'package:asset_sync_server/analysis_chat.dart';
+import 'package:asset_sync_server/analysis_diagnostics.dart';
 import 'package:asset_sync_server/sync_store.dart';
 
 /// AssetTracker sync server.
@@ -65,13 +67,21 @@ Future<void> main(List<String> args) async {
 
   final store = SyncStore(dbPath);
   final analysis = PortfolioAnalysisService(Platform.environment);
+  final chat = AnalysisChatService(analysis);
   final router = Router()
-    ..get('/api/portfolio-analysis/status', (Request req) =>
-        token == null || token.isEmpty
+    ..post(
+        '/api/portfolio-analysis/chat',
+        (Request req) => token == null || token.isEmpty
+            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
+            : chat.handle(req))
+    ..get(
+        '/api/portfolio-analysis/status',
+        (Request req) => token == null || token.isEmpty
             ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
             : analysis.status(req))
-    ..post('/api/portfolio-analysis', (Request req) =>
-        token == null || token.isEmpty
+    ..post(
+        '/api/portfolio-analysis',
+        (Request req) => token == null || token.isEmpty
             ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
             : analysis.handle(req))
     ..get('/api/sync', (Request req) => _handleGet(store, req))
@@ -89,6 +99,12 @@ Future<void> main(List<String> args) async {
   await shelf_io.serve(handler, InternetAddress(host), port);
   stdout.writeln(
       'asset-sync-server listening on http://$host:$port (db: $dbPath)');
+  stdout.writeln(jsonEncode({
+    'service': 'portfolio-analysis',
+    'event': 'configuration',
+    'modelConfigured': analysis.configuration['configured'],
+    'chatVersion': 1
+  }));
   void shutdown() {
     store.close();
     exit(0);
@@ -165,6 +181,16 @@ Middleware _auth(String? token) {
       if (auth == null ||
           auth.length != expected.length ||
           !_constantTimeEquals(auth, expected)) {
+        if (req.url.path.startsWith('api/portfolio-analysis')) {
+          final trace = AnalysisTrace()..enter('authentication');
+          return Response.unauthorized(
+              jsonEncode(trace.failure(const AnalysisProblem(
+                  'AUTH_INVALID', '服务器访问令牌无效，请检查 AI 分析设置。', status: 401))),
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'x-request-id': trace.id
+              });
+        }
         return Response.unauthorized('unauthorized');
       }
       return inner(req);

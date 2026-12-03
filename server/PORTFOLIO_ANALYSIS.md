@@ -1,4 +1,4 @@
-# AI 组合分析
+# AI 投资分析与对话
 
 在自托管服务的 Compose 环境文件中设置以下变量，然后在 `server/` 目录运行 `docker compose up -d --build`。
 
@@ -36,6 +36,45 @@ AI 连接单独保存在本机。升级后的首次读取会带入 v0.12.0 使�
 
 目标合计为 100% 且当前估值完整时，本地模拟可比较维持配置、增加相当于当前资产 10% 的资金并按低配缺口投入、按目标再平衡。模拟显示配置比例与条件，交易费用和限制需按具体产品核实。
 
-新版请求携带 report 字段，要求服务端返回六节 sections。请同步更新服务端。旧服务器返回简版格式时，应用会提示升级。已保存的 v0.12.0 简版报告仍可阅读，重新生成后更新为完整结构。
+## 流式对话
 
-生成前会检查服务端的完整报告能力，状态接口中的 reportVersion 为 2 时才提交分析请求。检查失败时保留上次报告。右上角「导出报告」可将报告保存为文本文件，手机使用系统分享，导出包括数据日期、指标依据和新闻原文链接。
+当前应用通过 `POST /api/portfolio-analysis/chat` 接收 SSE 流，先显示资讯匹配和模型等待阶段，再逐段显示正文。首次回答要求包含以上六个方面，后续可直接追问。模型使用 Chat Completions 的 `messages` 和 `stream` 参数，正文允许出现数字与百分比，不再要求将整篇回答强制转换成 JSON。
+
+生成前检查状态接口的 `chatVersion` 为 1。上次成功的结构化报告保留在「查看已保存报告」中，原报告 API 继续兼容。配置检查仅验证连接认证与服务配置，实际模型认证、额度和模型名称是否可用需在生成时确认。
+
+一次分析固定组合、条件与资讯快照，追问不会重新获取行情或新闻。需要最新数据时选择「重新分析」。本机保存最近 20 轮完整问答，后续调用最多带入最近 10 轮，并按字符限制进一步裁剪。服务端不保存聊天历史。用户输入的问题和带入的历史回答会发送到所选服务及模型供应商。
+
+可以停止生成或重试失败的问题。未完成和失败的回答只作为临时内容展示，不写入已完成历史。恢复账本会清除本机对话。右上角「导出报告」可保存当前对话，手机使用系统分享，包含快照时间、指标依据和资讯原文链接。
+
+## 错误诊断
+
+AI 请求的阶段与结果以 JSON 行写入服务端标准输出。APP 错误提示包含错误码和请求编号，使用相同 `requestId` 即可定位对应请求。日志包含 `stage`、`elapsedMs`、`errorType`，模型 HTTP 错误还包含 `upstreamStatus` 和可用的 `providerCode`，异常包含调用栈。日志不记录访问密钥、认证令牌、用户问题、模型正文或组合内容。
+
+```bash
+docker compose logs -f --tail=100 asset-sync-server
+```
+
+| 错误码 | 排查方向 |
+| --- | --- |
+| `AUTH_INVALID` | APP 中的服务访问令牌是否与 `ASSET_SYNC_TOKEN` 一致 |
+| `MODEL_HTTP_401` / `MODEL_HTTP_403` | `ASSET_AI_KEY`、密钥权限与模型访问权限 |
+| `MODEL_HTTP_402` | 模型供应商账户余额 |
+| `MODEL_HTTP_404` | 完整接口地址与模型名称 |
+| `MODEL_HTTP_400` / `MODEL_HTTP_422` | 模型名称、上下文限制和 Chat Completions 参数兼容性 |
+| `MODEL_HTTP_429` | 模型限流或账户额度 |
+| `MODEL_CONNECTION` / `MODEL_TIMEOUT` | 服务器 DNS、网络、TLS 或模型响应耗时 |
+| `MODEL_STREAM_INCOMPLETE` / `MODEL_FINISH_LENGTH` | 模型连接中断或输出长度不足，可缩小问题后重试 |
+| `REPORT_FORMAT_INVALID` / `REPORT_CITATIONS_INVALID` | 旧版结构化报告的格式或引用校验失败 |
+
+服务每 15 秒发送一次 SSE 心跳，并设置 `X-Accel-Buffering: no`。如果使用反向代理，需要允许响应流式传输，关闭此接口的响应缓冲，并将代理读取超时设置为超过 4 分钟。模型请求最长 4 分钟，客户端等待流数据的超时为 90 秒。若先遇到反向代理错误或网络断开，APP 可能只能显示连接错误，此时结合代理日志排查。
+
+## 更新部署
+
+这次需要更新完整 `server/` 目录，包括 `bin/server.dart`、新增的 `lib/analysis_chat.dart`、`lib/analysis_diagnostics.dart` 及其余配套文件，同时更新 APP。只替换 `portfolio_analysis.dart` 和本文档不够。保留现有 `.env`、数据目录及卷挂载，在 `server/` 目录重新构建并查看日志。
+
+```bash
+docker compose up -d --build
+docker compose logs -f --tail=100 asset-sync-server
+```
+
+Dockerfile 在构建阶段编译服务端，替换源码后必须重新构建镜像。日志中的启动事件会显示是否配置模型和对话协议版本。
