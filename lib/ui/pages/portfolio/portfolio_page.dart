@@ -26,6 +26,7 @@ import '../../tokens.dart';
 import '../holdings/open_holding_details.dart';
 import 'day_detail_sheet.dart';
 import 'portfolio_intraday.dart';
+import 'portfolio_analysis_page.dart';
 import 'portfolio_intraday_card.dart';
 import 'portfolio_widgets.dart';
 import 'portfolio_welcome.dart';
@@ -404,6 +405,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
               ),
             ),
           _KpiRow(summary: s),
+          const PortfolioAnalysisEntry(),
           const SizedBox(height: T.s3),
           PortfolioIntradayCard(day: _marketDay, session: _session),
           // 轮动焦点卡：今日最佳 / 今日最差 / 本月最佳（自动切换）。

@@ -9,6 +9,7 @@ import 'package:sqlite3/open.dart' show OperatingSystem, open;
 
 import 'package:asset_sync_server/body_reader.dart';
 import 'package:asset_sync_server/rate_limit.dart';
+import 'package:asset_sync_server/portfolio_analysis.dart';
 import 'package:asset_sync_server/sync_store.dart';
 
 /// AssetTracker sync server.
@@ -63,7 +64,12 @@ Future<void> main(List<String> args) async {
   }
 
   final store = SyncStore(dbPath);
+  final analysis = PortfolioAnalysisService(Platform.environment);
   final router = Router()
+    ..post('/api/portfolio-analysis', (Request req) =>
+        token == null || token.isEmpty
+            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
+            : analysis.handle(req))
     ..get('/api/sync', (Request req) => _handleGet(store, req))
     ..put('/api/sync', (Request req) => _handlePut(store, req))
     ..get('/health', (Request req) => Response.ok('ok'));
@@ -86,7 +92,9 @@ Future<void> main(List<String> args) async {
 
   // docker stop sends SIGTERM (SIGINT only fires on interactive Ctrl+C).
   ProcessSignal.sigint.watch().listen((_) => shutdown());
-  ProcessSignal.sigterm.watch().listen((_) => shutdown());
+  if (!Platform.isWindows) {
+    ProcessSignal.sigterm.watch().listen((_) => shutdown());
+  }
 }
 
 Response _handleGet(SyncStore store, Request req) {
@@ -184,7 +192,7 @@ Middleware _cors() {
 
 const _corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
 };
 

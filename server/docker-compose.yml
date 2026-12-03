@@ -14,5 +14,9 @@ services:
       # client-supplied X-Forwarded-For and replaces it with the real address.
       # Prevent direct access to this server when enabling this setting.
       ASSET_SYNC_TRUST_PROXY: "${ASSET_SYNC_TRUST_PROXY:-false}"
+      ASSET_AI_ENDPOINT: "${ASSET_AI_ENDPOINT:-}"
+      ASSET_AI_MODEL: "${ASSET_AI_MODEL:-}"
+      ASSET_AI_KEY: "${ASSET_AI_KEY:-}"
+      ASSET_AI_NEWS_FEED: "${ASSET_AI_NEWS_FEED:-}"
     volumes:
       - ./data:/data

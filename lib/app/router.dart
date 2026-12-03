@@ -14,6 +14,7 @@ import '../ui/pages/markets/markets_page.dart';
 import '../ui/pages/markets/kline_page.dart';
 import '../ui/pages/markets/security_search_page.dart';
 import '../ui/pages/portfolio/portfolio_page.dart';
+import '../ui/pages/portfolio/portfolio_analysis_page.dart';
 import '../ui/pages/settings/settings_page.dart';
 import '../ui/shell/shell_page.dart';
 import '../ui/pages/stats/stats_page.dart';
@@ -32,6 +33,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/portfolio',
             builder: (context, state) => const PortfolioPage(),
+          ),
+          GoRoute(
+            path: '/portfolio-analysis',
+            builder: (context, state) => const PortfolioAnalysisPage(),
           ),
           GoRoute(
             path: '/holdings',

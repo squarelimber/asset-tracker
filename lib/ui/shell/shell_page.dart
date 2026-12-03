@@ -47,7 +47,7 @@ class ShellPage extends StatelessWidget {
     ),
   ];
 
-  static const _secondaryPaths = {'/transactions', '/alerts', '/settings'};
+  static const _secondaryPaths = {'/transactions', '/alerts', '/settings', '/portfolio-analysis'};
   static const _analysisPaths = {
     '/earnings-calendar',
     '/product-earnings',

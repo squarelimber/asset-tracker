@@ -7,6 +7,7 @@ import '../core/history_sync.dart';
 import '../data/asset_dao.dart';
 import '../data/database.dart';
 import '../domain/target_allocation.dart' show targetAllocationKey;
+import '../core/analysis_keys.dart';
 
 /// Result of an import attempt.
 class ImportResult {
@@ -177,6 +178,7 @@ class BackupService {
           await table();
         }
         await _dao.deleteSetting(portfolioIntradaySamplesKey);
+        await _dao.deleteSetting(analysisReportKey);
         final revision = int.tryParse(
           await _dao.getSetting(ledgerRestoreRevisionKey) ?? '',
         ) ?? 0;
