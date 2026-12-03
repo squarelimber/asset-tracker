@@ -11,10 +11,12 @@ import 'package:asset_tracker/services/market/market_service.dart';
 
 /// Stub source answering every symbol with a fixed price.
 class _FixedSource extends MarketDataSource {
-  _FixedSource(super.source, this.price, {this.name = ''});
+  _FixedSource(super.source, this.price, {this.name = '', this.date, this.observed});
 
   final double price;
   final String name;
+  final String? date;
+  final DateTime? observed;
 
   @override
   Future<List<MarketQuote>> fetch(List<String> symbols) async => symbols
@@ -23,7 +25,8 @@ class _FixedSource extends MarketDataSource {
             source: source,
             name: name,
             price: price,
-            fetchedAt: DateTime.now(),
+            quoteDate: date,
+            fetchedAt: observed ?? DateTime.now(),
           ))
       .toList();
 }
@@ -182,6 +185,26 @@ void main() {
     expect(await service.loadCnyRates(['USD']), {'USD': 7.2});
     final key = quoteCacheKey(MarketSource.forex, 'USD');
     expect((await dao.getCachedPrices([key]))[key]?.price, 7.2);
+  });
+
+  test('single and bulk refresh preserve the freshest dated observation', () async {
+    await seedFund(latestPrice: 1.45);
+    final holding = (await dao.getHoldings()).single;
+    MarketService feed(double price, String? day, int hour) =>
+        MarketService(dao, sources: {
+          MarketSource.eastmoney: _FixedSource(MarketSource.eastmoney, price,
+              date: day, observed: DateTime(2026, 12, 3, hour)),
+        });
+    expect((await feed(1.50, '2026-12-03', 10).refreshAll()).updated, 1);
+    expect(await feed(1.49, '2026-12-02', 12).refreshHolding(holding) == null, isTrue);
+    expect((await feed(1.48, '2026-12-03', 9).refreshAll()).updated, 0);
+    expect((await feed(1.47, null, 13).refreshAll()).updated, 0);
+    expect((await dao.getHolding(holding.id))!.latestPrice, 1.50);
+    final key = quoteCacheKey(MarketSource.eastmoney, '400030');
+    final cached = (await dao.getCachedPrices([key]))[key]!;
+    expect(cached.quoteDate, '2026-12-03');
+    expect(cached.price, 1.50);
+    expect((await feed(1.51, '2026-12-03', 11).refreshHolding(holding))?.price, 1.51);
   });
 
   test('an ordinary update is still written', () async {

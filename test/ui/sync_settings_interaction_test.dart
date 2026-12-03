@@ -20,6 +20,7 @@ void main() {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     final dao = AssetDao(db);
+    await dao.createAccount(AccountsCompanion.insert(name: 'Local account', type: 'general'));
     await dao.setSetting(
       SyncSettingsKeys.serverUrl,
       'https://sync.example.test',
@@ -68,7 +69,7 @@ void main() {
     expect(find.textContaining('上传失败 (HTTP 503)'), findsOneWidget);
     expect(find.text('本机已合并 1 条变更'), findsOneWidget);
     expect(find.text('服务器上传未完成'), findsOneWidget);
-    expect((await dao.getAccounts()).single.name, 'Remote account');
+    expect((await dao.getAccounts()).map((a) => a.name), contains('Remote account'));
   });
 
   testWidgets('saving and syncing sends requests to the visible server', (
@@ -115,9 +116,10 @@ void main() {
     await tester.tap(find.text('保存并同步'));
     await tester.pumpAndSettle();
 
-    expect(requests.map((uri) => uri.host).toList(), ['new.example.test', 'new.example.test']);
+    expect(requests.map((uri) => uri.host).toList(), ['new.example.test']);
     expect(await dao.getSetting(SyncSettingsKeys.serverUrl), 'https://new.example.test');
     expect(find.textContaining('已与 https://new.example.test 同步'), findsOneWidget);
-    expect(find.textContaining('服务器版本 2'), findsOneWidget);
+    expect(find.textContaining('服务器版本 1'), findsOneWidget);
+    expect(find.textContaining('无需上传'), findsOneWidget);
   });
 }

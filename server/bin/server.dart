@@ -25,8 +25,7 @@ import 'package:asset_sync_server/sync_store.dart';
 /// Authentication: `Authorization: Bearer <token>` against the
 /// ASSET_SYNC_TOKEN environment variable. The server binds to 127.0.0.1 by
 /// default (override with HOST); binding to a non-loopback address without
-/// a token is refused for direct runs (containers are exempt, where
-/// 0.0.0.0 is the normal bind address).
+/// a token is refused, including inside containers.
 Future<void> main(List<String> args) async {
   // Debian's libsqlite3-0 runtime package ships only the versioned
   // libsqlite3.so.0; the sqlite3 package's default 'libsqlite3.so' lookup
@@ -39,18 +38,15 @@ Future<void> main(List<String> args) async {
   final port = int.tryParse(Platform.environment['PORT'] ?? '') ?? 8787;
   final hostEnv = Platform.environment['HOST'] ?? '127.0.0.1';
   final dbPath = Platform.environment['SYNC_DB_PATH'] ?? 'sync_state.sqlite';
-  final token = Platform.environment['ASSET_SYNC_TOKEN'];
+  final configuredToken = Platform.environment['ASSET_SYNC_TOKEN'];
+  final token = configuredToken?.trim().isEmpty == true ? null : configuredToken;
 
   // 'localhost' is not a numeric address; InternetAddress would fail to
   // bind. Map it to the loopback literal (the bind host and the loopback
   // check below agree either way).
   final host = hostEnv == 'localhost' ? '127.0.0.1' : hostEnv;
   final loopback = host == '127.0.0.1' || host == '::1';
-  // Binding to all interfaces is the normal mode inside a container (the
-  // container boundary plus explicit port publishing is the security model),
-  // so the token requirement only applies to direct runs on a host.
-  final inContainer = File('/.dockerenv').existsSync();
-  if (!loopback && (token == null || token.isEmpty) && !inContainer) {
+  if (!loopback && (token == null || token.isEmpty)) {
     stderr.writeln(
       'refusing to bind $host without a token; '
       'set ASSET_SYNC_TOKEN or use HOST=127.0.0.1',

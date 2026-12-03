@@ -16,72 +16,13 @@ env:
   FLUTTER_VERSION: 3.44.9
 
 jobs:
-  analyze-test:
-    name: Analyze & Test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze
-        run: flutter analyze lib test
-
-      - name: Test
-        run: flutter test
-
-      - name: Server dependencies
-        working-directory: server
-        run: dart pub get
-
-      - name: Server analyze
-        working-directory: server
-        run: dart analyze
-
-      - name: Server test
-        working-directory: server
-        run: dart test
-
-  server-docker:
-    name: Sync server container
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Simulate a server folder copied from Windows
-        working-directory: server
-        run: |
-          mkdir -p .dart_tool
-          printf '%s\n' '{"configVersion":2,"packages":[{"name":"shelf","rootUri":"file:///C:/Users/local-user/AppData/Local/Pub/Cache/shelf","packageUri":"lib/","languageVersion":"3.0"}]}' > .dart_tool/package_config.json
-
-      - name: Build image
-        working-directory: server
-        run: docker build -t asset-sync-server .
-
-      # Verifies the container boots (sqlite3 loads via libsqlite3.so.0),
-      # serves /health and round-trips the sync protocol.
-      - name: Smoke test container
-        run: |
-          docker run -d --name sync-test -p 8787:8787 asset-sync-server
-          sleep 5
-          curl -sf http://127.0.0.1:8787/health
-          curl -sf -X PUT -H 'Content-Type: application/json' \
-            -d '{"snapshot":{"accounts":[{"id":1,"name":"ci"}]},"tombstones":[]}' \
-            http://127.0.0.1:8787/api/sync
-          curl -sf http://127.0.0.1:8787/api/sync
+  verify:
+    uses: ./.github/workflows/verify.yml
 
   build-web:
     name: Build Web
     runs-on: ubuntu-latest
-    needs: analyze-test
+    needs: verify
     steps:
       - uses: actions/checkout@v5
 
@@ -108,7 +49,7 @@ jobs:
   build-windows:
     name: Build Windows
     runs-on: windows-latest
-    needs: analyze-test
+    needs: verify
     steps:
       - uses: actions/checkout@v5
 
@@ -134,7 +75,7 @@ jobs:
   build-android:
     name: Build Android
     runs-on: ubuntu-latest
-    needs: analyze-test
+    needs: verify
     steps:
       - uses: actions/checkout@v5
 

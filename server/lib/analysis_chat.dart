@@ -39,9 +39,7 @@ Stream<Json> streamChatModel(Uri endpoint, Json body, String? key) async* {
           jsonDecode(await readLimitedBody(response, 2 * 1024 * 1024));
       final choice = result['choices'][0];
       final text = choice['message']['content'];
-      if (text is! String || text.trim().isEmpty)
-        throw const AnalysisProblem('MODEL_EMPTY', '模型返回了空回答，请重试。');
-      yield {'text': text};
+      if (text is String && text.isNotEmpty) yield {'text': text};
       yield {'finish': choice['finish_reason'] ?? 'stop'};
       return;
     }
@@ -229,10 +227,14 @@ class AnalysisChatService {
         trace.enter('model_request');
         emit({'type': 'phase', 'text': '已连接分析服务，正在等待模型回答…'});
         final model = analysis.env['ASSET_AI_MODEL']!.trim();
+        final endpoint = Uri.parse(analysis.env['ASSET_AI_ENDPOINT']!.trim());
+        const maxTokens = 8192;
         final body = <String, dynamic>{
           'model': model,
           'stream': true,
-          'max_tokens': 8192,
+          'max_tokens': maxTokens,
+          if (endpoint.host == 'api.deepseek.com' && model == 'deepseek-flash')
+            'thinking': {'type': 'disabled'},
           'messages': [
             {
               'role': 'system',
@@ -255,10 +257,7 @@ class AnalysisChatService {
         String? finish;
         var thinking = false;
         finished = Completer<void>();
-        upstream = modelStream(
-                Uri.parse(analysis.env['ASSET_AI_ENDPOINT']!.trim()),
-                body,
-                analysis.env['ASSET_AI_KEY'])
+        upstream = modelStream(endpoint, body, analysis.env['ASSET_AI_KEY'])
             .listen((chunk) {
           if (cancelled) return;
           if (chunk['thinking'] == true && !thinking) {
@@ -287,10 +286,17 @@ class AnalysisChatService {
         if (cancelled) return;
         trace.enter('model_complete');
         if (finish != null && finish != 'stop') {
+          if (finish == 'length') {
+            trace.event('output_limit', fields: {
+              'maxTokens': maxTokens,
+              'characters': answer.length,
+              'receivedReasoning': thinking,
+            });
+          }
           throw AnalysisProblem(
               'MODEL_FINISH_${finish!.toUpperCase()}',
               finish == 'length'
-                  ? '模型达到输出长度限制，回答未完成，可缩小问题后重试。'
+                  ? '模型达到生成长度上限，${answer.isEmpty ? '尚未返回正文' : '只返回了部分正文'}。请缩小分析范围，或在服务端选择支持更长输出的模型。'
                   : '模型中止了本次回答，请调整问题后重试。');
         }
         if (answer.toString().trim().isEmpty)
@@ -325,7 +331,9 @@ class AnalysisChatService {
           if (finished != null && !finished!.isCompleted) finished!.complete();
           trace.event('cancelled');
         });
-    return Response.ok(controller.stream, headers: {
+    return Response.ok(controller.stream, context: {
+      'shelf.io.buffer_output': false,
+    }, headers: {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
       'x-accel-buffering': 'no',

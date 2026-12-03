@@ -162,21 +162,20 @@ class SyncService {
         changed += merged.changed + outcome.reconciled;
         conflicts += merged.conflicts;
 
-        final push = await api.push(
-          merged.tables,
-          merged.tombstones.map((t) => t.toJson()).toList(),
-          baseRev: remote.rev,
-        );
-        if (!push.ok) {
-          // Someone else wrote to the server while we were merging: re-fetch,
-          // re-merge and retry. Re-applying is safe — the merge is LWW and
-          // idempotent on already-merged local state.
-          continue;
+        var rev = remote.rev;
+        if (!SyncMerger.matchesRemote(merged, remote.snapshot, remote.tombstones)) {
+          final push = await api.push(
+            merged.tables,
+            merged.tombstones.map((t) => t.toJson()).toList(),
+            baseRev: rev,
+          );
+          if (!push.ok) continue; // Re-fetch and re-merge the newer revision.
+          rev = push.rev;
+          uploadedRev = rev;
         }
-        uploadedRev = push.rev;
 
         await _dao.transaction(() async {
-          await _dao.setSetting(SyncSettingsKeys.lastRev, '${push.rev}');
+          await _dao.setSetting(SyncSettingsKeys.lastRev, '$rev');
           await _dao.setSetting(
             SyncSettingsKeys.lastSyncAt,
             DateTime.now().toIso8601String(),
@@ -185,12 +184,12 @@ class SyncService {
         });
         return SyncResult(
           ok: true,
-          rev: push.rev,
+          rev: rev,
           conflicts: conflicts,
           changed: changed,
           dataChanged: localDataChanged,
           localMerged: true,
-          uploaded: true,
+          uploaded: uploadedRev != null,
         );
       }
     } catch (e) {

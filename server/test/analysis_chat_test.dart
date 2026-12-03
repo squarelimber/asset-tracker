@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 import 'package:asset_sync_server/portfolio_analysis.dart';
 import 'package:asset_sync_server/analysis_chat.dart';
@@ -64,6 +65,48 @@ void main() {
     'ASSET_AI_KEY': 'sk-private-key'
   };
   test(
+      'client receives progress before the model finishes and then the length error',
+      () async {
+    final gate = Completer<void>();
+    final logs = <String>[];
+    final service = AnalysisChatService(
+        PortfolioAnalysisService({
+          ...env,
+          'ASSET_AI_ENDPOINT': 'https://api.deepseek.com/v1/chat/completions',
+          'ASSET_AI_MODEL': 'deepseek-flash',
+        }),
+        logger: logs.add, modelStream: (uri, body, key) async* {
+      expect(body['thinking'], {'type': 'disabled'});
+      await gate.future;
+      yield {'finish': 'length'};
+    });
+    final server =
+        await shelf_io.serve(service.handle, InternetAddress.loopbackIPv4, 0);
+    final client = HttpClient();
+    addTearDown(() async {
+      if (!gate.isCompleted) gate.complete();
+      client.close(force: true);
+      await server.close(force: true);
+    });
+    final req =
+        await client.postUrl(Uri.parse('http://127.0.0.1:${server.port}/chat'));
+    req.add(utf8.encode(jsonEncode(payload())));
+    final response = await req.close().timeout(const Duration(seconds: 5));
+    final events = <Json>[];
+    await for (final line in response
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .timeout(const Duration(seconds: 5))) {
+      if (!line.startsWith('data:')) continue;
+      events.add(jsonDecode(line.substring(5)) as Json);
+      if (events.last['type'] == 'phase' && !gate.isCompleted) gate.complete();
+    }
+    expect(events.first['type'], 'phase');
+    expect(events.last['code'], 'MODEL_FINISH_LENGTH');
+    expect(events.last['requestId'], response.headers.value('x-request-id'));
+    expect(logs.join(), contains('"characters":0'));
+  });
+  test(
       'conversation streams natural text and replays completed messages against frozen data',
       () async {
     final logs = <String>[];
@@ -76,6 +119,7 @@ void main() {
     final service = AnalysisChatService(analysis, logger: logs.add,
         modelStream: (uri, body, key) async* {
       expect(body['stream'], true);
+      expect(body.containsKey('thinking'), false);
       expect((body['messages'] as List).map((m) => m['role']),
           ['system', 'user', 'assistant', 'user']);
       expect(body['messages'][1]['content'], contains('生成报告'));

@@ -2,7 +2,7 @@
 
 A local-first asset tracker for stocks, funds, gold, deposits, bank wealth products, crypto, property and liabilities. Your ledger stays on your device. The app looks up instrument codes with public market-data providers for names and prices.
 
-**v0.12.2** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.2/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.2/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.12.2)
+**v0.12.3** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.3/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.3/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.12.3)
 
 ## Why
 
@@ -29,7 +29,7 @@ Asset Tracker combines a database on your device with prices from public market 
 
 ### Analysis
 
-- **Investment analysis conversations** — open **总览 → 投资分析** from the app bar. Select an account and period, confirm your goals, and stream a six-section report covering performance, holdings, news and adjustment options. Ask follow-up questions against the same portfolio and news snapshot, stop generation, or retry a failed answer. Completed conversations and earlier reports remain available offline and can be exported with metric evidence and news links. Metrics and allocation simulations are calculated on the device. Failures include a request ID that matches structured server logs. This conversation update requires upgrading both the app and the complete server source and rebuilding the image. [Server configuration, diagnostics and data coverage](server/PORTFOLIO_ANALYSIS.md)
+- **Investment analysis conversations** — open **总览 → 投资分析** from the app bar. Select an account and period, confirm your goals, and stream a six-section report covering performance, holdings, news and adjustment options. Read formatted sections, inspect evidence links, and compare allocation weights and the largest return contributions in charts. Ask follow-up questions against the same portfolio and news snapshot, stop generation, or retry a failed answer. Completed conversations and earlier reports remain available offline and can be exported with metric evidence and news links. Metrics and allocation simulations are calculated on the device. Failures include a request ID that matches structured server logs. This conversation update requires upgrading both the app and the complete server source and rebuilding the image. [Server configuration, diagnostics and data coverage](server/PORTFOLIO_ANALYSIS.md)
 - **Dashboard** — historical portfolio trends, estimated intraday portfolio P&L for covered holdings, per-holding daily P&L, and allocation by type and category
 - **Earnings calendars** — review daily portfolio profit or monthly profit by product. Daily details show each holding's contribution, including realized gains on sales whose proceeds leave the tracked portfolio.
 - **Category earnings** — compare profit and return by allocation category for this month, this year, or a custom period; expand a category to inspect its products, including closed positions.
@@ -45,7 +45,7 @@ Asset Tracker combines a database on your device with prices from public market 
 ### Peace of mind
 
 - **Local-first & private** — SQLite on device (IndexedDB on web). No account, no cloud, no analytics
-- **Optional self-hosted sync** — run your own Dart sync server (Docker included). Clients reconcile independently recorded trades against a common opening balance and report conflicts they cannot resolve safely.
+- **Optional self-hosted sync** — run your own Dart sync server (Docker included). Set `ASSET_SYNC_TOKEN` when binding to a network interface, including in Docker and NAS deployments. Clients reconcile independently recorded trades and skip uploading when the merged data already matches the server.
 - **Rule-engine alerts** — concentration risk, allocation drift, daily drawdown, cashflow reminders (loan / maturity / auto-invest dates); fired rules push local notifications, once per rule per day
 - **Privacy mode** — one toggle masks every amount on the overview
 - **Backup & restore** — JSON export/import preserves record IDs, transfer links, archived holdings, and the transaction timestamps used to validate historical snapshots

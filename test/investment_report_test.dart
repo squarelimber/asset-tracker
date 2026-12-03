@@ -220,6 +220,7 @@ void main() {
         now: DateTime(2026, 12, 1),
       );
       final facts = snapshot.reportContext['facts'] as List;
+      expect(facts.firstWhere((f) => f['id'] == 'P11')['contributionPercentagePoints'], 10);
       expect(
         facts.firstWhere((f) => f['id'] == 'P1')['value'],
         contains('10.00%'),

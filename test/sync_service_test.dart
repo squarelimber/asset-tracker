@@ -115,6 +115,20 @@ void main() {
     expect(await dao.getSetting(SyncSettingsKeys.lastRev), '1');
   });
 
+  test('unchanged rows in a different order do not trigger an upload', () async {
+    await seedHolding();
+    await seedHolding();
+    final first = await service.sync();
+    final accounts = server.snapshot['accounts'] as List;
+    server.snapshot['accounts'] = accounts.reversed.toList();
+    final second = await service.sync();
+    expect(second.ok, isTrue);
+    expect(second.uploaded, isFalse);
+    expect(second.rev, first.rev);
+    expect(server.putAttempts, 1);
+    expect(await dao.getSetting(SyncSettingsKeys.lastRev), '${first.rev}');
+  });
+
   test('offline purchases converge with both cash legs and survive retries', () async {
     final cash = await seedHolding(amount: 1000);
     final account = (await dao.getHolding(cash))!.accountId;
@@ -383,6 +397,7 @@ void main() {
       (rows.single as Map)['updatedAt'] = DateTime.now()
           .add(const Duration(days: 1))
           .toIso8601String();
+      await dao.createAccount(AccountsCompanion.insert(name: 'local', type: 'general'));
       server.rejectUploads = true;
 
       final result = await service.sync();
@@ -442,6 +457,8 @@ void main() {
     final deleteResult = await service.sync();
     expect(deleteResult.ok, isTrue);
     expect(server.tombstones, isNotEmpty);
+    expect(deleteResult.uploaded, isTrue);
+    expect((await service.sync()).uploaded, isFalse);
 
     // Device B (fresh local) syncs twice: first pull creates the row
     // ... actually the tombstone should win on the FIRST sync too.

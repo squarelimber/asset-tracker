@@ -8,6 +8,7 @@ import 'package:asset_tracker/domain/portfolio_analysis.dart';
 import 'package:asset_tracker/services/analysis_conversation_service.dart';
 import 'package:asset_tracker/services/portfolio_analysis_service.dart';
 import 'package:asset_tracker/ui/pages/portfolio/investment_conversation.dart';
+import 'package:asset_tracker/ui/pages/portfolio/report_charts.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,6 +52,18 @@ class StreamClient extends http.BaseClient {
 }
 
 void main() {
+  testWidgets('contribution charts accept numeric observations and legacy reports', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: ReportCharts(
+      metrics: [],
+      facts: [
+        {'label': '新快照', 'value': '文案已更新', 'contributionPercentagePoints': -1.54},
+        {'label': '旧快照', 'value': '对区间收益贡献 0.28 个百分点'},
+      ],
+    ))));
+    expect(find.text('-1.54'), findsOneWidget);
+    expect(find.text('+0.28'), findsOneWidget);
+  });
+
   test('a long answer can arrive in thousands of short deltas', () async {
     final transport = StreamClient([
       for (var i = 0; i < 8000; i++)
@@ -199,7 +212,9 @@ void main() {
       await tester.pump();
       expect(
         find.byWidgetPredicate(
-          (w) => w is SelectableText && w.data == '现金占比 100%，',
+          (w) =>
+              w is SelectableText &&
+              (w.data ?? w.textSpan?.toPlainText()) == '现金占比 100%，',
         ),
         findsOneWidget,
       );

@@ -153,6 +153,9 @@ class MarketService {
     var updated = 0;
     var failed = 0;
     await _dao.transaction(() async {
+      final cached = await _dao.getCachedPrices(
+        holdingQuoteCacheKeys(holdings).toSet().toList(),
+      );
       for (final h in holdings) {
         final symbol = symbolOf[h.id];
         if (symbol == null) continue;
@@ -162,7 +165,7 @@ class MarketService {
           failed++;
           continue;
         }
-        if (!await _writeQuote(h, source, symbol, quote)) {
+        if (!await _writeQuote(h, source, symbol, quote, cachedQuoteForHolding(cached, h))) {
           failed++;
           continue;
         }
@@ -275,9 +278,12 @@ class MarketService {
     if (matching.isEmpty) return null;
     final quote = matching.first;
     if (!quote.isSuccess) return null;
-    final written = await _dao.transaction(
-      () => _writeQuote(holding, source, symbol, quote),
-    );
+    final written = await _dao.transaction(() async {
+      final cached = await _dao.getCachedPrices(holdingQuoteCacheKeys([holding]));
+      return _writeQuote(
+        holding, source, symbol, quote, cachedQuoteForHolding(cached, holding),
+      );
+    });
     return written ? quote : null;
   }
 
@@ -287,6 +293,7 @@ class MarketService {
     MarketSource source,
     String symbol,
     MarketQuote quote,
+    PriceCacheRow? cached,
   ) async {
     final current = await _dao.getHolding(requested.id);
     if (current == null ||
@@ -303,6 +310,19 @@ class MarketService {
       newPrice: quote.price,
     )) {
       return false;
+    }
+    if (cached != null) {
+      final previousDate = cached.quoteDate;
+      final incomingDate = quote.quoteDate;
+      // Keep a dated observation until the feed can establish an equally
+      // recent market day. Undated feeds use their observation timestamp.
+      if (previousDate != null &&
+          (incomingDate == null || incomingDate.compareTo(previousDate) < 0)) {
+        return false;
+      }
+      if (incomingDate == previousDate && quote.fetchedAt.isBefore(cached.fetchedAt)) {
+        return false;
+      }
     }
     await _dao.updateHoldingPrice(current.id, quote.price);
     await _dao.upsertPriceCache(

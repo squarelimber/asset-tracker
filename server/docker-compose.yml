@@ -6,7 +6,7 @@ services:
     ports:
       - "8787:8787"
     environment:
-      # REQUIRED bearer token (the file ships a secure default). Clients
+      # Required bearer token from the deployment's .env file. Clients
       # send it in Authorization: Bearer <token>; generate one with e.g.
       # `openssl rand -hex 32`. Empty/missing ASSET_SYNC_TOKEN fails startup.
       ASSET_SYNC_TOKEN: "${ASSET_SYNC_TOKEN:?set ASSET_SYNC_TOKEN in your .env}"

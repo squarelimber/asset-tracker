@@ -121,6 +121,37 @@ class MergeOutcome {
 class SyncMerger {
   const SyncMerger();
 
+  /// Compare the final wire rows (including reconciled flows and prices).
+  /// Local change counts alone cannot detect pending uploads or deletions.
+  static bool matchesRemote(
+    MergeOutcome merged,
+    Map<String, dynamic> snapshot,
+    List<dynamic> tombstones,
+  ) {
+    for (final table in SyncTables.all) {
+      final rows = merged.tables[table]!;
+      final remote = _rowsOf(snapshot, table);
+      if (rows.length != remote.length) return false;
+      final byKey = {for (final row in remote) syncRowKey(table, row): row};
+      if (byKey.length != rows.length) return false;
+      for (final row in rows) {
+        if (!_sameValue(row, byKey[syncRowKey(table, row)])) return false;
+      }
+    }
+    if (merged.tombstones.length != tombstones.length) return false;
+    final deleted = {
+      for (final t in merged.tombstones) (t.table, t.rowKey): t.deletedAt,
+    };
+    for (final raw in tombstones) {
+      final t = TombstoneEntry.fromJson(raw);
+      if (t == null ||
+          deleted.remove((t.table, t.rowKey))?.isAtSameMomentAs(t.deletedAt) != true) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Merges [local] and [remote] snapshots with the tombstone lists.
   MergeOutcome merge({
     required Map<String, dynamic> local,
@@ -345,7 +376,7 @@ class SyncMerger {
   /// (key order, int vs double) no longer reads as a permanent conflict.
   static bool _sameValue(Object? x, Object? y) {
     if (identical(x, y)) return true;
-    if (x is num && y is num) return x.toDouble() == y.toDouble();
+    if (x is num && y is num) return x == y;
     if (x is Map && y is Map) {
       final keys = <Object?>{...x.keys, ...y.keys};
       for (final k in keys) {

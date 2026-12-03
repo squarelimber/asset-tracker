@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'report_charts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -68,28 +70,60 @@ class InvestmentConversationState
   String _draft = '', _phase = '';
   String? _pending, _error, _requestId;
 
-  Widget _message(String text, {bool user = false}) {
+  Widget _message(
+    String text, {
+    bool user = false,
+    Map<String, String> refs = const {},
+  }) {
     final palette = context.palette;
     final body = Theme.of(
       context,
     ).textTheme.bodyLarge?.copyWith(color: palette.text1, height: 1.55);
     if (!user) {
-      final headings = _sectionHeading.allMatches(text);
-      if (headings.isEmpty) return SelectableText(text, style: body);
-      final spans = <TextSpan>[];
-      var start = 0;
-      for (final heading in headings) {
-        spans.add(TextSpan(text: text.substring(start, heading.start)));
-        spans.add(
-          TextSpan(
-            text: heading.group(0),
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-        );
-        start = heading.end;
-      }
-      spans.add(TextSpan(text: text.substring(start)));
-      return SelectableText.rich(TextSpan(children: spans), style: body);
+      final formatted = text
+          .replaceAllMapped(_sectionHeading, (m) => '## ${m[0]}')
+          .replaceAllMapped(_citation, (m) {
+            final id = m[1]!;
+            if (!refs.containsKey(id)) return m[0]!;
+            final label = AssetCategory.fromStorageOrNull(id)?.label ?? id;
+            return ' [$label](evidence:$id)';
+          });
+      return MarkdownBody(
+        data: formatted,
+        selectable: true,
+        softLineBreak: true,
+        imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
+        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+          p: body,
+          blockSpacing: 10,
+          h1: body?.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
+          h2: body?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+          h3: body?.copyWith(fontSize: 16, fontWeight: FontWeight.w600),
+          a: TextStyle(color: palette.accent, fontSize: 12),
+        ),
+        onTapLink: (_, href, _) {
+          if (href == null) return;
+          if (href.startsWith('evidence:')) {
+            final id = href.substring(9);
+            if (!refs.containsKey(id)) return;
+            showDialog<void>(
+              context: context,
+              builder: (dialog) => AlertDialog(
+                title: Text('依据 · $id'),
+                content: SelectableText(refs[id]!),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialog),
+                    child: const Text('关闭'),
+                  ),
+                ],
+              ),
+            );
+          } else {
+            _source(href);
+          }
+        },
+      );
     }
     return Padding(
       padding: const EdgeInsets.only(left: 36, bottom: 12),
@@ -117,8 +151,9 @@ class InvestmentConversationState
     );
   }
 
+  static final _citation = RegExp(r'(?<!!)\[([A-Za-z][A-Za-z0-9_]*)\](?!\()');
   static final _sectionHeading = RegExp(
-    r'^(?:[一二三四五六七八九十]+、|\d+[.、] )[^\n]{1,22}$',
+    r'^(?:[一二三四五六七八九十]+、)[^\n]{1,22}$',
     multiLine: true,
   );
 
@@ -329,15 +364,22 @@ class InvestmentConversationState
             widget.current!.fingerprint != session.data['fingerprint'])
           const Text('当前组合或分析条件已有变化，本次追问继续使用上次快照；重新分析可更新数据。'),
         for (final warning in session.data['warnings']) Text(warning),
-        for (final message in session.messages) ...[
+        for (final (index, message) in session.messages.indexed) ...[
           const SizedBox(height: 12),
-          _message(message['content'], user: message['role'] == 'user'),
+          if (index == 1) ReportCharts(metrics: metrics, facts: facts),
+          _message(
+            message['content'],
+            user: message['role'] == 'user',
+            refs: refs,
+          ),
         ],
         if (_pending != null) ...[
           const SizedBox(height: 12),
           _message(_pending!, user: true),
           const SizedBox(height: 8),
-          if (_draft.isNotEmpty) _message(_draft),
+          if (session.messages.isEmpty)
+            ReportCharts(metrics: metrics, facts: facts),
+          if (_draft.isNotEmpty) _message(_draft, refs: refs),
         ],
         if (_busy) ...[
           const SizedBox(height: 8),

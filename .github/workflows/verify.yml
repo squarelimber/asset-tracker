@@ -1,0 +1,76 @@
+name: Verify
+
+on:
+  workflow_call:
+
+env:
+  FLUTTER_VERSION: 3.44.9
+
+jobs:
+  analyze-test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze lib test
+
+      - name: Test
+        run: flutter test
+
+      - name: Server dependencies
+        working-directory: server
+        run: dart pub get
+
+      - name: Server analyze
+        working-directory: server
+        run: dart analyze
+
+      - name: Server test
+        working-directory: server
+        run: dart test
+
+  server-docker:
+    name: Sync server container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Simulate a server folder copied from Windows
+        working-directory: server
+        run: |
+          mkdir -p .dart_tool
+          printf '%s\n' '{"configVersion":2,"packages":[{"name":"shelf","rootUri":"file:///C:/Users/local-user/AppData/Local/Pub/Cache/shelf","packageUri":"lib/","languageVersion":"3.0"}]}' > .dart_tool/package_config.json
+
+      - name: Build image
+        working-directory: server
+        run: docker build -t asset-sync-server .
+
+      # Verifies the container boots (sqlite3 loads via libsqlite3.so.0),
+      # serves /health and round-trips the sync protocol.
+      - name: Smoke test container
+        run: |
+          docker create --name sync-no-token -e HOST=0.0.0.0 asset-sync-server
+          docker start sync-no-token
+          test "$(timeout 20 docker wait sync-no-token)" = 1
+          docker logs sync-no-token 2>&1 | grep -F 'refusing to bind'
+          export ASSET_SYNC_TOKEN="$(openssl rand -hex 32)"
+          docker run -d --name sync-test -e ASSET_SYNC_TOKEN -p 127.0.0.1:8787:8787 asset-sync-server
+          auth="Authorization: Bearer $ASSET_SYNC_TOKEN"
+          base=http://127.0.0.1:8787
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -H "$auth" "$base/health"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/sync")" = 401
+          curl -fsS -X PUT -H "$auth" -H 'Content-Type: application/json' \
+            -d '{"snapshot":{"accounts":[{"id":1,"name":"ci"}]},"tombstones":[]}' "$base/api/sync"
+          curl -fsS -H "$auth" "$base/api/sync" | jq -e '.rev == 1 and .snapshot.accounts[0].name == "ci"'

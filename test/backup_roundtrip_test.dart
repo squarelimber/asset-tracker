@@ -8,6 +8,7 @@ import 'package:asset_tracker/core/formats.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/risk_metrics.dart';
+import 'package:asset_tracker/domain/target_allocation.dart';
 import 'package:asset_tracker/domain/transaction_identity.dart';
 import 'package:asset_tracker/services/backup_service.dart';
 
@@ -24,6 +25,32 @@ void main() {
 
   tearDown(() async {
     await db.close();
+  });
+
+  test('unknown versions fail preview and restore before replacing local rows', () async {
+    final backup = jsonDecode(await service.exportJson()) as Map<String, dynamic>;
+    await dao.createAccount(AccountsCompanion.insert(name: 'local', type: 'general'));
+    for (final version in [999, '2', 0, null]) {
+      final raw = jsonEncode({...backup, 'version': version});
+      expect(() => service.previewJson(raw), throwsFormatException);
+      expect((await service.importJson(raw)).ok, isFalse);
+      expect((await dao.getAccounts()).single.name, 'local');
+    }
+  });
+
+  test('restore distinguishes an explicitly empty plan from legacy backups', () async {
+    final empty = await service.exportJson();
+    await dao.setSetting(targetAllocationKey, '{"cash":50}');
+    final withPlan = await service.exportJson();
+    final legacy = jsonDecode(empty) as Map<String, dynamic>;
+    legacy.remove('settings');
+    legacy['version'] = 1;
+    expect((await service.importJson(jsonEncode(legacy))).ok, isTrue);
+    expect(await dao.getSetting(targetAllocationKey), '{"cash":50}');
+    expect((await service.importJson(empty)).ok, isTrue);
+    expect(await dao.getSetting(targetAllocationKey), isNull);
+    expect((await service.importJson(withPlan)).ok, isTrue);
+    expect(await dao.getSetting(targetAllocationKey), '{"cash":50}');
   });
 
   test('restore preserves archived status and the usable snapshot interval', () async {

@@ -104,6 +104,19 @@ class BackupService {
     if (decoded is! Map<String, dynamic> || decoded['app'] != 'asset_tracker') {
       throw const FormatException('不是 asset-tracker 的备份文件');
     }
+    if (decoded.containsKey('version')) {
+      final version = decoded['version'];
+      if (version is! int || version < 1) {
+        throw const FormatException('备份版本格式无效');
+      }
+      if (version > _version) {
+        throw FormatException('备份版本 v$version 高于当前支持的 v$_version，请升级应用后重试');
+      }
+    }
+    final settings = decoded['settings'];
+    if (settings != null && settings is! Map<String, dynamic>) {
+      throw const FormatException('备份设置格式错误');
+    }
 
     // A damaged or partial file must never be treated as an empty backup:
     // import replaces all existing rows. Older backups may omit the optional
@@ -336,11 +349,11 @@ class BackupService {
         // Restore carried-over settings (target-allocation plan). Absent
         // in older backups: skip, keeping the device's own settings.
         final settings = payload['settings'];
-        if (settings is Map<String, dynamic>) {
-          final plan = settings['target_allocation'];
-          if (plan != null) {
-            await _dao.setSetting(targetAllocationKey, plan.toString());
-          }
+        final plan = settings is Map ? settings['target_allocation'] : null;
+        if (plan != null) {
+          await _dao.setSetting(targetAllocationKey, plan.toString());
+        } else if (payload['version'] == 2 && payload.containsKey('settings')) {
+          await _dao.deleteSetting(targetAllocationKey);
         }
       });
       return ImportResult(

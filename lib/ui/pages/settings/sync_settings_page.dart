@@ -138,6 +138,8 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
               : '本机合并未完成';
           _uploadStatus = result.uploaded
               ? '服务器已接收 · 版本 ${result.rev}'
+              : result.ok
+              ? '已是最新 · 无需上传 · 版本 ${result.rev}'
               : result.localMerged
               ? '服务器上传未完成'
               : '服务器上传未开始';

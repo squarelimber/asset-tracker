@@ -264,11 +264,13 @@ AnalysisSnapshot investmentSnapshot({
         final name = h == null
             ? '历史产品'
             : '${AssetType.fromStorage(h.assetType).label} ${h.symbol ?? ''}';
-        fact(
-          'P${e.key + 10}',
-          name,
-          '对区间收益贡献 ${_number(e.value / opening * 100)} 个百分点',
-        );
+        final points = e.value / opening * 100;
+        facts.add({
+          'id': 'P${e.key + 10}',
+          'label': name,
+          'value': '对区间收益贡献 ${_number(points)} 个百分点',
+          'contributionPercentagePoints': points,
+        });
       }
     }
   }
