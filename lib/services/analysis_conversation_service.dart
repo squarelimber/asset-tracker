@@ -130,7 +130,7 @@ Stream<AnalysisJson> streamAnalysisConversation(
   final request = http.Request('POST', analysisApiUri(connection.url, '/chat'))
     ..headers.addAll({
       'Content-Type': 'application/json',
-      'Authorization': 'Bearer ${connection.token}',
+      'Authorization': 'Bearer ${connection.token.trim()}',
     })
     ..body = jsonEncode({
       ...snapshot,
@@ -181,9 +181,23 @@ Stream<AnalysisJson> streamAnalysisConversation(
         event['text'] is! String) {
       throw const AnalysisFailure('对话流缺少正文，请检查服务器日志。');
     }
-    if (event['type'] == 'context' &&
-        (event['news'] is! List || event['newsAt'] is! String)) {
-      throw const AnalysisFailure('对话流缺少资讯上下文，请更新服务端。');
+    if (event['type'] == 'context') {
+      final news = event['news'];
+      final newsAt = event['newsAt'];
+      final newsStatus = event['newsStatus'];
+      final validNews = news is List &&
+          news.every(
+            (n) =>
+                n is Map &&
+                n['id'] is String &&
+                n['title'] is String &&
+                n['source'] is String &&
+                n['url'] is String,
+          );
+      if (!validNews || newsAt is! String || (newsStatus != null && newsStatus is! String)) {
+        throw const AnalysisFailure('对话流缺少资讯上下文，请更新服务端。');
+      }
+      if (newsStatus == null) event['newsStatus'] = '';
     }
     if (event['type'] == 'delta') {
       answerLength += (event['text'] as String).length;

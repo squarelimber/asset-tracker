@@ -99,7 +99,7 @@ class TencentQuoteSource extends MarketDataSource {
 
   Map<String, MarketQuote> _parse(String text) {
     final map = <String, MarketQuote>{};
-    final regex = RegExp(r'v_(\w+)="([^"]*)"');
+    final regex = RegExp(r'v_([^\s=]+)="([^"]*)"');
     for (final m in regex.allMatches(text)) {
       final code = m.group(1)!;
       final raw = m.group(2)!;
@@ -268,7 +268,7 @@ class TencentGoldFxAdapter extends MarketDataSource {
     }
 
     for (final c in fx) {
-      final q = fxBySymbol[_fxSymbols[c]];
+      final q = fxBySymbol[c];
       if (q == null || !q.isSuccess) {
         results.add(MarketQuote.failure(c, source, '无行情'));
       } else {

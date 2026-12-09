@@ -604,8 +604,7 @@ extension TransactionCorrection on TransactionService {
           debit.amount,
           quantity,
         );
-        if (_isOpening(credit) &&
-            AssetType.fromStorage(target.assetType).isAmountBased) {
+        if (AssetType.fromStorage(target.assetType).isAmountBased) {
           await _applyCashMove(
             target.id,
             credit.amount,

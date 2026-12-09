@@ -260,4 +260,33 @@ void main() {
     expect(row.changePct == null, isTrue);
     expect(row.fetchedAt.day, runStart.day);
   });
+
+  test('refreshAll refreshes FX rates for non-market-linked foreign cash',
+      () async {
+    final accountId = await dao.createAccount(
+      AccountsCompanion.insert(name: '外币账户', type: 'bank'),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: accountId,
+        name: '美元现金',
+        assetType: AssetType.cash.storageName,
+        marketSource: Value(MarketSource.manual.storageName),
+        quantity: const Value(1000),
+        costPrice: const Value(1000),
+        currency: const Value('USD'),
+      ),
+    );
+    final service = MarketService(dao, sources: {
+      MarketSource.forex: _FixedSource(MarketSource.forex, 7.25),
+    });
+
+    final result = await service.refreshAll();
+    expect(result.updated, 0);
+    expect(result.failed, 0);
+
+    final fxKey = quoteCacheKey(MarketSource.forex, 'USD');
+    final cached = await dao.getCachedPrices([fxKey]);
+    expect(cached[fxKey]?.price, closeTo(7.25, 1e-9));
+  });
 }

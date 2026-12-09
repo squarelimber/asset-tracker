@@ -7,7 +7,6 @@ import '../../../app/providers.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../domain/daily_earnings.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/error_state.dart';
 import '../../components/day_earnings_panel.dart';
 import '../../components/heat_cell.dart';
@@ -54,7 +53,6 @@ class _EarningsCalendarPageState extends ConsumerState<EarningsCalendarPage> {
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
         title: const Text('收益日历'),
-        actions: const [TerminalAppBarActions()],
       ),
       body: earnings.when(
         loading: () => const Center(child: CircularProgressIndicator()),

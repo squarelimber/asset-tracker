@@ -63,8 +63,9 @@ class GoldFxSource extends MarketDataSource {
     final usdPerOz = xau[0];
     if (usdPerOz <= 0) return MarketQuote.failure(symbol, source, '金价异常');
     final cnyPerGram = goldCnyPerGram(usdPerOz, rate[3]);
+    // Sina hf_XAU: [0]=current USD/oz, [1]=changePct/blank, ..., [7]=prevClose.
     final prevCny =
-        xau.length > 1 && xau[1] > 0 ? goldCnyPerGram(xau[1], rate[3]) : null;
+        xau.length > 7 && xau[7] > 0 ? goldCnyPerGram(xau[7], rate[3]) : null;
     return MarketQuote(
       symbol: symbol.toUpperCase(),
       source: source,

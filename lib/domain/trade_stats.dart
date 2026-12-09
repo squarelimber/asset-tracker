@@ -11,6 +11,7 @@ class TradeStats {
     required this.dividendTotal,
     required this.realizedProfit,
     required this.monthlyCashflow,
+    this.count = 0,
     this.missingCurrencies = const {},
   });
 
@@ -26,6 +27,9 @@ class TradeStats {
   /// 'yyyy-MM' -> net cash flow for that month.
   final Map<String, double> monthlyCashflow;
 
+  /// Count of transactions included in this summary.
+  final int count;
+
   /// Currencies omitted from strict CNY totals because no valid rate exists.
   final Set<String> missingCurrencies;
 
@@ -36,9 +40,6 @@ class TradeStats {
   /// change the cash balance and are excluded.
   double get cashflow =>
       incomeTotal + dividendTotal + soldTotal - expenseTotal - boughtTotal;
-
-  /// Count of transactions.
-  int get count => monthlyCashflow.values.fold(0, (a, b) => a) + monthlyCashflow.length;
 }
 
 /// Pure trade statistics math, unit-testable.
@@ -166,6 +167,7 @@ class TradeStatsCalculator {
       dividendTotal: dividend,
       realizedProfit: realized,
       monthlyCashflow: monthly,
+      count: txns.length,
       missingCurrencies: missingCurrencies,
     );
   }

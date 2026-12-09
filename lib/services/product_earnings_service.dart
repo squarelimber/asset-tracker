@@ -198,17 +198,38 @@ class ProductEarningsService {
           final rc = replayMap[key]!;
           final mark = marks[key];
           if (mark != null) {
-            // Sell day: the replay already applied the sell (quantity 0),
-            // so mark the pre-sell position at the recorded sell price —
-            // the realized gain then shows up as this day's profit.
+            // Sell day: record the post-sell position plus the realized gain on
+            // the sold shares via profitAdjustment so neither a later re-entry
+            // nor a partial sell creates a phantom offsetting loss on the next day.
             final pre = i > 0 ? replayMap[keys[i - 1]]! : rc;
-            days.add(
-              HoldingDay(
-                date: key,
-                value: pre.$1 * mark * valueRate,
-                cost: pre.$2 * costRate,
-              ),
-            );
+            final soldQty = (pre.$1 - rc.$1).clamp(0.0, pre.$1);
+            final soldCost = (pre.$2 - rc.$2).clamp(0.0, pre.$2);
+            final soldGain = soldQty * mark * valueRate - soldCost * costRate;
+            if (rc.$1 <= 0) {
+              days.add(
+                HoldingDay(
+                  date: key,
+                  value: 0,
+                  cost: 0,
+                  profitAdjustment: soldGain,
+                ),
+              );
+            } else {
+              final isToday = _isSameDay(DateTime.now(), DateTime.parse(key));
+              final price = isToday
+                  ? (h.latestPrice > 0
+                        ? h.latestPrice
+                        : (filler.priceOnOrBefore(key) ?? mark))
+                  : (filler.priceOnOrBefore(key) ?? mark);
+              days.add(
+                HoldingDay(
+                  date: key,
+                  value: rc.$1 * price * valueRate,
+                  cost: rc.$2 * costRate,
+                  profitAdjustment: soldGain,
+                ),
+              );
+            }
             continue;
           }
           if (rc.$1 <= 0) continue;

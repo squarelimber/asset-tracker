@@ -102,7 +102,7 @@ void main() {
           overrides: [
             databaseProvider.overrideWithValue(db),
             savedAnalysisProvider.overrideWith((ref) => Stream.value(report)),
-            investmentSnapshotProvider.overrideWith(
+            analysisPreviewProvider.overrideWith(
               (ref, query) async => snapshot,
             ),
           ],
@@ -111,14 +111,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('查看已保存报告'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('查看已保存报告'));
       await tester.pumpAndSettle();
       expect(find.text('投资分析报告'), findsOneWidget);
       await tester.ensureVisible(find.widgetWithText(TextButton, '调整方案'));
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, '调整方案'));
       await tester.pumpAndSettle();
       final scenario = find.text('新增相当于当前资产 10% 的资金');
       await tester.ensureVisible(scenario);
+      await tester.pumpAndSettle();
       await tester.tap(scenario);
       await tester.pumpAndSettle();
       expect(find.textContaining('当前 20% → 模拟 27.27'), findsOneWidget);
@@ -220,7 +223,12 @@ void main() {
         now: DateTime(2026, 12, 1),
       );
       final facts = snapshot.reportContext['facts'] as List;
-      expect(facts.firstWhere((f) => f['id'] == 'P11')['contributionPercentagePoints'], 10);
+      expect(
+        facts.firstWhere(
+          (f) => f['id'] == 'P11',
+        )['contributionPercentagePoints'],
+        10,
+      );
       expect(
         facts.firstWhere((f) => f['id'] == 'P1')['value'],
         contains('10.00%'),

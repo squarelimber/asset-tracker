@@ -13,11 +13,53 @@ extension ConcurrentLedgerMerge on TransactionService {
   }) async {
     final localOnly = <TransactionRow>[];
     final remoteOnly = <TransactionRow>[];
-    for (final row in mergedTransactions) {
-      final local = localTransactions.containsKey(row.id);
-      final remote = remoteTransactions.containsKey(row.id);
-      if (local && !remote) localOnly.add(row);
-      if (remote && !local) remoteOnly.add(row);
+    final mergedById = {for (final row in mergedTransactions) row.id: row};
+    final allIds = {
+      ...localTransactions.keys,
+      ...remoteTransactions.keys,
+      ...mergedById.keys,
+    };
+    bool flowContentDiffers(TransactionRow a, TransactionRow b) =>
+        a.accountId != b.accountId ||
+        a.holdingId != b.holdingId ||
+        a.cashSourceId != b.cashSourceId ||
+        a.cashTargetId != b.cashTargetId ||
+        a.type != b.type ||
+        a.quantity != b.quantity ||
+        a.price != b.price ||
+        a.amount != b.amount ||
+        a.currency != b.currency ||
+        a.occurredAt != b.occurredAt ||
+        a.costMoved != b.costMoved ||
+        a.costMovedAmount != b.costMovedAmount ||
+        a.internalMove != b.internalMove;
+    for (final id in allIds) {
+      final local = localTransactions[id];
+      final remote = remoteTransactions[id];
+      final mergedRow = mergedById[id];
+      if (local != null && remote == null) {
+        if (mergedRow != null) {
+          localOnly.add(local);
+        } else {
+          // Remote deleted a transaction still present locally.
+          remoteOnly.add(local);
+        }
+      } else if (remote != null && local == null) {
+        if (mergedRow != null) {
+          remoteOnly.add(remote);
+        } else {
+          // Local deleted a transaction still present on remote.
+          localOnly.add(remote);
+        }
+      } else if (local != null &&
+          remote != null &&
+          flowContentDiffers(local, remote)) {
+        if (mergedRow != null && !flowContentDiffers(mergedRow, local)) {
+          localOnly.add(local);
+        } else if (mergedRow != null && !flowContentDiffers(mergedRow, remote)) {
+          remoteOnly.add(remote);
+        }
+      }
     }
     final remoteIds = remoteOnly.expand(_correctionHoldingIds).toSet();
     final affected = {
@@ -130,11 +172,15 @@ extension ConcurrentLedgerMerge on TransactionService {
 
     final localOpening = await rewind(localHoldings, localTransactions);
     final remoteOpening = await rewind(remoteHoldings, remoteTransactions);
-    var writeAt = DateTime.now();
+    DateTime wholeSecond(DateTime dt) => DateTime.fromMillisecondsSinceEpoch(
+      (dt.millisecondsSinceEpoch ~/ 1000) * 1000,
+      isUtc: dt.isUtc,
+    );
+    var writeAt = wholeSecond(DateTime.now());
     void includeVersion(DateTime version) {
-      if (writeAt.millisecondsSinceEpoch ~/ 1000 <=
-          version.millisecondsSinceEpoch ~/ 1000) {
-        writeAt = version.add(const Duration(seconds: 1));
+      final versionSec = wholeSecond(version);
+      if (!writeAt.isAfter(versionSec)) {
+        writeAt = versionSec.add(const Duration(seconds: 1));
       }
     }
 
@@ -169,7 +215,7 @@ extension ConcurrentLedgerMerge on TransactionService {
       includeVersion(row.updatedAt);
       final updated = next.copyWith(
         updatedAt: writeAt,
-        ledgerUpdatedAt: Value(DateTime.now()),
+        ledgerUpdatedAt: Value(writeAt),
       );
       await _dao.updateTransaction(updated, now: writeAt);
       changedTransactions.add(updated);

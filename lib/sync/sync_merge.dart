@@ -416,6 +416,20 @@ class SyncMerger {
   /// for deletion (and are not pushed back). [idRewrite] maps each dropped
   /// holding id to the surviving one, so callers can re-point transactions
   /// and keep the dropped holding's history intact (see [merge]).
+  static (Object?, Object?, Object?, Object?, String)? holdingDedupKey(
+    Map<String, dynamic> row,
+  ) {
+    final symbol = row['symbol']?.toString().trim();
+    if (symbol == null || symbol.isEmpty) return null;
+    return (
+      row['accountId'],
+      row['marketSource'],
+      row['assetType'],
+      row['currency'],
+      symbol,
+    );
+  }
+
   static ({
     List<Map<String, dynamic>> rows,
     List<String> removedKeys,
@@ -430,18 +444,11 @@ class SyncMerger {
     final index = <(Object?, Object?, Object?, Object?, String), int>{};
     final out = <Map<String, dynamic>>[];
     for (final row in rows) {
-      final symbol = row['symbol']?.toString().trim();
-      if (symbol == null || symbol.isEmpty) {
+      final key = holdingDedupKey(row);
+      if (key == null) {
         out.add(row);
         continue;
       }
-      final key = (
-        row['accountId'],
-        row['marketSource'],
-        row['assetType'],
-        row['currency'],
-        symbol,
-      );
       final position = index[key];
       if (position == null) {
         index[key] = out.length;
@@ -461,6 +468,14 @@ class SyncMerger {
       }
     }
     return (rows: out, removedKeys: removed, idRewrite: rewrite);
+  }
+
+  static DateTime _wholeSecondUtc(DateTime dt) {
+    final utc = dt.toUtc();
+    return DateTime.fromMillisecondsSinceEpoch(
+      (utc.millisecondsSinceEpoch ~/ 1000) * 1000,
+      isUtc: true,
+    );
   }
 
   /// Returns a copy of transaction row [t] with any reference to a dropped
@@ -485,6 +500,16 @@ class SyncMerger {
       copy[field] = to;
       changed = true;
     }
-    return changed ? copy : t;
+    if (!changed) return t;
+    // Bump updatedAt by at least 1 whole second so peers still holding the
+    // un-rewritten transaction accept the repointed holding reference over LWW.
+    final prev = _updatedAt(copy);
+    final nowSec = _wholeSecondUtc(DateTime.now());
+    final prevSec = _wholeSecondUtc(prev);
+    final next = nowSec.isAfter(prevSec)
+        ? nowSec
+        : prevSec.add(const Duration(seconds: 1));
+    copy['updatedAt'] = next.toIso8601String();
+    return copy;
   }
 }

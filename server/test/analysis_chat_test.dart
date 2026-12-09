@@ -217,4 +217,23 @@ void main() {
     expect(analysis.acquire(), true);
     analysis.release();
   });
+
+  test('abandoned SSE stream releases the analysis slot after listen timeout',
+      () async {
+    final analysis = PortfolioAnalysisService(env);
+    final logs = <String>[];
+    final service = AnalysisChatService(
+      analysis,
+      logger: logs.add,
+      listenTimeout: const Duration(milliseconds: 30),
+    );
+    final response = await service.handle(request(payload()));
+    expect(response.statusCode, 200);
+    // Do not subscribe to response.read(); the slot must release on timeout.
+    expect(analysis.acquire(), false);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(analysis.acquire(), true);
+    analysis.release();
+    expect(logs.any((s) => jsonDecode(s)['event'] == 'abandoned'), true);
+  });
 }

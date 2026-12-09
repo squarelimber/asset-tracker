@@ -9,6 +9,7 @@ import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/closed_holding.dart';
 import '../../../domain/holding_cost.dart';
+import '../../../domain/holding_trade_cost.dart';
 import '../../../domain/trade_stats.dart';
 import '../../components/error_state.dart';
 import '../../components/status_chip.dart';
@@ -42,13 +43,17 @@ class HoldingDetailSheet extends ConsumerWidget {
     // Sold-out: positions with nothing left. Repaid liabilities keep the
     // normal debt view.
     final isClosed = isHoldingClosed(holding) && type != AssetType.liability;
-    final marketValue =
-        type.isAmountBased ? holding.quantity : holding.quantity * holding.latestPrice;
+    final unitCost = holdingTradeCostPrice(holding, txnList);
+    final showTransferCost =
+        !type.isAmountBased &&
+        type != AssetType.liability &&
+        hasTransferredCostGap(holding, unitCost);
+    final marketValue = nativeHoldingValueOf(holding);
     final cost = isClosed && type.isAmountBased
         ? 0.0 // Fully redeemed: the principal came back, no residual cost.
         : type.isAmountBased
             ? effectiveCostOf(holding)
-            : holding.quantity * holding.costPrice;
+            : holding.quantity * unitCost;
     final profit = marketValue - cost;
     final profitPct = cost == 0 ? 0.0 : profit / cost;
     final buyDate = holding.purchaseDate ?? holding.createdAt;
@@ -63,7 +68,7 @@ class HoldingDetailSheet extends ConsumerWidget {
     final realized = isClosed
         ? (TradeStatsCalculator.realizedProfitByHolding(
             txnList,
-            {holding.id: holding.costPrice},
+            {holding.id: unitCost},
             // Amount-based holdings store the invested total in costPrice;
             // their realized profit is exactly 0 (see trade_stats.dart).
             amountBasedHoldingIds: type.isAmountBased ? {holding.id} : const {},
@@ -123,7 +128,7 @@ class HoldingDetailSheet extends ConsumerWidget {
                   case 'edit':
                     showEditHoldingDialog(context, ref, holding);
                   case 'update_price':
-                    if (!type.isAmountBased) {
+                    if (!type.isAmountBased && type != AssetType.liability) {
                       showUpdatePriceDialog(context, ref, holding);
                     }
                   case 'archive':
@@ -139,7 +144,7 @@ class HoldingDetailSheet extends ConsumerWidget {
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'edit', child: Text('编辑')),
-                if (!type.isAmountBased)
+                if (!type.isAmountBased && type != AssetType.liability)
                   const PopupMenuItem(value: 'update_price', child: Text('更新单价')),
                 PopupMenuItem(
                   value: 'archive',
@@ -175,7 +180,13 @@ class HoldingDetailSheet extends ConsumerWidget {
                       '${realizedPct == null ? '' : ' (${Formats.pct(realizedPct)})'}',
                   valueColor: context.palette.changeColor(realized),
                 ),
-                InfoRow(label: '成本单价', value: Formats.plainNum(holding.costPrice)),
+                InfoRow(label: '成本单价', value: Formats.plainNum(unitCost)),
+                if (showTransferCost)
+                  InfoRow(
+                    label: '组合结转成本',
+                    value: Formats.plainNum(holding.costPrice),
+                    valueColor: context.palette.text3,
+                  ),
                 if (lastSell != null)
                   InfoRow(label: '清仓日期', value: Formats.date(lastSell)),
               ] else if (type.isAmountBased) ...[
@@ -183,13 +194,19 @@ class HoldingDetailSheet extends ConsumerWidget {
                 InfoRow(label: '累计投入', value: Formats.money(cost, holding.currency)),
                 InfoRow(
                   label: '收益',
-                  value: '${profitPct >= 0 ? '+' : ''}${Formats.money(profit, holding.currency)}'
+                  value: '${profit >= 0 ? '+' : ''}${Formats.money(profit, holding.currency)}'
                       ' (${Formats.pct(profitPct)})',
                   valueColor: context.palette.changeColor(profit),
                 ),
               ] else ...[
                 InfoRow(label: '最新单价', value: Formats.plainNum(holding.latestPrice)),
-                InfoRow(label: '成本单价', value: Formats.plainNum(holding.costPrice)),
+                InfoRow(label: '成本单价', value: Formats.plainNum(unitCost)),
+                if (showTransferCost)
+                  InfoRow(
+                    label: '组合结转成本',
+                    value: Formats.plainNum(holding.costPrice),
+                    valueColor: context.palette.text3,
+                  ),
                 InfoRow(label: '数量/份额', value: Formats.smartNum(holding.quantity)),
               ],
               InfoRow(label: '币种', value: holding.currency),
@@ -244,7 +261,7 @@ class HoldingDetailSheet extends ConsumerWidget {
                     for (final t in list)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 4),
-                        child: _holdingTransaction(t, type, holdingsById),
+                        child: _holdingTransaction(t, type, holdingsById, unitCost),
                       ),
                   ],
                 ),
@@ -262,6 +279,7 @@ class HoldingDetailSheet extends ConsumerWidget {
     TransactionRow transaction,
     AssetType type,
     Map<int, HoldingRow> holdingsById,
+    double unitCost,
   ) {
     final repayment = repaymentOf(
       transaction,
@@ -271,7 +289,7 @@ class HoldingDetailSheet extends ConsumerWidget {
     return TransactionTile(
       txn: transaction,
       // Amount-based holdings store invested principal, not unit cost.
-      costPrice: type.isAmountBased ? null : holding.costPrice,
+      costPrice: type.isAmountBased ? null : unitCost,
       repaymentLabel: repayment?.label,
       counterpartyText: repayment == null
           ? null

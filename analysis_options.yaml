@@ -13,6 +13,8 @@ analyzer:
     - android/**
     - web/**
     - windows/**
+    - server/**
+    - test/_local_*.dart
 include: package:flutter_lints/flutter.yaml
 
 linter:

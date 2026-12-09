@@ -13,7 +13,6 @@ import '../../../data/database.dart';
 import '../../../domain/trade_stats.dart';
 import '../../../services/csv_export.dart';
 import '../../../services/file_export.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/error_state.dart';
 import '../../components/form_fields.dart';
 import '../../components/secondary_page_back_button.dart';
@@ -166,12 +165,16 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   /// store the cumulative invested amount in costPrice (not a unit price),
   /// so a per-row realized figure is not meaningful for them (it is
   /// exactly 0 by construction) and is omitted.
-  double? _tileCostPrice(TransactionRow t, Map<int, HoldingRow> holdingsById) {
+  double? _tileCostPrice(
+    TransactionRow t,
+    Map<int, HoldingRow> holdingsById,
+    Map<int, double> tradeCosts,
+  ) {
     final h = t.holdingId == null ? null : holdingsById[t.holdingId];
     if (h == null) return null;
     return AssetType.fromStorage(h.assetType).isAmountBased
         ? null
-        : h.costPrice;
+        : (tradeCosts[h.id] ?? h.costPrice);
   }
 
   List<(DateTime, List<TransactionRow>)> _groupByDay(
@@ -316,7 +319,6 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                 : const Icon(Icons.file_download_outlined),
             onPressed: exportAction,
           ),
-          const TerminalAppBarActions(),
         ],
       ),
       body: txns.when(
@@ -384,30 +386,41 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                   Row(
                     children: [
                       Flexible(
-                        child: DropdownButtonFormField<int?>(
-                          initialValue: _accountFilter,
-                          isExpanded: true,
-                          decoration: terminalDecoration('账户'),
-                          items: [
-                            const DropdownMenuItem<int?>(
-                              value: null,
-                              child: Text('全部账户'),
-                            ),
-                            for (final a in accounts)
-                              DropdownMenuItem(
-                                value: a.id,
-                                child: Text(
-                                  a.name,
-                                  overflow: TextOverflow.ellipsis,
+                        child: Builder(
+                          builder: (context) {
+                            final effectiveAccount =
+                                accounts.any((a) => a.id == _accountFilter)
+                                    ? _accountFilter
+                                    : null;
+                            return DropdownButtonFormField<int?>(
+                              key: ValueKey('account:$effectiveAccount'),
+                              initialValue: effectiveAccount,
+                              isExpanded: true,
+                              decoration: terminalDecoration('账户'),
+                              items: [
+                                const DropdownMenuItem<int?>(
+                                  value: null,
+                                  child: Text('全部账户'),
                                 ),
-                              ),
-                          ],
-                          onChanged: (v) => setState(() => _accountFilter = v),
+                                for (final a in accounts)
+                                  DropdownMenuItem(
+                                    value: a.id,
+                                    child: Text(
+                                      a.name,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _accountFilter = v),
+                            );
+                          },
                         ),
                       ),
                       const SizedBox(width: T.s3),
                       Flexible(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('date:$_datePreset'),
                           initialValue: _datePreset,
                           isExpanded: true,
                           decoration: terminalDecoration('时间'),
@@ -489,11 +502,12 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       holdingsById[t.cashSourceId],
       holdingsById[t.cashTargetId],
     );
+    final tradeCosts = ref.watch(holdingTradeCostPricesProvider);
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: TransactionTile(
         txn: t,
-        costPrice: _tileCostPrice(t, holdingsById),
+        costPrice: _tileCostPrice(t, holdingsById, tradeCosts),
         holdingName: holdingsById[t.holdingId]?.name,
         accountName: accountNames[t.accountId],
         repaymentLabel: repayment?.label,

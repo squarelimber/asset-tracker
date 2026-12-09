@@ -30,6 +30,7 @@ HoldingRow _holding({
   double quantity = 1,
   double price = 100,
   double cost = 90,
+  String? categoryOverride,
 }) {
   return HoldingRow(costRecorded: false, 
     id: id,
@@ -42,6 +43,7 @@ HoldingRow _holding({
     costPrice: cost,
     latestPrice: price,
     currency: 'CNY',
+    categoryOverride: categoryOverride,
     note: null,
     archived: false,
     createdAt: DateTime(2026, 1, 1),
@@ -149,6 +151,29 @@ void main() {
         _ctx(holdings: holdings),
       );
       expect(results.single.message, contains('偏高'));
+    });
+
+    test('values amount-based holdings overridden to equity by quantity', () {
+      final holdings = [
+        _holding(
+          id: 1,
+          type: 'demand_wealth',
+          quantity: 600,
+          price: 0,
+          cost: 600,
+          categoryOverride: 'equity',
+        ),
+        _holding(id: 2, type: 'cash', quantity: 400, price: 0, cost: 400),
+      ];
+      final results = const AssetRatioEvaluator().evaluate(
+        _rule(
+          id: 1,
+          type: AlertRuleType.assetRatio,
+          params: {'target': 0.6, 'tolerance': 0.1},
+        ),
+        _ctx(holdings: holdings),
+      );
+      expect(results, isEmpty);
     });
   });
 

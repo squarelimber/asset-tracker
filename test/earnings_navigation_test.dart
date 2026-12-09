@@ -175,18 +175,35 @@ void main() {
           tester.element(find.byType(EarningsCalendarPage)),
         );
         if (width < 1100) {
-          await tester.tap(find.byTooltip('设置'));
-          await tester.pumpAndSettle();
-          expect(router.state.uri.path, '/settings');
-          await tester.binding.handlePopRoute();
-          await tester.pumpAndSettle();
-          expect(router.state.uri.path, '/earnings-calendar');
+          expect(find.byTooltip('设置'), findsNothing);
+          expect(find.byTooltip('提醒'), findsNothing);
+          expect(find.byTooltip('交易流水'), findsNothing);
         }
         await tester.tap(find.byTooltip('返回'));
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }
         expect(router.state.uri.path, '/portfolio');
+
+        if (width < 1100) {
+          await tester.tap(find.byTooltip('设置'));
+          await tester.pumpAndSettle();
+          expect(router.state.uri.path, '/settings');
+          expect(find.byTooltip('交易流水'), findsNothing);
+          expect(find.byTooltip('提醒'), findsNothing);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(router.state.uri.path, '/portfolio');
+          await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('账户')));
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('设置'), findsNothing);
+          await tester.tap(find.text('全部流水'));
+          await tester.pumpAndSettle();
+          expect(router.state.uri.path, '/transactions');
+          await tester.tap(find.byTooltip('返回'));
+          await tester.pumpAndSettle();
+          expect(router.state.uri.path, '/accounts');
+        }
 
         router.go('/earnings-calendar');
         for (var i = 0; i < 3; i++) {

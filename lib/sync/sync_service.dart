@@ -131,23 +131,32 @@ class SyncService {
       for (var attempt = 1; attempt <= maxAttempts; attempt++) {
         final remote = await api.fetch();
         final outcome = await _dao.transaction(() async {
+          final remoteTombstones = _parseTombstones(remote.tombstones);
           final local = await _exportLocal();
           final repaired = await _repairLegacyIdCollisions(
             local,
             remote.snapshot,
+            remoteTombstones: remoteTombstones,
           );
           final branch = repaired ? await _exportLocal() : local;
+          final localTombstones = _parseTombstones(
+            (await _dao.getTombstones()).map((t) => t.toJson()).toList(),
+          );
+          final mergedFromKeys = {
+            for (final t in localTombstones) '${t.table}|${t.rowKey}',
+          };
           final outcome = const SyncMerger().merge(
             local: branch,
             remote: remote.snapshot,
-            remoteTombstones: _parseTombstones(remote.tombstones),
-            localTombstones: _parseTombstones(
-              (await _dao.getTombstones()).map((t) => t.toJson()).toList(),
-            ),
+            remoteTombstones: remoteTombstones,
+            localTombstones: localTombstones,
           );
           await _apply(outcome);
           final reconciled = await _reconcileConcurrentFlows(branch, remote.snapshot, outcome);
-          await _replaceTombstones(outcome.tombstones);
+          await _replaceTombstones(
+            outcome.tombstones,
+            mergedFromKeys: mergedFromKeys,
+          );
           // Local data has changed even if the subsequent upload fails.
           if (outcome.dataChanged || reconciled > 0) {
             await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
@@ -256,8 +265,9 @@ class SyncService {
   /// distinguishes those collisions from edits to the same synced row.
   Future<bool> _repairLegacyIdCollisions(
     Map<String, dynamic> local,
-    Map<String, dynamic> remote,
-  ) async {
+    Map<String, dynamic> remote, {
+    List<TombstoneEntry> remoteTombstones = const [],
+  }) async {
     final accountIds = <int, int>{};
     final holdingIds = <int, int>{};
     var repaired = false;
@@ -271,32 +281,74 @@ class SyncService {
       return ids.containsKey((row[key] as num?)?.toInt());
     }
 
+    Map<int, Map<String, dynamic>> indexTable(
+      Map<String, dynamic> snapshot,
+      String table,
+    ) => {
+      for (final row in (snapshot[table] as List? ?? const [])
+          .whereType<Map<String, dynamic>>())
+        if (row['id'] is int) row['id'] as int: row,
+    };
+
+    final localHoldingsById = indexTable(local, SyncTables.holdings);
+    final remoteHoldingsById = indexTable(remote, SyncTables.holdings);
+
+    bool sameDedupHolding(Object? localRef, Object? remoteRef) {
+      if (localRef == remoteRef) return true;
+      final lid = (localRef as num?)?.toInt();
+      final rid = (remoteRef as num?)?.toInt();
+      if (lid == null || rid == null) return false;
+      final lh = localHoldingsById[lid];
+      final rh = remoteHoldingsById[rid];
+      if (lh == null || rh == null) return false;
+      final lk = SyncMerger.holdingDedupKey(lh);
+      final rk = SyncMerger.holdingDedupKey(rh);
+      return lk != null && lk == rk;
+    }
+
+    final remoteTombstoneIdsByTable = <String, Set<int>>{};
+    for (final tomb in remoteTombstones) {
+      final id = int.tryParse(tomb.rowKey);
+      if (id != null) {
+        (remoteTombstoneIdsByTable[tomb.table] ??= <int>{}).add(id);
+      }
+    }
+
     for (final table in [
       SyncTables.accounts, SyncTables.holdings, SyncTables.transactions,
       SyncTables.alertRules,
     ]) {
-      Map<int, Map<String, dynamic>> index(Map<String, dynamic> snapshot) => {
-        for (final row in (snapshot[table] as List? ?? const [])
-            .whereType<Map<String, dynamic>>())
-          if (row['id'] is int) row['id'] as int: row,
-      };
-      final localRows = index(local);
-      final remoteRows = index(remote);
-      final used = {...localRows.keys, ...remoteRows.keys};
+      final localRows = indexTable(local, table);
+      final remoteRows = indexTable(remote, table);
+      final remoteDeadIds = remoteTombstoneIdsByTable[table] ?? const <int>{};
+      final used = {...localRows.keys, ...remoteRows.keys, ...remoteDeadIds};
       for (final entry in localRows.entries) {
         final id = entry.key;
         final row = entry.value;
         final other = remoteRows[id];
-        if (other == null) continue;
-        if (table == SyncTables.transactions) {
-          const immutable = [
-            'accountId', 'holdingId', 'cashSourceId', 'cashTargetId',
-            'type', 'quantity', 'price', 'amount', 'currency',
+        final parentRemapped = switch (table) {
+          SyncTables.holdings => remappedReference(row, 'accountId', accountIds),
+          SyncTables.transactions =>
+            remappedReference(row, 'accountId', accountIds) ||
+                ['holdingId', 'cashSourceId', 'cashTargetId'].any(
+                  (field) => remappedReference(row, field, holdingIds),
+                ),
+          _ => false,
+        };
+        if (other == null) {
+          // A child of a rekeyed parent colliding with an unrelated remote
+          // tombstone must also be rekeyed, or merge will delete the local row.
+          if (!parentRemapped || !remoteDeadIds.contains(id)) continue;
+        } else if (table == SyncTables.transactions) {
+          const scalarImmutable = [
+            'accountId', 'type', 'quantity', 'price', 'amount', 'currency',
           ];
+          const holdingRefFields = ['holdingId', 'cashSourceId', 'cashTargetId'];
           final order = (row['recordedAtMicros'] as num?)?.toInt();
           final otherOrder = (other['recordedAtMicros'] as num?)?.toInt();
           // A holding may legitimately be repointed by sync dedup. Only
-          // compare the existing numeric links on legacy transactions.
+          // compare the existing numeric links on legacy transactions, and
+          // allow holding refs that point to the same dedup holding identity.
           final originalKey = row['legacySyncKey'] as String?;
           final otherKey = other['legacySyncKey'] as String?;
           final incompatible = switch ((order, otherOrder, originalKey, otherKey)) {
@@ -304,18 +356,16 @@ class SyncService {
             (_, _, final String a, final String b) => a != b,
             (_, _, final String key, null) || (_, _, null, final String key) =>
               !_matchesLegacyEdit(row, other, key),
-            _ => immutable.any((field) => row[field] != other[field]),
+            _ =>
+              scalarImmutable.any((field) => row[field] != other[field]) ||
+                  holdingRefFields.any(
+                    (field) => !sameDedupHolding(row[field], other[field]),
+                  ),
           };
-          if (!incompatible &&
-              !remappedReference(row, 'accountId', accountIds) &&
-              !['holdingId', 'cashSourceId', 'cashTargetId'].any(
-                (field) => remappedReference(row, field, holdingIds),
-              )) {
+          if (!incompatible && !parentRemapped) {
             continue;
           }
-        } else if (!differentCreation(row, other) &&
-            !(table == SyncTables.holdings &&
-                remappedReference(row, 'accountId', accountIds))) {
+        } else if (!differentCreation(row, other) && !parentRemapped) {
           continue;
         }
         var replacement = AssetDao.newSyncId();
@@ -388,6 +438,11 @@ class SyncService {
       for (final t in outcome.tombstones)
         if (t.table == SyncTables.holdings) t.rowKey,
     };
+    for (final row in outcome.tables[SyncTables.holdings] ?? const []) {
+      if (deletedAccounts.contains('${row['accountId']}')) {
+        throw SyncException('同步发现仍在使用的账户或持仓已被另一台设备删除，请先核对关联流水');
+      }
+    }
     for (final row in outcome.tables[SyncTables.transactions] ?? const []) {
       if (deletedAccounts.contains('${row['accountId']}') ||
           ['holdingId', 'cashSourceId', 'cashTargetId'].any(
@@ -399,9 +454,16 @@ class SyncService {
 
     // The merged tombstones decide exactly which rows to delete. Do not
     // cascade here: holding dedup may have retargeted currently linked flows.
+    // Dedup drops must NOT write a local tombstone, or the dropped holding ID
+    // leaks into future syncs as a deletion against peers.
     for (final table in SyncTables.all.reversed) {
       for (final key in outcome.deletedKeys[table] ?? const <String>[]) {
-        await _deleteLocalRow(table, key);
+        await _deleteLocalRow(
+          table,
+          key,
+          writeTombstone: !(table == SyncTables.holdings &&
+              outcome.dedupeHoldingKeys.contains(key)),
+        );
       }
     }
     // Mid-sync guard: the merge decided on a snapshot taken before this
@@ -424,7 +486,11 @@ class SyncService {
     }
   }
 
-  Future<void> _deleteLocalRow(String table, String key) async {
+  Future<void> _deleteLocalRow(
+    String table,
+    String key, {
+    bool writeTombstone = true,
+  }) async {
     switch (table) {
       case SyncTables.accounts:
         {
@@ -436,7 +502,7 @@ class SyncService {
         {
           final id = int.tryParse(key);
           if (id == null) return;
-          await _dao.deleteHoldingRowOnly(id);
+          await _dao.deleteHoldingRowOnly(id, writeTombstone: writeTombstone);
         }
       case SyncTables.transactions:
         {
@@ -595,7 +661,10 @@ class SyncService {
   /// beaten by a live row during the merge and are dropped. Tombstones
   /// older than [gcWindow] are garbage-collected — both sides have long
   /// converged on those deletions, and the lists otherwise only grow.
-  Future<void> _replaceTombstones(List<TombstoneEntry> merged) async {
+  Future<void> _replaceTombstones(
+    List<TombstoneEntry> merged, {
+    Set<String> mergedFromKeys = const {},
+  }) async {
     final gcBefore = DateTime.now().subtract(const Duration(days: 180));
     final incoming = merged.where((t) => t.deletedAt.isAfter(gcBefore));
     final existing = {
@@ -608,10 +677,13 @@ class SyncService {
       }
       existing.remove('${t.table}|${t.rowKey}');
     }
-    for (final stale in existing.values) {
-      // Keep fresh mid-sync tombstones; only drop ones older than the GC
-      // window (they refer to rows that are long gone on both sides).
-      if (stale.deletedAt.isBefore(gcBefore)) {
+    for (final entry in existing.entries) {
+      final stale = entry.value;
+      // Drop tombstones beaten by a live row during this merge (present in
+      // [mergedFromKeys] but dropped from [merged]) as well as expired >180d
+      // entries; keep only genuinely new mid-sync tombstones.
+      if (stale.deletedAt.isBefore(gcBefore) ||
+          mergedFromKeys.contains(entry.key)) {
         await _dao.deleteTombstoneRow(stale);
       }
     }

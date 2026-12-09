@@ -265,8 +265,10 @@ class _TableRow extends ConsumerWidget {
     final isLiability = type == AssetType.liability;
     final isAmount = type.isAmountBased;
     final closed = isHoldingClosed(h);
-    final marketValue = isAmount ? h.quantity : h.quantity * h.latestPrice;
-    final cost = isAmount ? effectiveCostOf(h) : h.quantity * h.costPrice;
+    final tradeCosts = ref.watch(holdingTradeCostPricesProvider);
+    final unitCost = isAmount ? h.costPrice : (tradeCosts[h.id] ?? h.costPrice);
+    final marketValue = nativeHoldingValueOf(h);
+    final cost = isAmount ? effectiveCostOf(h) : h.quantity * unitCost;
     final profit = marketValue - cost;
     final profitPct = cost == 0 ? 0.0 : profit / cost;
     // Sold-out positions show their realized P&L instead of live quotes.
@@ -277,7 +279,7 @@ class _TableRow extends ConsumerWidget {
     final realized = closed && !isLiability
         ? (TradeStatsCalculator.realizedProfitByHolding(
                 closedTxns,
-                {h.id: h.costPrice},
+                {h.id: unitCost},
                 // Amount-based holdings store the invested total in costPrice;
                 // their realized profit is exactly 0 (see trade_stats.dart).
                 amountBasedHoldingIds: isAmount ? {h.id} : const {},
@@ -364,7 +366,7 @@ class _TableRow extends ConsumerWidget {
                     child: isAmount
                         ? dash
                         : Text(
-                            hide ? '****' : Formats.smartNum(h.costPrice),
+                            hide ? '****' : Formats.smartNum(unitCost),
                             style: context.palette.mono(size: 13, color: context.palette.text1),
                           ),
                   ),
@@ -408,7 +410,7 @@ class _TableRow extends ConsumerWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 DeltaText(
-                                  value: realizedPct ?? 0,
+                                  value: realized,
                                   text: hide
                                       ? '****'
                                       : '${realized >= 0 ? '+' : ''}${Formats.money(realized, h.currency)}',
@@ -434,7 +436,7 @@ class _TableRow extends ConsumerWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 DeltaText(
-                                  value: profitPct,
+                                  value: profit,
                                   text: hide
                                       ? '****'
                                       : '${profit >= 0 ? '+' : ''}${Formats.money(profit, h.currency)}',

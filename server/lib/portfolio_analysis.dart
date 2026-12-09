@@ -235,8 +235,11 @@ class PortfolioAnalysisService {
             'page_index': '1',
             'stock_list': stocks.take(50).join(','),
           }));
-          if (data['success'] != 1) throw const FormatException();
-          for (final a in data['data']['list'] as List) {
+          if (data is! Map || data['success'] != 1) throw const FormatException();
+          final annData = data['data'];
+          final annList = annData is Map ? annData['list'] : null;
+          if (annList is! List) return;
+          for (final a in annList) {
             final art = a['art_code'];
             if (art is! String ||
                 !RegExp(r'^AN\d+$').hasMatch(art) ||
@@ -504,9 +507,12 @@ Future<List<Json>> instrumentHeadlines(
   final fund = tag.startsWith('fund:');
   final catalog = await read(Uri.https('proxy.finance.qq.com',
       '/ifzqgtimg/appstock/smartbox/search/get', {'q': code}));
-  if (catalog['code'] != 0) throw const FormatException();
+  if (catalog is! Map || catalog['code'] != 0) throw const FormatException();
+  final catalogData = catalog['data'];
+  final stockList = catalogData is Map ? catalogData['stock'] : null;
+  if (stockList is! List) return [];
   final names = <String>[];
-  for (final row in catalog['data']['stock'] as List) {
+  for (final row in stockList) {
     if (row is! List || row.length < 5 || row[1] != code || row[2] is! String)
       continue;
     final mainland = ['sz', 'sh', 'bj'].contains(row[0]);
@@ -538,9 +544,13 @@ Future<List<Json>> instrumentHeadlines(
   });
   final data = await read(Uri.https('search-api-web.eastmoney.com',
       '/search/jsonp', {'cb': 'cb', 'param': query}));
-  if (data['code'] != 0) throw const FormatException();
+  if (data is! Map || data['code'] != 0) throw const FormatException();
+  final resultData = data['result'];
+  final rawArticles =
+      resultData is Map ? resultData['cmsArticleWebOld'] : null;
+  if (rawArticles is! List) return [];
   final articles = <Json>[];
-  for (final a in data['result']['cmsArticleWebOld'] as List) {
+  for (final a in rawArticles) {
     if (a is! Map || a['title'] is! String) continue;
     final title =
         (a['title'] as String).replaceAll(RegExp(r'<[^>]+>'), '').trim();

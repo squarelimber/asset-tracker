@@ -596,9 +596,11 @@ class HistoryBackfillService {
         // enough, the nearest known historical price (its earliest row)
         // stands in rather than today's.
         final isToday = key == todayKey(todayDate);
-        final price = isToday
+        final rawPrice = isToday
             ? h.latestPrice
             : (hist ?? filler?.firstPrice ?? h.latestPrice);
+        final price =
+            type == AssetType.liability && rawPrice <= 0 ? 1.0 : rawPrice;
         if (price > 0) hasPrice = true;
         // Historical quantity/cost from the flow replay: a sold-out fund
         // still shows its real market value on the days it was held (v8).
@@ -954,9 +956,11 @@ class HistoryBackfillService {
         // current quote; it forward-fills from the series and, when the
         // series does not reach that far back, falls back to its earliest
         // row — the same rule [backfill] applies.
-        final price = _isSameDay(target, current)
+        final rawPrice = _isSameDay(target, current)
             ? h.latestPrice
             : (hist ?? filler?.firstPrice ?? h.latestPrice);
+        final price =
+            type == AssetType.liability && rawPrice <= 0 ? 1.0 : rawPrice;
         final replayed = replays[h.id]?[key];
         final shares = replayed?.$1 ?? h.quantity;
         value = shares * price * valueRateOf(h, cnyRates);

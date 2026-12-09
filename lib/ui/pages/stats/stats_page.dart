@@ -8,7 +8,6 @@ import '../../../core/responsive.dart';
 import '../../../data/database.dart';
 import '../../../domain/daily_earnings.dart';
 import '../../../domain/trade_stats.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/error_state.dart';
 import '../../components/monthly_profit_chart.dart';
 import '../../components/section_header.dart';
@@ -40,7 +39,6 @@ class StatsPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('统计'),
-        actions: const [TerminalAppBarActions()],
       ),
       body: ResponsiveShell(
         child: RefreshIndicator(

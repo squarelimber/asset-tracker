@@ -123,7 +123,9 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
 
     market.price = 1.6;
-    await tester.tap(find.byTooltip('刷新行情'));
+    expect(find.byTooltip('刷新行情'), findsNothing);
+    final scroll = find.byType(RefreshIndicator);
+    await tester.dragFrom(tester.getTopLeft(scroll) + const Offset(24, 24), const Offset(0, 440));
     await tester.pumpAndSettle();
     expect(find.text('行情已更新 (1 项)'), findsOneWidget);
     expect((await dao.getSnapshot(todayKey(today), 'CNY'))!.totalValue, 160);

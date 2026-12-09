@@ -2,7 +2,7 @@
 
 A local-first asset tracker for stocks, funds, gold, deposits, bank wealth products, crypto, property and liabilities. Your ledger stays on your device. The app looks up instrument codes with public market-data providers for names and prices.
 
-**v0.12.3** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.3/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.12.3/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.12.3)
+**v0.13.0** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.13.0/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.13.0/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.13.0)
 
 ## Why
 
@@ -13,7 +13,7 @@ Asset Tracker combines a database on your device with prices from public market 
 ### Tracking
 
 - **13 asset types** — cash, bank deposits, demand & fixed wealth products, bank wealth management (银行理财), stocks, on- & off-exchange funds, gold accumulation, bonds, crypto, futures, property, and liabilities (credit cards & loans)
-- **Add a holding** — select the asset type first. Cash and liabilities need only a name and balance. For mainland stocks and funds, enter the six-digit code to fill in the name, then enter the share count and unit cost. You can keep a custom name or enter one manually when a lookup fails. Expand **更多选项** to change the purchase date, currency or risk level.
+- **Add or edit a holding** — select the asset type first. Cash and liabilities need only a name and balance. Enter a code for mainland A-shares/ETFs, off-exchange funds (with Eastmoney fallback), HK/US stocks, bonds, gold, FX-linked bank wealth, or crypto to automatically identify or suggest the product name, then enter the share count and unit cost. You can keep a custom name or enter one manually when a lookup fails. Expand **更多选项** to change the purchase date, currency or risk level.
 - **Transaction history and corrections** — log buys, sells, dividends, income, expenses, transfers, card spending, and unit splits. View execution details and preview changes to trade amounts, quantities, or prices and their effect on linked holdings. Closed positions can reconcile a transposed sale quantity and price against the complete recorded share ledger. Date edits check historical balances before saving.
 - **Amount-based and share-based holdings** — a deposit account and a stock position are modelled the way they actually behave, with cost basis conserved across transfers and redemptions
 - **Liabilities tracked separately** — repayments and borrowing are plain transfers; debt never pollutes asset totals or allocation ratios
@@ -39,6 +39,7 @@ Asset Tracker combines a database on your device with prices from public market 
 
 ### Display and navigation
 
+- **Phone navigation** — open alerts and settings from the overview. Pull down on the portfolio to refresh quotes. Open **账户 → 全部流水** for the full ledger, or select an account and open **交易流水** for its own records.
 - **Color themes** — open **设置 → 显示 → 配色方案** to choose 石墨灰 (default), 象牙纸, 深海琥珀, 白瓷鸢尾 or 可可月光. Each device remembers its selection.
 - **Phone back navigation** — return from a holding to the list that opened it, with the list state preserved. From a bottom tab's main page, Back takes you directly to 总览.
 

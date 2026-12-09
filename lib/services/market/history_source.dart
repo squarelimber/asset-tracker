@@ -52,7 +52,12 @@ class EastmoneyHistorySource extends HistoryDataSource {
         final ms = (map['x'] as num?)?.toInt();
         final nav = (map['y'] as num?)?.toDouble();
         if (ms == null || nav == null || nav <= 0) continue;
-        final date = _key(DateTime.fromMillisecondsSinceEpoch(ms));
+        // Eastmoney Data_netWorthTrend timestamps are China Standard Time
+        // (UTC+8) midnight; convert via UTC+8 so devices in other timezones
+        // do not shift NAV dates by a day.
+        final cst = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true)
+            .add(const Duration(hours: 8));
+        final date = _key(cst);
         if (date.compareTo(fromKey) < 0 || date.compareTo(toKey) > 0) continue;
         result[date] = nav;
       }

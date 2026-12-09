@@ -8,7 +8,6 @@ import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../domain/product_monthly_earnings.dart';
 import '../../../domain/earnings_breakdown.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/error_state.dart';
 import '../../components/earnings_issue_notice.dart';
 import '../../components/secondary_page_back_button.dart';
@@ -73,7 +72,6 @@ class _ProductEarningsCalendarPageState
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
         title: const Text('产品收益日历'),
-        actions: const [TerminalAppBarActions()],
       ),
       body: products.when(
         data: (report) => _PEBody(

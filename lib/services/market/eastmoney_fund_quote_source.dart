@@ -89,7 +89,10 @@ class EastmoneyFundQuoteSource extends MarketDataSource {
       return MarketQuote.failure(symbol, MarketSource.eastmoney, '净值异常');
     }
     final changePct = double.tryParse(row['NAVCHGRT']?.toString() ?? '');
-    final prev = (changePct == null || changePct == 0)
+    final prev = (changePct == null ||
+            !changePct.isFinite ||
+            changePct == 0 ||
+            changePct <= -100)
         ? null
         : nav / (1 + changePct / 100);
     return MarketQuote(

@@ -2,12 +2,17 @@ import 'package:flutter/material.dart';
 
 import '../tokens.dart';
 
-InputDecoration terminalDecoration(String label, {String? hint, Widget? suffix}) =>
-    InputDecoration(
-      labelText: label,
-      hintText: hint,
-      suffix: suffix,
-    );
+InputDecoration terminalDecoration(
+  String label, {
+  String? hint,
+  Widget? suffix,
+  Widget? suffixIcon,
+}) => InputDecoration(
+  labelText: label,
+  hintText: hint,
+  suffix: suffix,
+  suffixIcon: suffixIcon,
+);
 
 class TerminalTextField extends StatelessWidget {
   const TerminalTextField({
@@ -17,6 +22,7 @@ class TerminalTextField extends StatelessWidget {
     this.hint,
     this.keyboardType,
     this.suffix,
+    this.suffixIcon,
     this.onChanged,
     this.obscureText = false,
     this.maxLines = 1,
@@ -29,6 +35,7 @@ class TerminalTextField extends StatelessWidget {
   final String? hint;
   final TextInputType? keyboardType;
   final Widget? suffix;
+  final Widget? suffixIcon;
   final ValueChanged<String>? onChanged;
   final bool obscureText;
   final int maxLines;
@@ -46,7 +53,12 @@ class TerminalTextField extends StatelessWidget {
       enabled: enabled,
       autofocus: autofocus,
       style: context.palette.mono(),
-      decoration: terminalDecoration(label, hint: hint, suffix: suffix),
+      decoration: terminalDecoration(
+        label,
+        hint: hint,
+        suffix: suffix,
+        suffixIcon: suffixIcon,
+      ),
     );
   }
 }

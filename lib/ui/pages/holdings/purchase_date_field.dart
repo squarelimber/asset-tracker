@@ -59,11 +59,19 @@ class _PurchaseDateFieldState extends State<PurchaseDateField> {
   }
 
   Future<void> _pickDate() async {
+    final firstDate = DateTime(2000);
+    final now = DateTime.now();
+    final lastDate = DateTime(now.year, now.month, now.day);
+    final raw = widget.value.value ?? lastDate;
+    final rawDay = DateTime(raw.year, raw.month, raw.day);
+    final initialDate = rawDay.isBefore(firstDate)
+        ? firstDate
+        : (rawDay.isAfter(lastDate) ? lastDate : rawDay);
     final picked = await showDatePicker(
       context: context,
-      initialDate: widget.value.value ?? DateTime.now(),
-      firstDate: DateTime(2000),
-      lastDate: DateTime.now(),
+      initialDate: initialDate,
+      firstDate: firstDate,
+      lastDate: lastDate,
     );
     if (picked != null) {
       _syncing = true;

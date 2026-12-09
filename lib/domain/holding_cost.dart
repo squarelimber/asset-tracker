@@ -77,3 +77,19 @@ double movedCostOf(HoldingRow h, double amount) {
   final ratio = (amount.abs() / balance).clamp(0.0, 1.0);
   return effectiveCostOf(h) * ratio;
 }
+
+/// Native-currency market value of [h].
+///
+/// Amount-based holdings store the balance directly in `quantity`. Liabilities
+/// normally store the balance in `quantity` with `latestPrice == 1`, though
+/// legacy rows may store `quantity == 1, latestPrice == balance` or default
+/// `latestPrice == 0`; falling back to `quantity` when `latestPrice <= 0`
+/// handles both consistently.
+double nativeHoldingValueOf(HoldingRow h) {
+  final type = AssetType.fromStorage(h.assetType);
+  if (type.isAmountBased) return h.quantity;
+  if (type == AssetType.liability) {
+    return h.latestPrice > 0 ? h.quantity * h.latestPrice : h.quantity;
+  }
+  return h.quantity * h.latestPrice;
+}

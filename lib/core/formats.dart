@@ -57,10 +57,19 @@ class Formats {
   /// rounded, or the rounding error would leak into totals.
   static String plainNum(double v, {int decimals = 3}) {
     if (!v.isFinite) return '--';
-    if (v == v.roundToDouble()) return v.toInt().toString();
-    var s = v.toStringAsFixed(decimals);
-    s = s.replaceFirst(RegExp(r'\.?0+$'), '');
-    return s;
+    final safeDecimals = decimals < 0 ? 0 : decimals;
+    if (safeDecimals == 0) {
+      final rounded = v.roundToDouble();
+      return rounded == 0 ? '0' : rounded.toStringAsFixed(0);
+    }
+    if (v == v.roundToDouble()) {
+      return v == 0 ? '0' : v.toStringAsFixed(0);
+    }
+    var s = v.toStringAsFixed(safeDecimals);
+    if (s.contains('.')) {
+      s = s.replaceFirst(RegExp(r'\.?0+$'), '');
+    }
+    return s == '-0' ? '0' : s;
   }
 
   /// Currency symbol for common ISO codes, null when unknown.
@@ -111,10 +120,11 @@ class Formats {
   /// Annualized return from total return and holding period in days.
   /// Returns null when the period is unknown/zero or the input is invalid.
   static double? annualizedReturn(double totalReturnPct, int days) {
-    if (days <= 0) return null;
+    if (days <= 0 || !totalReturnPct.isFinite) return null;
     final years = days / 365.0;
     if (totalReturnPct <= -1) return null; // total loss has no annualized value
-    return pow(1 + totalReturnPct, 1 / years) - 1;
+    final result = pow(1 + totalReturnPct, 1 / years) - 1;
+    return result.isFinite ? result.toDouble() : null;
   }
 }
 

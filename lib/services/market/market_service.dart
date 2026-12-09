@@ -107,12 +107,19 @@ class MarketService {
       });
 
   Future<MarketRefreshResult> _refreshAll() async {
-    final holdings = (await _dao.getHoldings())
+    final allHoldings = await _dao.getHoldings();
+    final holdings = allHoldings
         .where((h) =>
             AssetType.fromStorage(h.assetType).isMarketLinked && h.quantity > 0)
         .toList();
+    final fxCurrencies = allHoldings
+        .where((h) => h.quantity != 0 && h.currency.toUpperCase() != 'CNY')
+        .map((h) => h.currency)
+        .toSet()
+        .toList();
 
     if (holdings.isEmpty) {
+      if (fxCurrencies.isNotEmpty) await loadCnyRates(fxCurrencies);
       return MarketRefreshResult(updated: 0, failed: 0, fetchedAt: DateTime.now());
     }
 
@@ -173,14 +180,9 @@ class MarketService {
       }
     });
 
-    // Refresh FX rates for any non-CNY currency in use (rates cached in
-    // price_cache with a 24h TTL, see loadCnyRates).
-    final currencies = holdings
-        .map((h) => h.currency)
-        .where((c) => c != 'CNY')
-        .toSet()
-        .toList();
-    await loadCnyRates(currencies);
+    // Refresh FX rates for any non-CNY currency in use, including
+    // non-market-linked holdings such as foreign-currency cash or deposits.
+    await loadCnyRates(fxCurrencies);
 
     return MarketRefreshResult(updated: updated, failed: failed, fetchedAt: DateTime.now());
   }

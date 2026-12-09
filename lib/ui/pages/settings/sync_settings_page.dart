@@ -64,24 +64,32 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
   }
 
   Future<void> _load() async {
-    final dao = ref.read(daoProvider);
-    final url = await dao.getSetting(SyncSettingsKeys.serverUrl);
-    final token = await dao.getSetting(SyncSettingsKeys.token);
-    final auto = await dao.getSetting(SyncSettingsKeys.autoSync);
-    final lastSyncAt = await dao.getSetting(SyncSettingsKeys.lastSyncAt);
-    final lastRev = await dao.getSetting(SyncSettingsKeys.lastRev);
-    final lastServerUrl = await dao.getSetting(SyncSettingsKeys.lastServerUrl);
-    if (!mounted) return;
-    setState(() {
-      _urlController.text = url ?? '';
-      _tokenController.text = token ?? '';
-      _autoSync = auto == 'true';
-      _lastSyncAt = lastSyncAt;
-      _lastRev = lastRev == null ? null : int.tryParse(lastRev);
-      _lastServerUrl = lastServerUrl;
-      _saved = _config;
-      _loaded = true;
-    });
+    try {
+      final dao = ref.read(daoProvider);
+      final url = await dao.getSetting(SyncSettingsKeys.serverUrl);
+      final token = await dao.getSetting(SyncSettingsKeys.token);
+      final auto = await dao.getSetting(SyncSettingsKeys.autoSync);
+      final lastSyncAt = await dao.getSetting(SyncSettingsKeys.lastSyncAt);
+      final lastRev = await dao.getSetting(SyncSettingsKeys.lastRev);
+      final lastServerUrl = await dao.getSetting(SyncSettingsKeys.lastServerUrl);
+      if (!mounted) return;
+      setState(() {
+        _urlController.text = url ?? '';
+        _tokenController.text = token ?? '';
+        _autoSync = auto == 'true';
+        _lastSyncAt = lastSyncAt;
+        _lastRev = lastRev == null ? null : int.tryParse(lastRev);
+        _lastServerUrl = lastServerUrl;
+        _saved = _config;
+        _loaded = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loaded = true;
+        _error = '读取同步设置失败，请重试';
+      });
+    }
   }
 
   Future<void> _save({bool sync = false}) async {
@@ -117,6 +125,7 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
             config.autoSync.toString(),
           );
         });
+        if (url.isEmpty) _tokenController.clear();
         _saved = config;
       }
       if (!mounted) return;

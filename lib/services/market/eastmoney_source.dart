@@ -62,7 +62,10 @@ class EastmoneySource extends MarketDataSource {
       if (nav == null || nav <= 0) {
         return MarketQuote.failure(symbol, source, '净值异常');
       }
-      final prev = (changePct == null || changePct == 0)
+      final prev = (changePct == null ||
+              !changePct.isFinite ||
+              changePct == 0 ||
+              changePct <= -100)
           ? null
           : nav / (1 + changePct / 100);
       return MarketQuote(

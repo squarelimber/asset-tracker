@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -11,6 +12,11 @@ import '../domain/target_allocation.dart';
 import '../domain/investment_report.dart';
 import '../core/history_sync.dart';
 import '../data/asset_dao.dart';
+import '../data/database.dart';
+import '../core/enums.dart';
+import '../core/symbols.dart';
+import '../domain/external_sale_gains.dart';
+import '../domain/transaction_identity.dart';
 import '../sync/sync_service.dart';
 
 typedef AnalysisConnection = ({String url, String token});
@@ -96,40 +102,34 @@ Future<AnalysisJson> checkAnalysisConnection(
   }
 }
 
-final analysisSnapshotProvider = FutureProvider.autoDispose<AnalysisSnapshot>((
-  ref,
-) async {
-  final holdings = ref.watch(holdingsProvider.future);
-  final rates = ref.watch(cnyRatesProvider.future);
-  final cache = ref.watch(priceCacheProvider.future);
-  final targets = ref.watch(targetAllocationProvider.future);
-  return AnalysisSnapshot.fromLedger(
-    await holdings,
-    await rates,
-    await cache,
-    await targets,
-    DateTime.now(),
-  );
-});
-
-final investmentSnapshotProvider = FutureProvider.autoDispose
-    .family<AnalysisSnapshot, InvestmentQuery>((ref, query) async {
+final analysisPreviewProvider = FutureProvider.autoDispose
+    .family<AnalysisSnapshot, int?>((ref, account) async {
       final holdings = ref.watch(holdingsProvider.future);
       final rates = ref.watch(cnyRatesProvider.future);
       final cache = ref.watch(priceCacheProvider.future);
       final targets = ref.watch(targetAllocationProvider.future);
-      final history = ref.watch(snapshotsProvider.future);
-      final transactions = ref.watch(transactionsProvider.future);
-      final dao = ref.watch(daoProvider);
-      final dirty = ref.watch(historyDirtyFlagProvider);
-      final rebuild = ref.watch(historyFullRebuildFlagProvider);
+      return AnalysisSnapshot.fromLedger(
+        (await holdings)
+            .where((h) => account == null || h.accountId == account)
+            .toList(),
+        await rates,
+        await cache,
+        await targets,
+        DateTime.now(),
+      );
+    });
+
+// A generation request reads one set of inputs. Browsing a saved report and
+// changing form fields never subscribe to the historical calculation.
+final prepareInvestmentSnapshotProvider = Provider((ref) {
+  return (InvestmentQuery query) async {
+    final dao = ref.read(daoProvider);
+    final market = ref.read(marketServiceProvider);
+    final ledger = await dao.transaction(() async {
+      final holdings = await dao.getHoldings();
       final pending =
-          dirty.isLoading ||
-          dirty.hasError ||
-          rebuild.isLoading ||
-          rebuild.hasError ||
-          dirty.valueOrNull == historyDirtySet ||
-          rebuild.valueOrNull == '1';
+          await dao.getSetting(historySyncDirtyKey) == historyDirtySet ||
+          await dao.getSetting(historyFullRebuildKey) == '1';
       final rawRiskFree = double.tryParse(
         await dao.getSetting('risk_free_rate_annual') ?? '',
       );
@@ -140,19 +140,74 @@ final investmentSnapshotProvider = FutureProvider.autoDispose
               rawRiskFree <= 1
           ? rawRiskFree
           : 0.01;
-      return investmentSnapshot(
-        holdings: await holdings,
-        rates: await rates,
-        quotes: await cache,
-        targets: await targets,
-        history: await history,
-        transactions: await transactions,
+      return (
+        holdings: holdings,
+        quotes: await dao.getCachedPrices(
+          holdingQuoteCacheKeys(holdings).toSet().toList(),
+        ),
+        targets: parseTargetAllocation(
+          await dao.getSetting(targetAllocationKey),
+        ),
+        history: await dao.getSnapshots(),
+        transactions: await dao.getTransactions(),
         query: query,
         historyPending: pending,
         riskFree: riskFree,
         now: DateTime.now(),
       );
     });
+    final rates = await market.loadCnyRates([
+      for (final h in ledger.holdings)
+        if (h.currency != 'CNY') h.currency,
+    ]);
+    return compute(_calculateInvestmentSnapshot, (
+      ledger,
+      rates,
+    ), debugLabel: 'Investment report snapshot');
+  };
+});
+
+typedef _ReportLedger = ({
+  List<HoldingRow> holdings,
+  Map<String, PriceCacheRow> quotes,
+  Map<AssetCategory, double> targets,
+  List<SnapshotRow> history,
+  List<TransactionRow> transactions,
+  InvestmentQuery query,
+  bool historyPending,
+  double riskFree,
+  DateTime now,
+});
+
+AnalysisSnapshot _calculateInvestmentSnapshot(
+  (_ReportLedger, Map<String, double>) request,
+) {
+  final (input, rates) = request;
+  var history = input.history;
+  if (input.transactions.any(isExternalSale)) {
+    final ordered = history.where((row) => row.currency == 'CNY').toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    history = ExternalSaleGains(
+      input.holdings,
+      input.transactions,
+      input.transactions.any((t) => isExternalSale(t) && t.currency != 'CNY')
+          ? rates
+          : const <String, double>{},
+    ).fillLegacy(ordered);
+  }
+  return investmentSnapshot(
+    holdings: input.holdings,
+    rates: rates,
+    quotes: input.quotes,
+    targets: input.targets,
+    history: history,
+    transactions: input.transactions,
+    query: input.query,
+    historyPending: input.historyPending,
+    riskFree: input.riskFree,
+    now: input.now,
+  );
+}
 
 final savedAnalysisProvider = StreamProvider.autoDispose<AnalysisReport?>(
   (ref) => ref
@@ -223,7 +278,7 @@ Future<AnalysisReport> requestAnalysis(
           endpoint,
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
+            'Authorization': 'Bearer ${token.trim()}',
           },
           body: jsonEncode(payload),
         )

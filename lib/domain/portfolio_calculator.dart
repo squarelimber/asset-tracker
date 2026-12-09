@@ -136,11 +136,10 @@ class PortfolioCalculator {
     for (final h in holdings) {
       final type = AssetType.fromStorage(h.assetType);
       final risk = RiskLevel.fromStorage(h.riskLevel) ?? RiskLevel.autoOf(type);
-      // Amount-based assets: quantity = current amount, price fixed at 1 and
-      // costPrice stores the cumulative invested amount (in the currency).
-      final rawValue = type.isAmountBased
-          ? h.quantity
-          : h.quantity * h.latestPrice;
+      // Amount-based assets and liabilities store the balance directly in
+      // quantity (price fixed at 1); costPrice stores the cumulative invested
+      // amount for amount-based assets and is 0 for liabilities.
+      final rawValue = nativeHoldingValueOf(h);
       final rawCost = type == AssetType.liability
           ? 0.0
           : (type.isAmountBased

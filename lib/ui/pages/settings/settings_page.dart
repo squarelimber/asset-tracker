@@ -14,7 +14,6 @@ import '../../../services/alert_notification_service.dart';
 import '../../../services/backup_service.dart';
 import '../../../services/csv_export.dart';
 import '../../../services/file_export.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/data_row.dart';
 import '../../components/rebuild_history_dialog.dart';
 import '../../components/secondary_page_back_button.dart';
@@ -37,7 +36,6 @@ class SettingsPage extends ConsumerWidget {
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
         title: const Text('设置'),
-        actions: const [TerminalAppBarActions()],
       ),
       body: ResponsiveShell(
         child: SingleChildScrollView(

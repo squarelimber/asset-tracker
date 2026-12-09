@@ -843,6 +843,7 @@ class TransactionService {
       holding,
       quantity: holding.quantity + effective,
       costPrice: newCost,
+      markCostRecorded: type.isAmountBased && costDelta != 0,
     );
   }
 
@@ -957,7 +958,7 @@ class TransactionService {
     // capital with no gain attached, so it adds 1:1 — except sell proceeds
     // ([costCredit]), which carry their principal with them.
     var movedCost = 0.0;
-    var newCost = holding.costPrice;
+    var newCost = effectiveCostOf(holding);
     if (invested) {
       if (delta >= 0) {
         movedCost = delta;
@@ -986,6 +987,7 @@ class TransactionService {
       holding,
       quantity: newQuantity,
       costPrice: newCost,
+      markCostRecorded: true,
     );
     return movedCost;
   }
@@ -1000,6 +1002,7 @@ class TransactionService {
     HoldingRow holding, {
     required double quantity,
     double? costPrice,
+    bool markCostRecorded = false,
   }) {
     if (!quantity.isFinite || costPrice?.isFinite == false) {
       throw ArgumentError('计算结果超出范围，请检查输入数值');
@@ -1010,7 +1013,8 @@ class TransactionService {
         costPrice: costPrice ?? holding.costPrice,
         costRecorded: holding.costRecorded ||
             (AssetType.fromStorage(holding.assetType).isAmountBased &&
-                costPrice != null && costPrice != holding.costPrice),
+                (markCostRecorded ||
+                    (costPrice != null && costPrice != holding.costPrice))),
       ),
     );
   }
@@ -1190,19 +1194,26 @@ class TransactionService {
       case TransactionType.sell:
         await _reverseSell(txn, checkNewer: checkNewer);
       case TransactionType.transferIn || TransactionType.transferOut:
-        // Reversing a transfer swaps the source and target; rolling the
-        // same direction back would deduct twice. Legacy transfers did
-        // not move the cash cost, so that is only rolled back when the
-        // original recording did (costMoved).
-        await _applyTransfer(
-          sourceId: txn.cashTargetId,
-          targetId: txn.cashSourceId,
-          amount: txn.amount,
-          moveCost: txn.costMoved,
-          movedCostOverride: txn.costMovedAmount,
-        );
+        // Opening a liability writes a self-referenced transfer_out
+        // (cashSourceId == cashTargetId == holdingId); reverse it by reducing
+        // the liability balance instead of rejecting source == target.
+        if (txn.cashSourceId != null && txn.cashSourceId == txn.cashTargetId) {
+          await _applyConsume(txn.cashSourceId, -txn.amount);
+        } else {
+          // Reversing a transfer swaps the source and target; rolling the
+          // same direction back would deduct twice. Legacy transfers did
+          // not move the cash cost, so that is only rolled back when the
+          // original recording did (costMoved).
+          await _applyTransfer(
+            sourceId: txn.cashTargetId,
+            targetId: txn.cashSourceId,
+            amount: txn.amount,
+            moveCost: txn.costMoved,
+            movedCostOverride: txn.costMovedAmount,
+          );
+        }
       case TransactionType.dividend:
-        await _applyDividend(txn.holdingId, -txn.amount, txn.cashTargetId);
+        await _reverseDividend(txn, checkNewer: checkNewer);
       case TransactionType.income:
         await _applyCashMove(txn.cashTargetId, -txn.amount,
             invested: true,
@@ -1292,8 +1303,9 @@ class TransactionService {
       holding,
       quantity: holding.quantity + qty,
       costPrice: restoreInvested
-          ? holding.costPrice + txn.costMovedAmount!
+          ? effectiveCostOf(holding) + txn.costMovedAmount!
           : holding.costPrice,
+      markCostRecorded: restoreInvested,
     );
     if (txn.cashTargetId != null) {
       // Reverse the credit exactly as it was written: full proceeds off the
@@ -1323,5 +1335,32 @@ class TransactionService {
       throw ArgumentError('该持仓存在更晚的交易，请先删除更晚的流水');
     }
     await _applySplit(holdingId, 1 / ratio);
+  }
+
+  /// Reverses a cash dividend. For share-based holdings, reversing after a
+  /// later trade or after a dividend that clamped `costPrice` to 0 would
+  /// distort unit cost, so enforce chronological order and positive residual
+  /// cost before restoring.
+  Future<void> _reverseDividend(
+    TransactionRow txn, {
+    required bool checkNewer,
+  }) async {
+    final holdingId = txn.holdingId;
+    if (holdingId != null) {
+      final holding = await _getHolding(holdingId);
+      final type = AssetType.fromStorage(holding.assetType);
+      if (!type.isAmountBased && type != AssetType.liability) {
+        if (checkNewer && await _dao.hasNewerTransaction(holdingId, txn)) {
+          throw ArgumentError('该持仓存在更晚的交易，请先删除更晚的流水');
+        }
+        if (holding.quantity <= 0) {
+          throw ArgumentError('该持仓已清仓，请先撤销更晚的卖出流水');
+        }
+        if (holding.costPrice <= 0 && txn.amount > 0) {
+          throw ArgumentError('该笔分红曾使持仓成本归零，无法准确直接撤销');
+        }
+      }
+    }
+    await _applyDividend(txn.holdingId, -txn.amount, txn.cashTargetId);
   }
 }

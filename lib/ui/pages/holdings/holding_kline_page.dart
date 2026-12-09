@@ -9,6 +9,7 @@ import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/closed_holding.dart';
 import '../../../domain/holding_kline.dart';
+import '../../../domain/holding_trade_cost.dart';
 import '../../../domain/portfolio_intraday.dart';
 import '../../../services/market/kline_source.dart';
 import '../../components/error_state.dart';
@@ -192,12 +193,11 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
     final holding = widget.holding;
     final hide = ref.watch(hideAmountsProvider);
     final transactions = ref.watch(transactionsByHoldingProvider(holding.id));
-    final markers = buildKlineTradeMarkers(
-      transactions.valueOrNull ?? const [],
-      holding.id,
-    );
+    final txnList = transactions.valueOrNull ?? const <TransactionRow>[];
+    final markers = buildKlineTradeMarkers(txnList, holding.id);
+    final unitCost = holdingTradeCostPrice(holding, txnList);
     final value = holding.quantity * holding.latestPrice;
-    final profit = value - holding.quantity * holding.costPrice;
+    final profit = value - holding.quantity * unitCost;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -223,7 +223,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
                 ),
               ),
             Text(
-              '成本价 ${hide ? '****' : Formats.plainNum(holding.costPrice)}',
+              '成本价 ${hide ? '****' : Formats.plainNum(unitCost)}',
               style: context.palette.mono(size: 12),
             ),
           ],

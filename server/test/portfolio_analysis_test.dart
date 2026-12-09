@@ -231,4 +231,30 @@ void main() {
             }),
         throwsFormatException);
   });
+
+  test('null news and announcement lists are treated as empty without warnings',
+      () async {
+    final service = PortfolioAnalysisService(
+      {},
+      clock: () => now,
+      read: (uri, {body, token}) async {
+        if (uri.host == 'np-anotice-stock.eastmoney.com') {
+          return {'success': 1, 'data': {'list': null}};
+        }
+        if (uri.host == 'proxy.finance.qq.com') {
+          return {'code': 0, 'data': {'stock': null}};
+        }
+        throw StateError('unexpected uri: $uri');
+      },
+    );
+    final result = await service.collectNews({
+      'codes': ['stock:600519'],
+      'metrics': [
+        {'id': 'equity', 'weight': 100}
+      ],
+      'limited': false,
+    });
+    expect(result['news'], isEmpty);
+    expect(result['newsStatus'], '');
+  });
 }

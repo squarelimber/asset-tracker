@@ -57,6 +57,7 @@ class DataMigrationService {
     await _migrateArchivedColumn();
     await _migrateCategoryOverrideColumn();
     await _migrateCostRecordedColumn();
+    await _migrateManualNavHistoryColumn();
     await _migrateAmountBased();
     await _migrateGoldSymbol();
     await _rebuildHoldingsTable();
@@ -76,10 +77,10 @@ class DataMigrationService {
   /// UNIQUE(symbol) so the same market code can exist across multiple
   /// holdings/accounts.
   ///
-  /// cost_fx_rate, risk_level, archived, category_override and cost_recorded
-  /// may be absent from the old table when this runs on an upgrade (they
-  /// arrive with later migrations), so the copy falls back to NULL / 0 for
-  /// missing columns.
+  /// manual_nav_history, cost_fx_rate, risk_level, archived, category_override
+  /// and cost_recorded may be absent from the old table when this runs on an
+  /// upgrade (they arrive with later migrations), so the copy falls back to
+  /// NULL / 0 for missing columns.
   Future<void> _rebuildHoldingsTable() async {
     final marker = await _getSetting(_holdingsRebuilt);
     if (marker != null) return;
@@ -99,6 +100,7 @@ class DataMigrationService {
         quantity REAL NOT NULL DEFAULT 0.0,
         cost_price REAL NOT NULL DEFAULT 0.0,
         latest_price REAL NOT NULL DEFAULT 0.0,
+        manual_nav_history TEXT NULL,
         currency TEXT NOT NULL DEFAULT 'CNY',
         cost_fx_rate REAL NULL,
         purchase_date INTEGER NULL,
@@ -112,6 +114,9 @@ class DataMigrationService {
       );
     ''');
     final oldColumns = await _columnNames('holdings_tmp');
+    final manualNavSelect = oldColumns.contains('manual_nav_history')
+        ? 'manual_nav_history'
+        : 'NULL AS manual_nav_history';
     final costFxSelect =
         oldColumns.contains('cost_fx_rate') ? 'cost_fx_rate' : 'NULL AS cost_fx_rate';
     final riskSelect =
@@ -128,13 +133,15 @@ class DataMigrationService {
         : 'CASE WHEN cost_price > 0 THEN 1 ELSE 0 END AS cost_recorded';
     await _db.customStatement('''
       INSERT INTO holdings (id, account_id, name, asset_type, market_source, symbol,
-                            quantity, cost_price, latest_price, currency, cost_fx_rate,
-                            purchase_date, risk_level, category_override, note, archived,
-                            cost_recorded, created_at, updated_at)
+                            quantity, cost_price, latest_price, manual_nav_history,
+                            currency, cost_fx_rate, purchase_date, risk_level,
+                            category_override, note, archived, cost_recorded,
+                            created_at, updated_at)
       SELECT id, account_id, name, asset_type, market_source, symbol,
-             quantity, cost_price, latest_price, currency, $costFxSelect,
-             purchase_date, $riskSelect, $categorySelect, note, $archivedSelect,
-             $costRecordedSelect, created_at, updated_at
+             quantity, cost_price, latest_price, $manualNavSelect,
+             currency, $costFxSelect, purchase_date, $riskSelect,
+             $categorySelect, note, $archivedSelect, $costRecordedSelect,
+             created_at, updated_at
       FROM holdings_tmp;
     ''');
       await _db.customStatement('DROP TABLE holdings_tmp;');
@@ -376,6 +383,20 @@ class DataMigrationService {
       );
       await _db.customStatement(
         'UPDATE holdings SET cost_recorded = 1 WHERE cost_price > 0;',
+      );
+    } catch (_) {
+      // Column already present.
+    }
+  }
+
+  /// Re-adds manual_nav_history to databases whose holdings table was rebuilt
+  /// by the old 19-column rebuild SQL (which ran on fresh installs of v14+
+  /// and dropped the column). Same defensive pattern as [_migrateArchivedColumn]:
+  /// no marker, no-op when present.
+  Future<void> _migrateManualNavHistoryColumn() async {
+    try {
+      await _db.customStatement(
+        'ALTER TABLE holdings ADD COLUMN manual_nav_history TEXT NULL;',
       );
     } catch (_) {
       // Column already present.

@@ -130,21 +130,21 @@ class TransactionTile extends ConsumerWidget {
                   ),
                 );
                 if (ok != true || !context.mounted) return;
-                final result = await ref
-                    .read(transactionServiceProvider)
-                    .remove(txn.id);
-                if (!context.mounted) return;
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                final errorFill = context.palette.errorFill;
+                final txnService = ref.read(transactionServiceProvider);
+                final dao = ref.read(daoProvider);
+                final result = await txnService.remove(txn.id);
                 if (result.ok) {
-                  ref
-                      .read(daoProvider)
-                      .setSetting(historySyncDirtyKey, historyDirtySet);
+                  await dao.setSetting(historySyncDirtyKey, historyDirtySet);
                 }
-                ScaffoldMessenger.of(context).showSnackBar(
+                if (messenger?.mounted != true) return;
+                messenger!.showSnackBar(
                   SnackBar(
                     content: Text(
                       result.ok ? '已删除并回滚' : (result.message ?? '删除失败'),
                     ),
-                    backgroundColor: result.ok ? null : context.palette.errorFill,
+                    backgroundColor: result.ok ? null : errorFill,
                   ),
                 );
               },

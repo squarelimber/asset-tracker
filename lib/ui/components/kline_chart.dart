@@ -335,9 +335,12 @@ class _KlineChartState extends State<KlineChart> {
                       },
                       onScaleUpdate: (details) {
                         setState(() {
-                          _visible = (_gestureVisible / details.scale)
-                              .round()
-                              .clamp(20, 180);
+                          final scale = details.scale.isFinite && details.scale > 0
+                              ? details.scale
+                              : 1.0;
+                          _visible = (_gestureVisible / scale)
+                              .clamp(20.0, 180.0)
+                              .round();
                           final count = math.min(_visible, widget.bars.length);
                           final chartWidth = math.max(1.0, width - 54);
                           final offset =

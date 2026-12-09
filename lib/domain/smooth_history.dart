@@ -70,7 +70,7 @@ class SmoothHistoryCalculator {
     // When [to] is a past day, extend the timeline to [today] so that
     // post-[to] flows stay outside the window and the gain is spread over
     // the full accrual period rather than compressed into [from, to].
-    final horizon = to.isBefore(dayToday) ? dayToday : dayTo;
+    final horizon = dayTo.isBefore(dayToday) ? dayToday : dayTo;
     final segments = _amountSegments(h, flows, from: from, to: horizon);
 
     // Distribute the total gain by principal x days. Only positive-principal
@@ -98,14 +98,14 @@ class SmoothHistoryCalculator {
       for (
         var d = s.start;
         !d.isAfter(s.end) && !d.isAfter(dayTo);
-        d = d.add(const Duration(days: 1))
+        d = DateTime(d.year, d.month, d.day + 1)
       ) {
         while (movementIndex < movementDays.length &&
             !movementDays[movementIndex].isAfter(d)) {
           cumulativeMovedGain += movedGainByDay[movementDays[movementIndex]]!;
           movementIndex++;
         }
-        final index = d.difference(s.start).inDays;
+        final index = _calendarDaysBetween(s.start, d);
         // With recorded gain movements, a zero-principal span can still
         // carry gain, such as the proceeds of a fully amortized position.
         final estimate = positive
@@ -117,7 +117,7 @@ class SmoothHistoryCalculator {
     // When [to] is today (or later), the final day is exactly the current
     // amount. When [to] is a past day the interpolated value at [to] is
     // already consistent with the principal timeline (future flows excluded).
-    if (!to.isBefore(dayToday)) {
+    if (!dayTo.isBefore(dayToday)) {
       result[todayKey(dayTo)] = current;
     }
     return result;
@@ -212,7 +212,7 @@ class SmoothHistoryCalculator {
       for (
         var d = s.start;
         !d.isAfter(s.end) && !d.isAfter(dayTo);
-        d = d.add(const Duration(days: 1))
+        d = DateTime(d.year, d.month, d.day + 1)
       ) {
         result[todayKey(d)] = value;
       }
@@ -225,7 +225,7 @@ class SmoothHistoryCalculator {
     // was already pinned to the live balance, so the day after the clamp the
     // product's Δ(value−cost) reported a phantom loss equal to the whole
     // clamped amount (2026-10-02 现金账户 −2,342.69 in the day-detail panel).
-    if (!to.isBefore(_dayOf(today ?? DateTime.now()))) {
+    if (!dayTo.isBefore(_dayOf(today ?? DateTime.now()))) {
       result[todayKey(dayTo)] = effectiveCostOf(h);
     }
     return result;
@@ -307,14 +307,16 @@ class SmoothHistoryCalculator {
     final startCost = current - deltaSum;
 
     // Segments: (startDate, principalAtStart, days, endDate).
+    final dayFrom = _dayOf(from);
+    final dayTo = _dayOf(to);
     final segments =
         <({DateTime start, double principal, int days, DateTime end})>[];
     DateTime? segStart;
     var principal = startCost;
     for (final e in events) {
       final day = _dayOf(e.at);
-      if (day.isAfter(to)) break;
-      if (day.isBefore(from)) {
+      if (day.isAfter(dayTo)) break;
+      if (day.isBefore(dayFrom)) {
         // Flow before the window: just advance the principal.
         // NO clamp: clamping a negative excursion here discards money and
         // leaves every later segment's principal above the truth — the
@@ -323,9 +325,9 @@ class SmoothHistoryCalculator {
         principal += e.delta;
         continue;
       }
-      segStart ??= _dayOf(from);
-      final end = day.isAfter(_dayOf(from)) ? day : _dayOf(from);
-      final days = end.difference(segStart).inDays;
+      segStart ??= dayFrom;
+      final end = day.isAfter(dayFrom) ? day : dayFrom;
+      final days = _calendarDaysBetween(segStart, end);
       if (days >= 0) {
         segments.add((
           start: segStart,
@@ -337,18 +339,24 @@ class SmoothHistoryCalculator {
       principal += e.delta;
       segStart = end;
     }
-    segStart ??= _dayOf(from);
-    final lastDays = _dayOf(to).difference(segStart).inDays;
+    segStart ??= dayFrom;
+    final lastDays = _calendarDaysBetween(segStart, dayTo);
     if (lastDays >= 0) {
       segments.add((
         start: segStart,
         principal: principal,
         days: lastDays,
-        end: _dayOf(to),
+        end: dayTo,
       ));
     }
     return segments;
   }
+
+  /// Calendar-day span between [start] and [end], immune to DST 23h/25h days.
+  static int _calendarDaysBetween(DateTime start, DateTime end) =>
+      DateTime.utc(end.year, end.month, end.day)
+          .difference(DateTime.utc(start.year, start.month, start.day))
+          .inDays;
 
   /// Principal delta a flow applies to [h]'s invested amount (0 when the
   /// flow does not touch the holding or the cost was not moved).

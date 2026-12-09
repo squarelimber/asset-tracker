@@ -52,17 +52,30 @@ class StreamClient extends http.BaseClient {
 }
 
 void main() {
-  testWidgets('contribution charts accept numeric observations and legacy reports', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: ReportCharts(
-      metrics: [],
-      facts: [
-        {'label': '新快照', 'value': '文案已更新', 'contributionPercentagePoints': -1.54},
-        {'label': '旧快照', 'value': '对区间收益贡献 0.28 个百分点'},
-      ],
-    ))));
-    expect(find.text('-1.54'), findsOneWidget);
-    expect(find.text('+0.28'), findsOneWidget);
-  });
+  testWidgets(
+    'contribution charts accept numeric observations and legacy reports',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ReportCharts(
+              metrics: [],
+              facts: [
+                {
+                  'label': '新快照',
+                  'value': '文案已更新',
+                  'contributionPercentagePoints': -1.54,
+                },
+                {'label': '旧快照', 'value': '对区间收益贡献 0.28 个百分点'},
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('-1.54'), findsOneWidget);
+      expect(find.text('+0.28'), findsOneWidget);
+    },
+  );
 
   test('a long answer can arrive in thousands of short deltas', () async {
     final transport = StreamClient([
@@ -182,14 +195,15 @@ void main() {
           ],
           child: MaterialApp(
             home: Scaffold(
-              body: SingleChildScrollView(
-                child: InvestmentConversation(
-                  key: key,
-                  current: snapshot,
-                  onNew: () {},
-                  onBusy: (_) {},
-                  onPhase: (_) {},
-                ),
+              body: CustomScrollView(
+                slivers: [
+                  InvestmentConversation(
+                    key: key,
+                    onNew: () {},
+                    onBusy: (_) {},
+                    onPhase: (_) {},
+                  ),
+                ],
               ),
             ),
           ),
@@ -276,4 +290,34 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
     },
   );
+
+  test('streamAnalysisConversation trims whitespace around bearer token',
+      () async {
+    final transport = StreamClient(
+      [
+        {'type': 'delta', 'text': '已回复'},
+        {'type': 'done'},
+      ],
+      fragment: false,
+    );
+    final events = await streamAnalysisConversation(
+      (url: 'http://127.0.0.1:8787', token: '  padded-token \n'),
+      {
+        'metrics': [
+          {'id': 'cash', 'weight': 100.0},
+        ],
+        'codes': <String>[],
+        'limited': false,
+      },
+      const [],
+      '测试',
+      null,
+      client: transport,
+    ).toList();
+    expect(events.last['type'], 'done');
+    expect(transport.requests, hasLength(2));
+    for (final req in transport.requests) {
+      expect(req.headers['Authorization'], 'Bearer padded-token');
+    }
+  });
 }

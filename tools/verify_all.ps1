@@ -24,7 +24,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$flutter = 'C:\flutter\flutter\bin\flutter.bat'
+$flutterCmd = Get-Command flutter -ErrorAction SilentlyContinue
+$flutter = if ($flutterCmd) {
+    $flutterCmd.Source
+} elseif (Test-Path (Join-Path $env:USERPROFILE 'flutter\bin\flutter.bat')) {
+    Join-Path $env:USERPROFILE 'flutter\bin\flutter.bat'
+} elseif (Test-Path 'C:\flutter\flutter\bin\flutter.bat') {
+    'C:\flutter\flutter\bin\flutter.bat'
+} else {
+    throw 'Flutter SDK not found. Add flutter to PATH or install under %USERPROFILE%\flutter.'
+}
 
 function Invoke-Step {
     param([string]$Name, [scriptblock]$Body)

@@ -42,11 +42,12 @@ class _InvestedProfitFieldState extends State<InvestedProfitField> {
     // A null initialInvested means "not set" -> keep both fields empty
     // (the invested amount defaults to the current amount on save).
     final invested = widget.initialInvested;
+    final hasInitial = invested != null && invested.isFinite && invested >= 0;
     _investedCtrl = TextEditingController(
-      text: (invested != null && invested > 0) ? _plainNum(invested) : '',
+      text: hasInitial ? _plainNum(invested) : '',
     );
     _profitCtrl = TextEditingController(
-      text: (invested != null && invested > 0) ? _profitText(invested) : '',
+      text: hasInitial ? _profitText(invested) : '',
     );
     widget.amount.addListener(_onAmountChanged);
     _investedCtrl.addListener(_onInvestedChanged);

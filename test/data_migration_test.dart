@@ -593,4 +593,67 @@ void main() {
     final after = (await dao.getHolding(h.id))!;
     expect(after.categoryOverride, 'bond');
   });
+
+  test('fresh install keeps manual_nav_history and supports updateHolding',
+      () async {
+    await DataMigrationService(db).run();
+
+    final columns = await _columnsOf(db, 'holdings');
+    expect(columns, contains('manual_nav_history'));
+
+    final accountId = await dao.createAccount(AccountsCompanion.insert(
+      name: '测试',
+      type: 'general',
+    ));
+    final id = await dao.createHolding(HoldingsCompanion.insert(
+      accountId: accountId,
+      name: '银行理财',
+      assetType: 'bank_wealth',
+      marketSource: const Value('manual'),
+      quantity: const Value(100),
+      costPrice: const Value(1.0),
+      latestPrice: const Value(1.05),
+      manualNavHistory: const Value('{"2026-12-08":1.05}'),
+    ));
+
+    final created = (await dao.getHolding(id))!;
+    expect(created.manualNavHistory, '{"2026-12-08":1.05}');
+
+    await dao.updateHolding(created.copyWith(name: '银行理财改名'));
+    final updated = (await dao.getHolding(id))!;
+    expect(updated.name, '银行理财改名');
+    expect(updated.manualNavHistory, '{"2026-12-08":1.05}');
+  });
+
+  test('repairs databases where the old rebuild dropped manual_nav_history',
+      () async {
+    await db.customStatement(
+      'ALTER TABLE holdings RENAME TO holdings_buggy;'
+      'CREATE TABLE holdings (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, '
+      'account_id INTEGER NOT NULL, name TEXT NOT NULL, asset_type TEXT NOT NULL, '
+      "market_source TEXT NOT NULL DEFAULT 'manual', symbol TEXT NULL, "
+      'quantity REAL NOT NULL DEFAULT 0.0, cost_price REAL NOT NULL DEFAULT 0.0, '
+      'latest_price REAL NOT NULL DEFAULT 0.0, currency TEXT NOT NULL DEFAULT \'CNY\', '
+      'cost_fx_rate REAL NULL, purchase_date INTEGER NULL, risk_level TEXT NULL, '
+      'category_override TEXT NULL, note TEXT NULL, archived INTEGER NOT NULL DEFAULT 0, '
+      'cost_recorded INTEGER NOT NULL DEFAULT 0, '
+      'created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);'
+      'INSERT INTO holdings (account_id, name, asset_type, quantity, cost_price, '
+      'latest_price, created_at, updated_at) '
+      "VALUES (0, '旧理财', 'bank_wealth', 100, 1.0, 1.1, 0, 0);"
+      'DROP TABLE holdings_buggy;',
+    );
+    await dao.setSetting('holdings_rebuilt_v5', '1');
+
+    await DataMigrationService(db).run();
+
+    final columns = await _columnsOf(db, 'holdings');
+    expect(columns, contains('manual_nav_history'));
+    final h = (await dao.getHoldings()).single;
+    await dao.updateHolding(
+      h.copyWith(manualNavHistory: const Value('{"2026-12-08":1.1}')),
+    );
+    final after = (await dao.getHolding(h.id))!;
+    expect(after.manualNavHistory, '{"2026-12-08":1.1}');
+  });
 }

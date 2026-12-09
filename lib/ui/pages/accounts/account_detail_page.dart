@@ -7,7 +7,6 @@ import '../../../core/formats.dart';
 import '../../../data/database.dart';
 import '../../../domain/closed_holding.dart';
 import '../../../domain/holding_cost.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/data_row.dart';
 import '../../components/delta_text.dart';
 import '../../components/empty_state.dart';
@@ -54,7 +53,6 @@ class AccountDetailPage extends ConsumerWidget {
               onPressed: () =>
                   showAccountTransactionDialog(context, ref, accountId),
             ),
-            const TerminalAppBarActions(),
           ],
           bottom: const TabBar(
             tabs: [
@@ -143,12 +141,14 @@ class _HoldingRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final type = AssetType.fromStorage(h.assetType);
-    final marketValue = type.isAmountBased
-        ? h.quantity
-        : h.quantity * h.latestPrice;
+    final tradeCosts = ref.watch(holdingTradeCostPricesProvider);
+    final unitCost = type.isAmountBased
+        ? h.costPrice
+        : (tradeCosts[h.id] ?? h.costPrice);
+    final marketValue = nativeHoldingValueOf(h);
     final cost = type.isAmountBased
         ? effectiveCostOf(h)
-        : h.quantity * h.costPrice;
+        : h.quantity * unitCost;
     final profit = marketValue - cost;
     final profitPct = cost == 0 ? 0.0 : profit / cost;
     final hide = ref.watch(hideAmountsProvider);

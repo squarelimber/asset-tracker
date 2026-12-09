@@ -30,8 +30,8 @@ void main() {
         'var hq_str_rt_hkHSI="HSI,HSI,25526.650,25530.279,25669.520,25393.130,25668.031,1";');
     final quotes = await source.fetch();
     final hsi = quotes.firstWhere((q) => q.code == 'rt_hkHSI');
-    expect(hsi.price, 25526.65);
-    expect(hsi.change, closeTo(25526.65 - 25668.031, 1e-9));
+    expect(hsi.price, 25668.031);
+    expect(hsi.change, closeTo(25668.031 - 25530.279, 1e-9));
   });
 
   test('parses US index quotes (gb_ prefix)', () async {
@@ -40,7 +40,8 @@ void main() {
     final quotes = await source.fetch();
     final ix = quotes.firstWhere((q) => q.code == 'gb_ixic');
     expect(ix.price, 26690.615);
-    expect(ix.change, closeTo(26690.615 - 26534.6603, 1e-9));
+    expect(ix.change, closeTo(342.2628, 1e-9));
+    expect(ix.changePct, closeTo(342.2628 / (26690.615 - 342.2628), 1e-9));
   });
 
   test('parses dollar sign in Dow Jones symbol alongside other quotes', () async {

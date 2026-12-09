@@ -102,6 +102,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text(ownCash.name), findsOneWidget);
+    expect(find.byTooltip('记流水'), findsOneWidget);
+    expect(find.byTooltip('设置'), findsNothing);
+    expect(find.byTooltip('交易流水'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('交易流水'));
     await tester.pumpAndSettle();

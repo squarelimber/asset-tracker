@@ -38,10 +38,14 @@ class SyncApi {
     return Uri.parse('$base$path').replace(queryParameters: query);
   }
 
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        if (_token?.isNotEmpty == true) 'Authorization': 'Bearer $_token',
-      };
+  Map<String, String> get _headers {
+    final trimmed = _token?.trim();
+    return {
+      'Content-Type': 'application/json',
+      if (trimmed != null && trimmed.isNotEmpty)
+        'Authorization': 'Bearer $trimmed',
+    };
+  }
 
   /// Fetches the latest state. Returns null when the server has no data yet.
   Future<RemoteState> fetch() async {

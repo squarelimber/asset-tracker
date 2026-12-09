@@ -16,7 +16,7 @@ import '../../../domain/portfolio_calculator.dart';
 import '../../../domain/portfolio_intraday.dart';
 import '../../../services/history_backfill_service.dart';
 import '../../../services/market/market_service.dart';
-import '../../components/app_bar_actions.dart';
+import '../../components/overview_app_bar_actions.dart';
 import '../../components/asset_overview_card.dart';
 import '../../components/error_state.dart';
 import '../../components/key_shortcuts.dart';
@@ -289,38 +289,28 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
                 onPressed: () => context.push('/portfolio-analysis'),
                 icon: const Icon(Icons.analytics_outlined),
               ),
-            const TerminalAppBarActions(),
-            ValueListenableBuilder<bool>(
-              valueListenable: _refreshing,
-              builder: (context, refreshing, _) {
-                final icon = refreshing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh, size: 18);
-                final label = refreshing ? '正在刷新行情' : '刷新行情';
-                final VoidCallback? onPressed = refreshing
-                    ? null
-                    : _refreshPrices;
-                if (Responsive.isDesktop(context)) {
+            if (Responsive.isDesktop(context))
+              ValueListenableBuilder<bool>(
+                valueListenable: _refreshing,
+                builder: (context, refreshing, _) {
+                  final icon = refreshing
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 18);
                   return Padding(
                     padding: const EdgeInsets.only(right: T.s3),
                     child: TextButton.icon(
-                      onPressed: onPressed,
+                      onPressed: refreshing ? null : _refreshPrices,
                       icon: icon,
-                      label: Text(label),
+                      label: Text(refreshing ? '正在刷新行情' : '刷新行情'),
                     ),
                   );
-                }
-                return IconButton(
-                  tooltip: label,
-                  onPressed: onPressed,
-                  icon: icon,
-                );
-              },
-            ),
+                },
+              ),
+            const OverviewAppBarActions(),
           ],
         ),
         body: holdings.when(

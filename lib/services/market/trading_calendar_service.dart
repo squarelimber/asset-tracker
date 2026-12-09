@@ -22,10 +22,16 @@ import '../../data/asset_dao.dart';
 /// whatever is cached.
 class TradingCalendarService {
   TradingCalendarService(this._dao, {http.Client? client})
-    : _client = client ?? http.Client();
+    : _client = client ?? http.Client(),
+      _ownsClient = client == null;
 
   final AssetDao _dao;
   final http.Client _client;
+  final bool _ownsClient;
+
+  void close() {
+    if (_ownsClient) _client.close();
+  }
 
   static const _base = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
   // Shanghai composite (000001, secid 1.000001): its daily bars are the
@@ -69,9 +75,13 @@ class TradingCalendarService {
   }
 
   Future<bool> _covers(DateTime day) async {
-    final end = await coverageEndDay();
-    if (end == null) return false;
-    return todayKey(day).compareTo(end) <= 0;
+    final set = await _calendarFor(day.year);
+    if (set == null || set.isEmpty) return false;
+    String? yearEnd;
+    for (final d in set) {
+      if (yearEnd == null || d.compareTo(yearEnd) > 0) yearEnd = d;
+    }
+    return yearEnd != null && todayKey(day).compareTo(yearEnd) <= 0;
   }
 
   /// Fetches (and caches) the trading days of [year] when they are missing or
@@ -79,7 +89,7 @@ class TradingCalendarService {
   /// is fetched so the new year's holiday calendar is ready before it starts.
   Future<void> _maybeFetchYear(int year) async {
     final now = DateTime.now();
-    final needsNext = now.month == 12 && year == now.year + 1;
+    final needsNext = now.month == 12 && year == now.year;
     final hasData = await _calendarFor(year) != null;
     // Refresh at most once per day: a same-day cache is as fresh as this feed
     // gets, but yesterday's fetch cannot know about today's session.

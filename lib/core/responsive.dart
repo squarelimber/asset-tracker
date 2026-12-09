@@ -10,10 +10,13 @@ class Responsive {
   static bool isDesktop(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= _desktopBreakpoint;
 
-  static bool isTablet(BuildContext context) =>
-      MediaQuery.sizeOf(context).width >= _tabletBreakpoint;
+  static bool isTablet(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return width >= _tabletBreakpoint && width < _desktopBreakpoint;
+  }
 
-  static bool isPhone(BuildContext context) => !isTablet(context);
+  static bool isPhone(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < _tabletBreakpoint;
 
   static double contentMaxWidth(BuildContext context) =>
       isDesktop(context) ? 1440 : double.infinity;

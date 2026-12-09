@@ -10,7 +10,6 @@ import '../../../core/formats.dart';
 import '../../../core/global_market_session.dart';
 import '../../../core/responsive.dart';
 import '../../../services/market/global_quote_source.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/delta_text.dart';
 import '../../components/error_state.dart';
 import '../../components/key_shortcuts.dart';
@@ -36,7 +35,17 @@ class _QuotesCache {
 
 final quotesProvider = FutureProvider<List<GlobalQuote>>((ref) async {
   if (_quotesCache.isFresh) return _quotesCache.items!;
-  return GlobalQuoteSource().fetch();
+  final source = GlobalQuoteSource();
+  try {
+    final items = await source.fetch();
+    if (items.isNotEmpty) {
+      _quotesCache.items = items;
+      _quotesCache.fetchedAt = DateTime.now();
+    }
+    return items;
+  } finally {
+    source.close();
+  }
 });
 
 QuoteMarket _marketForGroup(String group) => switch (group) {
@@ -135,7 +144,6 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                 );
               },
             ),
-            const TerminalAppBarActions(),
           ],
         ),
         body: quotes.when(
@@ -246,8 +254,9 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
   Future<void> _refresh({bool showSnack = false}) async {
     if (_refreshing.value) return;
     _refreshing.value = true;
+    final source = GlobalQuoteSource();
     try {
-      final fresh = await GlobalQuoteSource().fetch();
+      final fresh = await source.fetch();
       if (!mounted) return;
       if (fresh.isNotEmpty) {
         _quotesCache.items = fresh;
@@ -270,6 +279,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
         );
       }
     } finally {
+      source.close();
       if (mounted) _refreshing.value = false;
     }
   }

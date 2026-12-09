@@ -9,7 +9,6 @@ import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../domain/category_earnings.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/earnings_issue_notice.dart';
 import '../../components/error_state.dart';
 import '../../components/secondary_page_back_button.dart';
@@ -101,7 +100,6 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
         title: const Text('分类收益'),
-        actions: const [TerminalAppBarActions()],
       ),
       body: ResponsiveShell(
         child: RefreshIndicator(

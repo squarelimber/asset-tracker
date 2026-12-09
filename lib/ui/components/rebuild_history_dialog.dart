@@ -35,6 +35,11 @@ Future<void> showRebuildHistoryDialog(
   if (confirm != true || !context.mounted) return;
 
   final navigator = Navigator.of(context, rootNavigator: true);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final errorFill = context.palette.errorFill;
+  final container = ProviderScope.containerOf(context, listen: false);
+  final marketService = container.read(marketServiceProvider);
+  final backfillService = container.read(historyBackfillServiceProvider);
   unawaited(
     showDialog<void>(
       context: context,
@@ -51,11 +56,10 @@ Future<void> showRebuildHistoryDialog(
     // PortfolioCalculator would give it a different cost basis (the
     // replay-vs-current cost gaps on traded holdings), surfacing as a fake
     // daily return.
-    await ref.read(marketServiceProvider).refreshAll();
-    result = await ref
-        .read(historyBackfillServiceProvider)
-        .backfill(forceRebuild: true);
-    ref.invalidate(cnyRatesProvider);
+    await marketService.refreshAll();
+    result = await backfillService.backfill(forceRebuild: true);
+    container.invalidate(cnyRatesProvider);
+    container.invalidate(priceCacheProvider);
   } catch (error) {
     result = BackfillResult(
       ok: false,
@@ -65,11 +69,11 @@ Future<void> showRebuildHistoryDialog(
     );
   }
   if (navigator.mounted) navigator.pop();
-  if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
+  if (messenger?.mounted != true) return;
+  messenger!.showSnackBar(
     SnackBar(
       content: Text(result.message ?? (result.ok ? '历史快照已重建' : '重建未完成')),
-      backgroundColor: result.ok ? null : context.palette.errorFill,
+      backgroundColor: result.ok ? null : errorFill,
     ),
   );
 }

@@ -38,8 +38,9 @@ Future<void> main(List<String> args) async {
   final port = int.tryParse(Platform.environment['PORT'] ?? '') ?? 8787;
   final hostEnv = Platform.environment['HOST'] ?? '127.0.0.1';
   final dbPath = Platform.environment['SYNC_DB_PATH'] ?? 'sync_state.sqlite';
-  final configuredToken = Platform.environment['ASSET_SYNC_TOKEN'];
-  final token = configuredToken?.trim().isEmpty == true ? null : configuredToken;
+  final configuredToken = Platform.environment['ASSET_SYNC_TOKEN']?.trim();
+  final token =
+      configuredToken == null || configuredToken.isEmpty ? null : configuredToken;
 
   // 'localhost' is not a numeric address; InternetAddress would fail to
   // bind. Map it to the loopback literal (the bind host and the loopback
@@ -64,33 +65,13 @@ Future<void> main(List<String> args) async {
   final store = SyncStore(dbPath);
   final analysis = PortfolioAnalysisService(Platform.environment);
   final chat = AnalysisChatService(analysis);
-  final router = Router()
-    ..post(
-        '/api/portfolio-analysis/chat',
-        (Request req) => token == null || token.isEmpty
-            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
-            : chat.handle(req))
-    ..get(
-        '/api/portfolio-analysis/status',
-        (Request req) => token == null || token.isEmpty
-            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
-            : analysis.status(req))
-    ..post(
-        '/api/portfolio-analysis',
-        (Request req) => token == null || token.isEmpty
-            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
-            : analysis.handle(req))
-    ..get('/api/sync', (Request req) => _handleGet(store, req))
-    ..put('/api/sync', (Request req) => _handlePut(store, req))
-    ..get('/health', (Request req) => Response.ok('ok'));
-
-  final handler = const Pipeline()
-      .addMiddleware(rateLimit(
-        trustProxy: Platform.environment['ASSET_SYNC_TRUST_PROXY'] == 'true',
-      ))
-      .addMiddleware(_cors())
-      .addMiddleware(_auth(token))
-      .addHandler(router.call);
+  final handler = buildServerHandler(
+    store: store,
+    analysis: analysis,
+    chat: chat,
+    token: token,
+    trustProxy: Platform.environment['ASSET_SYNC_TRUST_PROXY'] == 'true',
+  );
 
   await shelf_io.serve(handler, InternetAddress(host), port);
   stdout.writeln(
@@ -111,6 +92,41 @@ Future<void> main(List<String> args) async {
   if (!Platform.isWindows) {
     ProcessSignal.sigterm.watch().listen((_) => shutdown());
   }
+}
+
+Handler buildServerHandler({
+  required SyncStore store,
+  required PortfolioAnalysisService analysis,
+  required AnalysisChatService chat,
+  required String? token,
+  bool trustProxy = false,
+  int rateLimitMax = 300,
+}) {
+  final router = Router()
+    ..post(
+        '/api/portfolio-analysis/chat',
+        (Request req) => token == null || token.isEmpty
+            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
+            : chat.handle(req))
+    ..get(
+        '/api/portfolio-analysis/status',
+        (Request req) => token == null || token.isEmpty
+            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
+            : analysis.status(req))
+    ..post(
+        '/api/portfolio-analysis',
+        (Request req) => token == null || token.isEmpty
+            ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
+            : analysis.handle(req))
+    ..get('/api/sync', (Request req) => _handleGet(store, req))
+    ..put('/api/sync', (Request req) => _handlePut(store, req))
+    ..get('/health', (Request req) => Response.ok('ok'));
+
+  return const Pipeline()
+      .addMiddleware(_cors())
+      .addMiddleware(_auth(token))
+      .addMiddleware(rateLimit(limit: rateLimitMax, trustProxy: trustProxy))
+      .addHandler(router.call);
 }
 
 Response _handleGet(SyncStore store, Request req) {
@@ -153,19 +169,25 @@ Future<Response> _handlePut(SyncStore store, Request req) async {
     return Response.badRequest(
         body: 'snapshot must be an object, tombstones a list');
   }
-  if (body['baseRev'] != null && body['baseRev'] is! num) {
-    return Response.badRequest(body: 'baseRev must be a number');
+  final rawBaseRev = body['baseRev'];
+  if (rawBaseRev != null &&
+      (rawBaseRev is! num || !rawBaseRev.isFinite)) {
+    return Response.badRequest(body: 'baseRev must be a finite number');
   }
-  final baseRev = (body['baseRev'] as num?)?.toInt();
-  final result = store.write(snapshot, tombstones, baseRev: baseRev);
-  if (result.conflict) {
-    return Response(
-      409,
-      body: jsonEncode({'rev': result.rev}),
-      headers: const {'content-type': 'application/json; charset=utf-8'},
-    );
+  final baseRev = (rawBaseRev as num?)?.toInt();
+  try {
+    final result = store.write(snapshot, tombstones, baseRev: baseRev);
+    if (result.conflict) {
+      return Response(
+        409,
+        body: jsonEncode({'rev': result.rev}),
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+    return _json({'rev': result.rev});
+  } on JsonUnsupportedObjectError {
+    return Response.badRequest(body: 'payload contains non-finite numbers');
   }
-  return _json({'rev': result.rev});
 }
 
 Middleware _auth(String? token) {
@@ -173,6 +195,9 @@ Middleware _auth(String? token) {
   final expected = 'Bearer $token';
   return (inner) {
     return (Request req) {
+      if (req.method == 'GET' && req.url.path == 'health') {
+        return inner(req);
+      }
       final auth = req.headers['authorization'];
       if (auth == null ||
           auth.length != expected.length ||

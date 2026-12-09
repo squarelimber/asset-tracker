@@ -34,6 +34,8 @@ Future<void> showHoldingTransactionDialog(
 ) async {
   final hidden = ref.read(hideAmountsProvider);
   final holdings = ref.read(holdingsProvider).value ?? const [];
+  final tradeCostPrice =
+      ref.read(holdingTradeCostPricesProvider)[holding.id] ?? holding.costPrice;
   final type = AssetType.fromStorage(holding.assetType);
   // Share-like holdings trade by quantity × unit price (stocks, funds,
   // gold, crypto, bank wealth, bonds, futures, property). Only amount-based
@@ -261,12 +263,12 @@ Future<void> showHoldingTransactionDialog(
                     ),
                     if (txnType.value == TransactionType.sell) ...[
                       const SizedBox(height: 8),
-                      ValueListenableBuilder<TransactionType>(
-                        valueListenable: txnType,
-                        builder: (context, _, _) => Align(
+                      ListenableBuilder(
+                        listenable: Listenable.merge([txnType, qtyCtrl, priceCtrl]),
+                        builder: (context, _) => Align(
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            '预计落袋收益：${hidden ? '****' : sellProfitText(qtyCtrl, priceCtrl, holding)}',
+                            '预计落袋收益：${hidden ? '****' : sellProfitText(qtyCtrl, priceCtrl, holding, costPrice: tradeCostPrice)}',
                             style: context.palette.label(size: 12, color: context.palette.text2),
                           ),
                         ),
@@ -522,6 +524,8 @@ Future<void> showHoldingTransactionDialog(
   amountCtrl.dispose();
   noteCtrl.dispose();
   occurredAt.dispose();
+  txnType.dispose();
+  cashId.dispose();
 }
 
 String _transactionError(String? message, bool hidden) {
@@ -579,12 +583,13 @@ class _TransactionDateField extends StatelessWidget {
 String sellProfitText(
   TextEditingController qtyCtrl,
   TextEditingController priceCtrl,
-  HoldingRow holding,
-) {
+  HoldingRow holding, {
+  double? costPrice,
+}) {
   final qty = double.tryParse(qtyCtrl.text.trim());
   final price = double.tryParse(priceCtrl.text.trim());
   if (qty == null || price == null) return '--';
-  final profit = (price - holding.costPrice) * qty;
+  final profit = (price - (costPrice ?? holding.costPrice)) * qty;
   return '${profit >= 0 ? '+' : ''}${Formats.money(profit, holding.currency)}';
 }
 
@@ -686,6 +691,9 @@ Future<void> showAccountTransactionDialog(
       .toList();
   final accountHoldings =
       moneyHoldings.where((h) => h.accountId == accountId).toList();
+  final cashAccountHoldings = accountHoldings
+      .where((h) => AssetType.fromStorage(h.assetType).isAmountBased)
+      .toList();
   final accountNames = {for (final account in accounts) account.id: account.name};
   if (accountHoldings.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -727,7 +735,19 @@ Future<void> showAccountTransactionDialog(
                         ButtonSegment(value: TransactionType.expense, label: Text('支出')),
                       ],
                       selected: {value},
-                      onSelectionChanged: (s) => setState(() => txnType.value = s.first),
+                      onSelectionChanged: (s) => setState(() {
+                        final next = s.first;
+                        txnType.value = next;
+                        if (next == TransactionType.transferOut) {
+                          if (!accountHoldings.any((h) => h.id == sourceId.value)) {
+                            sourceId.value = accountHoldings.firstOrNull?.id;
+                          }
+                        } else {
+                          if (!cashAccountHoldings.any((h) => h.id == sourceId.value)) {
+                            sourceId.value = cashAccountHoldings.firstOrNull?.id;
+                          }
+                        }
+                      }),
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -761,9 +781,18 @@ Future<void> showAccountTransactionDialog(
                           ],
                         );
                       }
+                      if (cashAccountHoldings.isEmpty) {
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            '当前账户暂无现金/存款类持仓，无法记录${value == TransactionType.income ? '收入' : '支出'}',
+                            style: context.palette.label(size: 12, color: context.palette.warning),
+                          ),
+                        );
+                      }
                       return MoneyDropdown(
                         label: value == TransactionType.income ? '收入入账持仓' : '支出扣款持仓',
-                        holdings: accountHoldings,
+                        holdings: cashAccountHoldings,
                         accountNames: accountNames,
                         value: sourceId,
                       );

@@ -24,12 +24,10 @@ final conversationStreamProvider = Provider(
 class InvestmentConversation extends ConsumerStatefulWidget {
   const InvestmentConversation({
     super.key,
-    required this.current,
     required this.onNew,
     required this.onBusy,
     required this.onPhase,
   });
-  final AnalysisSnapshot? current;
   final VoidCallback onNew;
   final ValueChanged<bool> onBusy;
   final ValueChanged<String> onPhase;
@@ -256,9 +254,10 @@ class InvestmentConversationState
               if (event['text'] is String) _phase = event['text'];
             case 'context':
               session.data['newsContext'] = {
-                'news': event['news'],
-                'newsAt': event['newsAt'],
-                'newsStatus': event['newsStatus'],
+                'news': event['news'] is List ? event['news'] : const [],
+                'newsAt': event['newsAt'] is String ? event['newsAt'] : '',
+                'newsStatus':
+                    event['newsStatus'] is String ? event['newsStatus'] : '',
               };
             case 'delta':
               if (event['text'] is String) _draft += event['text'] as String;
@@ -324,9 +323,14 @@ class InvestmentConversationState
     });
     final session = _session ?? saved.valueOrNull;
     if (session == null) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: Text('对话式投资分析。确认下方分析条件后，AI 会结合组合与资讯逐步生成回答，你可以继续追问。'),
+      if (saved.isLoading) {
+        return const SliverToBoxAdapter(child: LinearProgressIndicator());
+      }
+      return const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 16),
+          child: Text('对话式投资分析。确认下方分析条件后，AI 会结合组合与资讯逐步生成回答，你可以继续追问。'),
+        ),
       );
     }
     final news = session.data['newsContext']['news'] as List;
@@ -343,157 +347,188 @@ class InvestmentConversationState
       for (final n in news)
         n['id']: '${n['title']} · ${n['source']} · ${n['url']}',
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '组合快照 · ${Formats.dateTime(DateTime.parse(session.data['createdAt']).toLocal())}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            TextButton(
-              onPressed: _busy ? null : widget.onNew,
-              child: const Text('重新分析'),
-            ),
-          ],
-        ),
-        if (widget.current != null &&
-            widget.current!.fingerprint != session.data['fingerprint'])
-          const Text('当前组合或分析条件已有变化，本次追问继续使用上次快照；重新分析可更新数据。'),
-        for (final warning in session.data['warnings']) Text(warning),
-        for (final (index, message) in session.messages.indexed) ...[
-          const SizedBox(height: 12),
-          if (index == 1) ReportCharts(metrics: metrics, facts: facts),
-          _message(
-            message['content'],
-            user: message['role'] == 'user',
-            refs: refs,
-          ),
-        ],
-        if (_pending != null) ...[
-          const SizedBox(height: 12),
-          _message(_pending!, user: true),
-          const SizedBox(height: 8),
-          if (session.messages.isEmpty)
-            ReportCharts(metrics: metrics, facts: facts),
-          if (_draft.isNotEmpty) _message(_draft, refs: refs),
-        ],
-        if (_busy) ...[
-          const SizedBox(height: 8),
-          const LinearProgressIndicator(),
-          Text(_phase),
-          TextButton(onPressed: () => _cancel(), child: const Text('停止生成')),
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: 8),
-          SelectableText(_error!),
-          if (_draft.isNotEmpty) const Text('以上为未完成的回答，追问上下文仅包含已完成的轮次。'),
-          Wrap(
-            spacing: 8,
+    final messages = session.messages;
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextButton(
-                onPressed: _busy ? null : () => _send(_pending!),
-                child: const Text('重试本条问题'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : widget.onNew,
-                child: const Text('调整条件重新分析'),
-              ),
-            ],
-          ),
-        ],
-        if (session.messages.isNotEmpty && !_busy) ...[
-          ExpansionTile(
-            title: const Text('本次分析依据与资讯'),
-            children: [
-              if (newsAt != null)
-                Text('资讯检查于 ${Formats.dateTime(newsAt.toLocal())}'),
-              for (final e in refs.entries)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: SelectableText('[${e.key}] ${e.value}'),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '组合快照 · ${Formats.dateTime(DateTime.parse(session.data['createdAt']).toLocal())}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
-                ),
+                  TextButton(
+                    onPressed: _busy ? null : widget.onNew,
+                    child: const Text('重新分析'),
+                  ),
+                ],
+              ),
+              const Text('追问沿用本次快照，重新分析可使用最新数据。'),
+              for (final warning in session.data['warnings']) Text(warning),
             ],
           ),
-          if (session.data['newsContext']['newsStatus'] != '')
-            Text(session.data['newsContext']['newsStatus']),
-          for (final n in news)
-            TextButton.icon(
-              onPressed: () => _source(n['url']),
-              icon: const Icon(Icons.open_in_new, size: 16),
-              label: Text('${n['id']} · ${n['title']}'),
-            ),
-          ExpansionTile(
-            title: const Text('对比配置方案'),
+        ),
+        SliverList.builder(
+          itemCount: messages.length,
+          itemBuilder: (context, index) {
+            final message = messages[index];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 12),
+                if (index == 1) ReportCharts(metrics: metrics, facts: facts),
+                _message(
+                  message['content'],
+                  user: message['role'] == 'user',
+                  refs: refs,
+                ),
+              ],
+            );
+          },
+        ),
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final scenario in allocationScenarios(
-                metrics.cast<AnalysisJson>(),
-                session.data['warnings'].isEmpty,
-              ))
-                ExpansionTile(
-                  title: Text(scenario['title']),
-                  subtitle: Text(scenario['condition']),
+              if (_pending != null) ...[
+                const SizedBox(height: 12),
+                _message(_pending!, user: true),
+                const SizedBox(height: 8),
+                if (session.messages.isEmpty)
+                  ReportCharts(metrics: metrics, facts: facts),
+                if (_draft.isNotEmpty) _message(_draft, refs: refs),
+              ],
+              if (_busy) ...[
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(),
+                Text(_phase),
+                TextButton(
+                  onPressed: () => _cancel(),
+                  child: const Text('停止生成'),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                SelectableText(_error!),
+                if (_draft.isNotEmpty) const Text('以上为未完成的回答，追问上下文仅包含已完成的轮次。'),
+                Wrap(
+                  spacing: 8,
                   children: [
-                    for (final metric in metrics)
-                      ListTile(
-                        title: Text(
-                          AssetCategory.fromStorageOrNull(
-                                metric['id'],
-                              )?.label ??
-                              metric['id'],
-                        ),
-                        subtitle: Text(
-                          '当前 ${metric['weight']}% → 模拟 ${Formats.smartNum((scenario['weights'][metric['id']] as num).toDouble())}%',
-                        ),
-                      ),
-                    Text(scenario['cost']),
+                    TextButton(
+                      onPressed: _busy ? null : () => _send(_pending!),
+                      child: const Text('重试本条问题'),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : widget.onNew,
+                      child: const Text('调整条件重新分析'),
+                    ),
                   ],
                 ),
+              ],
+              if (session.messages.isNotEmpty && !_busy) ...[
+                ExpansionTile(
+                  title: const Text('本次分析依据与资讯'),
+                  children: [
+                    if (newsAt != null)
+                      Text('资讯检查于 ${Formats.dateTime(newsAt.toLocal())}'),
+                    for (final e in refs.entries)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: SelectableText('[${e.key}] ${e.value}'),
+                        ),
+                      ),
+                  ],
+                ),
+                if (session.data['newsContext']['newsStatus'] is String &&
+                    (session.data['newsContext']['newsStatus'] as String)
+                        .isNotEmpty)
+                  Text(session.data['newsContext']['newsStatus'] as String),
+                for (final n in news)
+                  TextButton.icon(
+                    onPressed: () => _source(n['url']),
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: Text('${n['id']} · ${n['title']}'),
+                  ),
+                ExpansionTile(
+                  title: const Text('对比配置方案'),
+                  children: [
+                    for (final scenario in allocationScenarios(
+                      metrics.cast<AnalysisJson>(),
+                      session.data['warnings'].isEmpty,
+                    ))
+                      ExpansionTile(
+                        title: Text(scenario['title']),
+                        subtitle: Text(scenario['condition']),
+                        children: [
+                          for (final metric in metrics)
+                            ListTile(
+                              title: Text(
+                                AssetCategory.fromStorageOrNull(
+                                      metric['id'],
+                                    )?.label ??
+                                    metric['id'],
+                              ),
+                              subtitle: Text(
+                                '当前 ${metric['weight']}% → 模拟 ${Formats.smartNum((scenario['weights'][metric['id']] as num).toDouble())}%',
+                              ),
+                            ),
+                          Text(scenario['cost']),
+                        ],
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _question,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 4000,
+                  decoration: InputDecoration(
+                    hintText: '继续追问',
+                    counterText: '',
+                    filled: true,
+                    fillColor: context.palette.surface,
+                    contentPadding: const EdgeInsets.fromLTRB(18, 15, 6, 15),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: BorderSide(color: context.palette.borderSoft),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: BorderSide(color: context.palette.accent),
+                    ),
+                    suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _question,
+                      builder: (context, value, _) => IconButton.filled(
+                        tooltip: '发送',
+                        onPressed: value.text.trim().isEmpty
+                            ? null
+                            : () => _send(value.text),
+                        style: IconButton.styleFrom(
+                          shape: const CircleBorder(),
+                        ),
+                        icon: const Icon(Icons.arrow_upward_rounded),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '追问会带入本次快照和近期对话。',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              SizedBox(key: _tail, height: 1),
             ],
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _question,
-            minLines: 1,
-            maxLines: 4,
-            maxLength: 4000,
-            decoration: InputDecoration(
-              hintText: '继续追问',
-              counterText: '',
-              filled: true,
-              fillColor: context.palette.surface,
-              contentPadding: const EdgeInsets.fromLTRB(18, 15, 6, 15),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(28),
-                borderSide: BorderSide(color: context.palette.borderSoft),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(28),
-                borderSide: BorderSide(color: context.palette.accent),
-              ),
-              suffixIcon: ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _question,
-                builder: (context, value, _) => IconButton.filled(
-                  tooltip: '发送',
-                  onPressed: value.text.trim().isEmpty
-                      ? null
-                      : () => _send(value.text),
-                  style: IconButton.styleFrom(shape: const CircleBorder()),
-                  icon: const Icon(Icons.arrow_upward_rounded),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text('追问会带入本次快照和近期对话。', style: Theme.of(context).textTheme.bodySmall),
-        ],
-        SizedBox(key: _tail, height: 1),
+        ),
       ],
     );
   }

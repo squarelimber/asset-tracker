@@ -55,7 +55,11 @@ class SinaSource extends MarketDataSource {
       final fields = m.group(2)!.split(',');
       if (fields.length < 32) continue;
       final price = double.tryParse(fields[3]) ?? 0;
-      final prevClose = double.tryParse(fields[2]);
+      final rawPrevClose = double.tryParse(fields[2]);
+      final prevClose =
+          (rawPrevClose != null && rawPrevClose.isFinite && rawPrevClose > 0)
+              ? rawPrevClose
+              : null;
       if (price <= 0) continue;
       map[symbol] = MarketQuote(
         symbol: symbol,
@@ -65,7 +69,7 @@ class SinaSource extends MarketDataSource {
         currency: 'CNY',
         prevClose: prevClose,
         change: prevClose == null ? null : price - prevClose,
-        changePct: (prevClose == null || prevClose == 0) ? null : (price - prevClose) / prevClose,
+        changePct: prevClose == null ? null : (price - prevClose) / prevClose,
         fetchedAt: DateTime.now(),
         quoteDate: fields.skip(30).map(parseMarketQuoteDate).whereType<String>().firstOrNull,
       );

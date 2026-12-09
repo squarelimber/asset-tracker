@@ -9,8 +9,8 @@ import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/holding_cost.dart';
 import '../../../domain/holding_category.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/empty_state.dart';
 import '../../components/error_state.dart';
 import '../../components/form_fields.dart';
@@ -27,7 +27,14 @@ class AccountsPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('账户'),
-        actions: const [TerminalAppBarActions()],
+        actions: [
+          if (!Responsive.isDesktop(context))
+            TextButton.icon(
+              onPressed: () => context.push('/transactions'),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('全部流水'),
+            ),
+        ],
       ),
       floatingActionButton: TerminalFab(
         onPressed: () => _showAccountDialog(context, ref),
@@ -107,25 +114,40 @@ class AccountsPage extends ConsumerWidget {
                 ).showSnackBar(const SnackBar(content: Text('请填写账户名称')));
                 return;
               }
+              if (name.length > 64) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('账户名称不能超过 64 个字符')),
+                );
+                return;
+              }
               final dao = ref.read(daoProvider);
-              if (account == null) {
-                await dao.createAccount(
-                  AccountsCompanion.insert(
+              try {
+                if (account == null) {
+                  await dao.createAccount(
+                    AccountsCompanion.insert(
+                      name: name,
+                      type: 'general',
+                      currency: const Value('CNY'),
+                      note: noteCtrl.text.trim().isEmpty
+                          ? const Value.absent()
+                          : Value(noteCtrl.text.trim()),
+                    ),
+                  );
+                } else {
+                  final note = noteCtrl.text.trim();
+                  await dao.updateAccountDetails(
+                    account.id,
                     name: name,
-                    type: 'general',
-                    currency: const Value('CNY'),
-                    note: noteCtrl.text.trim().isEmpty
-                        ? const Value.absent()
-                        : Value(noteCtrl.text.trim()),
-                  ),
-                );
-              } else {
-                final note = noteCtrl.text.trim();
-                await dao.updateAccountDetails(
-                  account.id,
-                  name: name,
-                  note: note.isEmpty ? null : note,
-                );
+                    note: note.isEmpty ? null : note,
+                  );
+                }
+              } catch (_) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('保存账户失败，请重试')),
+                  );
+                }
+                return;
               }
               if (context.mounted) Navigator.pop(context);
             },
@@ -153,13 +175,20 @@ class _AccountCard extends ConsumerWidget {
     final rateState = ref.watch(cnyRatesProvider);
     final list = holdings.valueOrNull;
     final needsRates =
-        list?.any((h) => h.currency.toUpperCase() != 'CNY' && !isFxLinked(h)) ??
+        list?.any(
+          (h) =>
+              h.quantity != 0 &&
+              h.currency.toUpperCase() != 'CNY' &&
+              !isFxLinked(h),
+        ) ??
         false;
     final rates = rateState.valueOrNull ?? const <String, double>{};
     final missing = list == null
         ? <String>[]
         : missingCnyRates(
-            list.where((h) => !isFxLinked(h)).map((h) => h.currency),
+            list
+                .where((h) => h.quantity != 0 && !isFxLinked(h))
+                .map((h) => h.currency),
             rates,
           ).toSet().toList();
     final String? status;
@@ -409,9 +438,8 @@ class _AccountTypeBar extends StatelessWidget {
 
 /// Market value of a single holding in CNY (liabilities excluded by caller).
 double _amountValue(HoldingRow h, Map<String, double> rates) {
-  final type = AssetType.fromStorage(h.assetType);
   final rate = valueRateOf(h, rates);
-  return (type.isAmountBased ? h.quantity : h.quantity * h.latestPrice) * rate;
+  return nativeHoldingValueOf(h) * rate;
 }
 
 /// Total market value of the account's assets (liabilities excluded),

@@ -61,7 +61,8 @@ Future<void> showHoldingMenu(
     items: [
       if (!closed && type != AssetType.liability)
         _item(palette, 'txn', Icons.receipt_long, '记一笔交易'),
-      if (!closed) _item(palette, 'price', Icons.update, '更新价格'),
+      if (!closed && !type.isAmountBased && type != AssetType.liability)
+        _item(palette, 'price', Icons.update, '更新价格'),
       _item(palette, 'edit', Icons.edit, '编辑'),
       _item(
         palette,

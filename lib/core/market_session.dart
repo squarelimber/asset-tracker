@@ -27,7 +27,7 @@ enum MarketSession {
 /// added here (it is already excluded by the weekday test).
 ///
 /// Based on the State Council's official holiday schedule — 2026: 元旦
-/// 1/1-1/3, 春节 2/15-2/21, 清明 4/4-4/6, 劳动节 5/1-5/5, 端午 6/19-6/21,
+/// 1/1-1/3, 春节 2/15-2/23, 清明 4/4-4/6, 劳动节 5/1-5/5, 端午 6/19-6/21,
 /// 中秋 9/25-9/27, 国庆 10/1-10/7 (10/8 起照常开市). Extend per-year as
 /// announced — and do NOT copy the previous year's arrangement: 2025 merged
 /// 中秋 and 国庆 into 10/1-10/8, which is what wrongly marked 2026-10-08 as a
@@ -40,7 +40,7 @@ const Set<String> _aShareHolidayDates = {
   // 2026
   '2026-01-01', '2026-01-02', // 元旦 (1/3 = Saturday)
   '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19',
-  '2026-02-20', // 春节 (2/15 Sun, 2/21 Sat)
+  '2026-02-20', '2026-02-23', // 春节 (2/15 Sun, 2/21-2/22 weekend, 2/23 Mon)
   '2026-04-06', // 清明 (4/4 Sat, 4/5 Sun, 4/6 Mon)
   '2026-05-01', '2026-05-04', '2026-05-05', // 劳动节 (5/2-5/3 weekend)
   '2026-06-19', // 端午 (6/19 Fri, 6/20-6/21 weekend)

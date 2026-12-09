@@ -7,12 +7,18 @@ import 'enums.dart';
 final _pureSixDigit = RegExp(r'^\d{6}$');
 
 /// Normalizes a bare 6-digit A-share/ETF code to the Sina format:
+/// - 92xxxx -> bjxxxxxx (Beijing Stock Exchange)
 /// - 5xxxxx / 6xxxxx -> shxxxxxx (Shanghai)
 /// - 0xxxxx / 1xxxxx / 3xxxxx -> szxxxxxx (Shenzhen)
-/// Codes that already carry a prefix (sh/sz/hk...) pass through unchanged.
+/// Prefixed mainland codes (`sh`/`sz`/`bj` + 6 digits) are lowercased;
+/// other codes (hk/us...) pass through unchanged.
 String normalizeSinaSymbol(String symbol) {
   final s = symbol.trim();
+  if (RegExp(r'^(sh|sz|bj)\d{6}$', caseSensitive: false).hasMatch(s)) {
+    return s.toLowerCase();
+  }
   if (!_pureSixDigit.hasMatch(s)) return s;
+  if (s.startsWith('92')) return 'bj$s';
   return switch (s[0]) {
     '5' || '6' => 'sh$s',
     _ => 'sz$s',
@@ -20,20 +26,13 @@ String normalizeSinaSymbol(String symbol) {
 }
 
 /// Canonical mainland stock symbol used by both entry and name lookup.
-String stockSymbolForEntry(String input) {
-  final code = input.trim();
-  if (RegExp(r'^92\d{4}$').hasMatch(code)) return 'bj$code';
-  if (RegExp(r'^(sh|sz|bj)\d{6}$', caseSensitive: false).hasMatch(code)) {
-    return code.toLowerCase();
-  }
-  return normalizeSinaSymbol(code);
-}
+String stockSymbolForEntry(String input) => normalizeSinaSymbol(input);
 
 /// The add form offers a single fund type. Exchange-traded funds use
-/// a prefixed quote symbol. Shanghai 519xxx funds use the fund NAV feed.
+/// a prefixed quote symbol. Shanghai 519xxx and 6xxxxx funds use the fund NAV feed.
 String? exchangeFundSymbol(String code) {
   final symbol = normalizeSinaSymbol(code.trim().toLowerCase());
-  if (symbol.startsWith('sh') && !symbol.startsWith('sh519')) return symbol;
+  if (RegExp(r'^sh5(?!19)\d{5}$').hasMatch(symbol)) return symbol;
   return RegExp(r'^sz(?:159\d{3}|1[68]\d{4})$').hasMatch(symbol) ? symbol : null;
 }
 

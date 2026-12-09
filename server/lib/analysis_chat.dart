@@ -10,87 +10,143 @@ import 'portfolio_analysis.dart';
 typedef ModelStream = Stream<Json> Function(
     Uri endpoint, Json body, String? key);
 
-Stream<Json> streamChatModel(Uri endpoint, Json body, String? key) async* {
+const _maxSseEventChars = 256 * 1024;
+
+Stream<Json> streamChatModel(Uri endpoint, Json body, String? key) {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   var deadlineHit = false;
+  var cancelled = false;
   final deadline = Timer(const Duration(minutes: 4), () {
     deadlineHit = true;
     client.close(force: true);
   });
-  try {
-    final request =
-        await client.postUrl(endpoint).timeout(const Duration(seconds: 15));
-    request.followRedirects = false;
-    request.headers.contentType = ContentType.json;
-    if (key != null && key.isNotEmpty)
-      request.headers.set('authorization', 'Bearer $key');
-    final bytes = utf8.encode(jsonEncode(body));
-    request.contentLength = bytes.length;
-    request.add(bytes);
-    final response = await request.close().timeout(const Duration(seconds: 75));
-    if (response.statusCode != 200) {
-      throw upstreamProblem(
-          response.statusCode,
-          await readLimitedBody(response, 65536,
-              timeout: const Duration(seconds: 5)));
-    }
-    if (response.headers.contentType?.mimeType == 'application/json') {
-      final result =
-          jsonDecode(await readLimitedBody(response, 2 * 1024 * 1024));
-      final choice = result['choices'][0];
-      final text = choice['message']['content'];
-      if (text is String && text.isNotEmpty) yield {'text': text};
-      yield {'finish': choice['finish_reason'] ?? 'stop'};
-      return;
-    }
-    final lines = response
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .timeout(const Duration(seconds: 75));
-    var event = <String>[];
-    var ended = false;
-    await for (final line in lines) {
-      if (line.startsWith('data:')) {
-        event.add(line.substring(5).trimLeft());
-        continue;
+  late final StreamController<Json> controller;
+  controller = StreamController<Json>(
+    onListen: () async {
+      try {
+        final request =
+            await client.postUrl(endpoint).timeout(const Duration(seconds: 15));
+        request.followRedirects = false;
+        request.headers.contentType = ContentType.json;
+        if (key != null && key.isNotEmpty) {
+          request.headers.set('authorization', 'Bearer $key');
+        }
+        final bytes = utf8.encode(jsonEncode(body));
+        request.contentLength = bytes.length;
+        request.add(bytes);
+        final response =
+            await request.close().timeout(const Duration(seconds: 75));
+        if (response.statusCode != 200) {
+          throw upstreamProblem(
+              response.statusCode,
+              await readLimitedBody(response, 65536,
+                  timeout: const Duration(seconds: 5)));
+        }
+        if (response.headers.contentType?.mimeType == 'application/json') {
+          final result =
+              jsonDecode(await readLimitedBody(response, 2 * 1024 * 1024));
+          final choice = result['choices'][0];
+          final text = choice['message']['content'];
+          if (text is String && text.isNotEmpty && !cancelled) {
+            controller.add({'text': text});
+          }
+          if (!cancelled) {
+            controller.add({'finish': choice['finish_reason'] ?? 'stop'});
+          }
+          return;
+        }
+        final lines = response
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .timeout(const Duration(seconds: 75));
+        var event = <String>[];
+        var eventChars = 0;
+        var ended = false;
+
+        bool processEvent(String raw) {
+          if (raw == '[DONE]') {
+            ended = true;
+            return true;
+          }
+          final chunk = jsonDecode(raw);
+          if (chunk['error'] != null) {
+            throw const AnalysisProblem(
+                'MODEL_STREAM_ERROR', '模型在生成过程中返回错误，请查看服务日志。');
+          }
+          final choices = chunk['choices'];
+          if (choices is! List || choices.isEmpty) return false;
+          final c = choices.first;
+          final delta = c['delta'];
+          if (delta is Map &&
+              delta['content'] is String &&
+              delta['content'] != '' &&
+              !cancelled) {
+            controller.add({'text': delta['content']});
+          }
+          if (delta is Map &&
+              delta['reasoning_content'] is String &&
+              delta['reasoning_content'] != '' &&
+              !cancelled) {
+            controller.add({'thinking': true});
+          }
+          if (c['finish_reason'] != null) {
+            ended = true;
+            if (!cancelled) controller.add({'finish': c['finish_reason']});
+          }
+          return false;
+        }
+
+        await for (final line in lines) {
+          if (cancelled) return;
+          if (line.startsWith('data:')) {
+            final data = line.substring(5).trimLeft();
+            eventChars += data.length + 1;
+            if (eventChars > _maxSseEventChars) {
+              throw const AnalysisProblem(
+                  'MODEL_STREAM_ERROR', '模型返回单条事件过大，请查看服务日志。');
+            }
+            event.add(data);
+            continue;
+          }
+          if (line.isNotEmpty || event.isEmpty) continue;
+          final raw = event.join('\n');
+          event = [];
+          eventChars = 0;
+          if (processEvent(raw)) break;
+        }
+        // Flush any buffered SSE event if the upstream closed cleanly without
+        // a trailing blank line.
+        if (!cancelled && event.isNotEmpty) {
+          processEvent(event.join('\n'));
+        }
+        if (!cancelled && !ended) {
+          throw const AnalysisProblem(
+              'MODEL_STREAM_INCOMPLETE', '模型连接提前中断，回答未完成，请重试。');
+        }
+      } catch (error, stack) {
+        if (cancelled) return;
+        if (deadlineHit) {
+          controller.addError(
+              const AnalysisProblem(
+                  'MODEL_TIMEOUT', '模型生成超过四分钟，请重试或选择更快的模型。',
+                  status: 504),
+              stack);
+        } else {
+          controller.addError(error, stack);
+        }
+      } finally {
+        deadline.cancel();
+        client.close(force: true);
+        if (!controller.isClosed) await controller.close();
       }
-      if (line.isNotEmpty || event.isEmpty) continue;
-      final raw = event.join('\n');
-      event = [];
-      if (raw == '[DONE]') {
-        ended = true;
-        break;
-      }
-      final chunk = jsonDecode(raw);
-      if (chunk['error'] != null)
-        throw const AnalysisProblem(
-            'MODEL_STREAM_ERROR', '模型在生成过程中返回错误，请查看服务日志。');
-      final choices = chunk['choices'];
-      if (choices is! List || choices.isEmpty) continue;
-      final c = choices.first;
-      final delta = c['delta'];
-      if (delta is Map && delta['content'] is String && delta['content'] != '')
-        yield {'text': delta['content']};
-      if (delta is Map &&
-          delta['reasoning_content'] is String &&
-          delta['reasoning_content'] != '') yield {'thinking': true};
-      if (c['finish_reason'] != null) {
-        ended = true;
-        yield {'finish': c['finish_reason']};
-      }
-    }
-    if (!ended)
-      throw const AnalysisProblem(
-          'MODEL_STREAM_INCOMPLETE', '模型连接提前中断，回答未完成，请重试。');
-  } catch (error) {
-    if (deadlineHit)
-      throw const AnalysisProblem('MODEL_TIMEOUT', '模型生成超过四分钟，请重试或选择更快的模型。',
-          status: 504);
-    rethrow;
-  } finally {
-    deadline.cancel();
-    client.close(force: true);
-  }
+    },
+    onCancel: () {
+      cancelled = true;
+      deadline.cancel();
+      client.close(force: true);
+    },
+  );
+  return controller.stream;
 }
 
 List<Json> parseConversation(dynamic raw) {
@@ -115,10 +171,13 @@ List<Json> parseConversation(dynamic raw) {
 
 class AnalysisChatService {
   AnalysisChatService(this.analysis,
-      {this.modelStream = streamChatModel, this.logger});
+      {this.modelStream = streamChatModel,
+      this.logger,
+      this.listenTimeout = const Duration(seconds: 30)});
   final PortfolioAnalysisService analysis;
   final ModelStream modelStream;
   final void Function(String)? logger;
+  final Duration listenTimeout;
 
   Future<Response> handle(Request request) async {
     final trace = AnalysisTrace(logger: logger)
@@ -198,9 +257,18 @@ class AnalysisChatService {
     late StreamController<List<int>> controller;
     StreamSubscription<Json>? upstream;
     Completer<void>? finished;
+    var started = false;
     var cancelled = false;
     var responseFinished = false;
+    var slotReleased = false;
     Timer? heartbeat;
+    Timer? listenGuard;
+    void releaseSlot() {
+      if (slotReleased) return;
+      slotReleased = true;
+      analysis.release();
+    }
+
     void emit(Json event) {
       if (!cancelled && !controller.isClosed)
         controller.add(utf8.encode(
@@ -208,6 +276,13 @@ class AnalysisChatService {
     }
 
     Future<void> run() async {
+      started = true;
+      listenGuard?.cancel();
+      if (cancelled) {
+        releaseSlot();
+        if (!controller.isClosed) await controller.close();
+        return;
+      }
       heartbeat = Timer.periodic(const Duration(seconds: 15), (_) {
         if (!cancelled && !controller.isClosed)
           controller.add(utf8.encode(': heartbeat\n\n'));
@@ -314,9 +389,10 @@ class AnalysisChatService {
           emit({'type': 'error', ...trace.failure(error, stack: stack)});
       } finally {
         responseFinished = true;
+        listenGuard?.cancel();
         heartbeat?.cancel();
-        await upstream?.cancel();
-        analysis.release();
+        releaseSlot();
+        unawaited(upstream?.cancel());
         if (!controller.isClosed) await controller.close();
       }
     }
@@ -326,11 +402,20 @@ class AnalysisChatService {
         onCancel: () {
           if (responseFinished) return;
           cancelled = true;
+          listenGuard?.cancel();
           heartbeat?.cancel();
           upstream?.cancel();
           if (finished != null && !finished!.isCompleted) finished!.complete();
           trace.event('cancelled');
         });
+    listenGuard = Timer(listenTimeout, () {
+      if (started) return;
+      cancelled = true;
+      responseFinished = true;
+      releaseSlot();
+      trace.event('abandoned');
+      if (!controller.isClosed) controller.close();
+    });
     return Response.ok(controller.stream, context: {
       'shelf.io.buffer_output': false,
     }, headers: {

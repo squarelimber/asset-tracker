@@ -11,9 +11,12 @@ Middleware rateLimit({
   var lastSweepMs = DateTime.now().millisecondsSinceEpoch;
   return (inner) => (Request req) {
         final forwarded = trustProxy ? req.headers['x-forwarded-for'] : null;
-        final key = forwarded != null && forwarded.isNotEmpty
+        final clientKey = forwarded != null && forwarded.isNotEmpty
             ? forwarded.split(',').first.trim()
             : 'global';
+        // Isolate /health probes into their own bucket so health-check traffic
+        // cannot starve authenticated /api/* requests.
+        final key = req.url.path == 'health' ? 'health:$clientKey' : clientKey;
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         if (nowMs - lastSweepMs > window.inMilliseconds) {
           lastSweepMs = nowMs;

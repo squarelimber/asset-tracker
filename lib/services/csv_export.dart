@@ -11,11 +11,16 @@ class CsvExport {
 
   static String _esc(String v) {
     final s = v.replaceAll('"', '""');
-    // Neutralize spreadsheet formula injection: a leading =/+/-/@ would
-    // execute as a formula when the export opens in Excel. Text fields
-    // only — numeric columns are formatted separately.
-    final guarded =
-        (s.isNotEmpty && '=+-@'.contains(s[0])) ? "'$s" : s;
+    // Neutralize spreadsheet formula injection: a leading =/+/-/@/\t/\r (or
+    // leading whitespace followed by a formula prefix) can execute as a
+    // formula when opened in Excel. Text fields only — numeric columns are
+    // formatted separately.
+    final trimmed = s.trimLeft();
+    final needsGuard =
+        s.isNotEmpty &&
+        ('=+-@\t\r'.contains(s[0]) ||
+            (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0])));
+    final guarded = needsGuard ? "'$s" : s;
     return '"$guarded"';
   }
 
@@ -37,18 +42,24 @@ class CsvExport {
         '账户,名称,类型,代码,数量,成本单价,最新价,币种,买入日期,市值(CNY),成本(CNY),收益(CNY)');
     for (final h in holdings) {
       final type = AssetType.fromStorage(h.assetType);
+      final isLiability = type == AssetType.liability;
       final marketRate = valueRateOfOrNull(h, cnyRates);
       final costRate = costRateOfOrNull(h, cnyRates);
-      final marketValueCny = marketRate == null
-          ? null
-          : (type.isAmountBased ? h.quantity : h.quantity * h.latestPrice) *
-                marketRate;
-      final costCny = costRate == null
-          ? null
-          : (type.isAmountBased
-                    ? effectiveCostOf(h)
-                    : h.quantity * h.costPrice) *
-                costRate;
+      final marketValueCny =
+          marketRate == null ? null : nativeHoldingValueOf(h) * marketRate;
+      final costCny = isLiability
+          ? (marketRate == null ? null : 0.0)
+          : (costRate == null
+                ? null
+                : (type.isAmountBased
+                          ? effectiveCostOf(h)
+                          : h.quantity * h.costPrice) *
+                      costRate);
+      final profitCny = isLiability
+          ? (marketValueCny == null ? null : 0.0)
+          : (marketValueCny == null || costCny == null
+                ? null
+                : marketValueCny - costCny);
       buf.writeln(
         [
           _esc(accountName[h.accountId] ?? ''),
@@ -62,9 +73,7 @@ class CsvExport {
           h.purchaseDate == null ? '' : Formats.date(h.purchaseDate!),
           marketValueCny == null ? '' : _num(marketValueCny),
           costCny == null ? '' : _num(costCny),
-          marketValueCny == null || costCny == null
-              ? ''
-              : _num(marketValueCny - costCny),
+          profitCny == null ? '' : _num(profitCny),
         ].join(','),
       );
     }

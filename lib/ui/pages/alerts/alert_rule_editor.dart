@@ -208,7 +208,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
         summary.totalAssets > 0) {
       for (final holding in holdings) {
         final type = AssetType.fromStorage(holding.assetType);
-        if (type == AssetType.liability) continue;
+        if (type == AssetType.liability || holding.quantity == 0) continue;
         final ccy = holding.currency.toUpperCase();
         if (ccy != 'CNY' && !isFxLinked(holding) && !rates.containsKey(ccy)) {
           largest = null;

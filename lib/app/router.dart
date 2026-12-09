@@ -69,7 +69,8 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: ':id',
                 builder: (context, state) => AccountDetailPage(
-                  accountId: int.parse(state.pathParameters['id']!),
+                  accountId:
+                      int.tryParse(state.pathParameters['id'] ?? '') ?? -1,
                 ),
               ),
             ],

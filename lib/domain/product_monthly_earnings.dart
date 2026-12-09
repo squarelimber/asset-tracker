@@ -122,8 +122,10 @@ class ProductEarningsCalculator {
       final members = entry.value;
       final byDate = <String, (double value, double cost)>{};
       final adjustmentsByDate = <String, double>{};
+      final allDates = <String>{};
       for (final m in members) {
         for (final d in m.days) {
+          allDates.add(d.date);
           if (d.profitAdjustment != 0) {
             adjustmentsByDate[d.date] =
                 (adjustmentsByDate[d.date] ?? 0) + d.profitAdjustment;
@@ -134,7 +136,39 @@ class ProductEarningsCalculator {
               : (cur.$1 + d.value, cur.$2 + d.cost);
         }
       }
-      final dates = byDate.keys.toList()..sort();
+      final dates = allDates.toList()..sort();
+      // When an unpadded member series ends (e.g. a holding exited earlier than
+      // a same-named sibling) or starts mid-series with a non-zero unrealized
+      // balance, keep the merged Δ(value - cost) free of a phantom step caused
+      // solely by that member disappearing or appearing without a baseline.
+      for (final m in members) {
+        if (m.days.length == dates.length) continue;
+        final memberDays = <String, HoldingDay>{
+          for (final d in m.days) d.date: d,
+        };
+        var prevPresent = false;
+        var prevUnrealized = 0.0;
+        for (var i = 0; i < dates.length; i++) {
+          final date = dates[i];
+          final day = memberDays[date];
+          if (day != null) {
+            final unrealized = day.value - day.cost;
+            if (!prevPresent && i > 0 && unrealized != 0) {
+              adjustmentsByDate[date] =
+                  (adjustmentsByDate[date] ?? 0) - unrealized;
+            }
+            prevPresent = true;
+            prevUnrealized = unrealized;
+          } else {
+            if (prevPresent && prevUnrealized != 0) {
+              adjustmentsByDate[date] =
+                  (adjustmentsByDate[date] ?? 0) + prevUnrealized;
+            }
+            prevPresent = false;
+            prevUnrealized = 0.0;
+          }
+        }
+      }
       products.add(ProductEarnings(
         name: entry.key,
         type: members.first.type,

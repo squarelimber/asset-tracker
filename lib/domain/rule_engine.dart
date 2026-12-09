@@ -144,8 +144,12 @@ class AssetRatioEvaluator extends RuleEvaluator {
     // not inflate the equity ratio.
     var equity = 0.0;
     for (final h in ctx.holdings) {
+      final type = AssetType.fromStorage(h.assetType);
+      if (type == AssetType.liability) continue;
       if (effectiveCategoryOf(h) == AssetCategory.equity) {
-        equity += h.quantity * h.latestPrice * valueRateOf(h, ctx.cnyRates);
+        equity +=
+            (type.isAmountBased ? h.quantity : h.quantity * h.latestPrice) *
+            valueRateOf(h, ctx.cnyRates);
       }
     }
     final ratio = equity / total;

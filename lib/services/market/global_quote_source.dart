@@ -83,9 +83,16 @@ class GlobalQuoteDef {
 /// Fetches global quotes from Sina in one batched request.
 /// Field layouts differ per code prefix; see [_parse] for details.
 class GlobalQuoteSource {
-  GlobalQuoteSource({http.Client? client}) : _client = client ?? http.Client();
+  GlobalQuoteSource({http.Client? client})
+      : _client = client ?? http.Client(),
+        _ownsClient = client == null;
 
   final http.Client _client;
+  final bool _ownsClient;
+
+  void close() {
+    if (_ownsClient) _client.close();
+  }
 
   static const _base = 'https://hq.sinajs.cn/list=';
 
@@ -135,20 +142,26 @@ class GlobalQuoteSource {
       return _quote(def, price, price - prev, prev);
     }
     if (code.startsWith('rt_hk')) {
-      // HSI: code, name, price, ?, open, low, prevClose...
+      // Sina rt_hk*: [0]=code, [1]=name, [2]=open, [3]=prevClose,
+      // [4]=high, [5]=low, [6]=latest, [7]=change...
       if (f.length < 7) return null;
-      final price = double.tryParse(f[2]);
-      final prev = double.tryParse(f[6]);
+      final price = double.tryParse(f[6]);
+      final prev = double.tryParse(f[3]);
       if (price == null || price <= 0 || prev == null || prev <= 0) return null;
       return _quote(def, price, price - prev, prev);
     }
     if (code.startsWith('gb_')) {
-      // US: name, price, changePct, time, change, prevClose, open
-      if (f.length < 6) return null;
+      // Sina gb_*: [0]=name, [1]=price, [2]=changePct, [3]=time,
+      // [4]=change, [5]=open, [6]=high...
+      if (f.length < 5) return null;
       final price = double.tryParse(f[1]);
-      final prev = double.tryParse(f[5]);
-      if (price == null || price <= 0 || prev == null || prev <= 0) return null;
-      return _quote(def, price, price - prev, prev);
+      final change = double.tryParse(f[4]);
+      if (price == null || price <= 0 || change == null || !change.isFinite) {
+        return null;
+      }
+      final prev = price - change;
+      if (prev <= 0) return null;
+      return _quote(def, price, change, prev);
     }
     if (code.startsWith('int_')) {
       // Global: name, price, change, changePct

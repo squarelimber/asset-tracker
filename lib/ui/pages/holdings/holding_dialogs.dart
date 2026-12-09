@@ -34,6 +34,11 @@ String _plainNum(double v) => Formats.plainNum(v, decimals: 4);
 /// a plain "open + save" would rewrite a full-precision value (e.g. a unit
 /// cost that divides out to 16 digits) into its rounded display form —
 /// silently changing the number. Untouched fields must round-trip unchanged.
+double? _parseFinite(String text) {
+  final value = double.tryParse(text.trim());
+  return value?.isFinite == true ? value : null;
+}
+
 double? _parseEditable(String text, String prefill, double original) {
   final t = text.trim();
   final value = t == prefill ? original : double.tryParse(t);
@@ -53,8 +58,9 @@ BoxConstraints _dialogConstraints(BuildContext context) {
   return BoxConstraints(maxHeight: available.clamp(240.0, double.infinity));
 }
 
-/// The cost_fx_rate companion value for the edit dialog: the parsed rate
-/// when the currency is foreign, absent otherwise.
+/// The cost_fx_rate value for `holding.copyWith` in the edit dialog: the parsed
+/// rate when the currency is foreign, or `Value(null)` otherwise so clearing
+/// the field or switching back to CNY clears any previously stored rate.
 Value<double?> _editFxRateValue(
   TextEditingController fxRateCtrl,
   TextEditingController currencyCtrl,
@@ -63,14 +69,14 @@ Value<double?> _editFxRateValue(
   String prefill,
 ) {
   final ccy = autoCny ? 'CNY' : currencyCtrl.text.trim().toUpperCase();
-  if (ccy.isEmpty || ccy == 'CNY') return const Value<double?>.absent();
+  if (ccy.isEmpty || ccy == 'CNY') return const Value<double?>(null);
   // Untouched field: keep the exact stored rate (see _parseEditable).
   if (holding.costFxRate?.isFinite == true && fxRateCtrl.text.trim() == prefill) {
     return Value<double?>(holding.costFxRate);
   }
   final fx = double.tryParse(fxRateCtrl.text.trim());
   if (fx != null && fx.isFinite && fx > 0) return Value<double?>(fx);
-  return const Value<double?>.absent();
+  return const Value<double?>(null);
 }
 
 /// Label for a funding-source option: available balance / market value.
@@ -179,9 +185,11 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   );
 
   if (!context.mounted) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final searchSource = ref.read(securitySearchSourceProvider);
   await showDialog<void>(
     context: context,
-    builder: (context) => ValueListenableBuilder<bool>(
+    builder: (dialogContext) => ValueListenableBuilder<bool>(
       valueListenable: saving,
       builder: (context, isSaving, _) => PopScope(
       canPop: !isSaving,
@@ -299,7 +307,10 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
             ValueListenableBuilder<AssetType>(
               valueListenable: assetType,
               builder: (context, type, _) => HoldingIdentityFields(
-                type: type, name: nameCtrl, symbol: symbolCtrl,
+                type: type,
+                name: nameCtrl,
+                symbol: symbolCtrl,
+                source: searchSource,
               ),
             ),
             const SizedBox(height: 12),
@@ -535,6 +546,12 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
               );
               return;
             }
+            if (name.length > 64) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('持仓名称不能超过 64 个字符')),
+              );
+              return;
+            }
             final dao = ref.read(daoProvider);
             var symbol = !isAmount && symbolCtrl.text.trim().isNotEmpty
                 ? symbolCtrl.text.trim()
@@ -676,8 +693,9 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
               saving.value = false;
               return;
             }
-            if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
-              Navigator.pop(context);
+            if (dialogContext.mounted &&
+                ModalRoute.of(dialogContext)?.isCurrent == true) {
+              Navigator.pop(dialogContext);
             }
 
             // Auto-fetch the latest price for holdings that actually have a
@@ -696,8 +714,8 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                       isFxLinked(created));
               if (refreshable) {
                 final quote = await marketService.refreshHolding(created);
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
+                if (messenger?.mounted != true) return;
+                messenger!.showSnackBar(
                   quote != null
                       ? SnackBar(
                           content: Text(
@@ -777,6 +795,7 @@ Future<void> showUpdatePriceDialog(
       await ref.read(daoProvider).updateHoldingPrice(holding.id, price);
     }
   }
+  await Future<void>.delayed(const Duration(milliseconds: 350));
   priceCtrl.dispose();
 }
 
@@ -907,6 +926,7 @@ Future<void> showEditHoldingDialog(
   // Current FX rates for pre-filling the purchase-rate field.
   final fxRates = await ref.read(cnyRatesProvider.future);
   if (!context.mounted) return;
+  final searchSource = ref.read(securitySearchSourceProvider);
   final initialType = AssetType.fromStorage(holding.assetType);
   // A storage name this version does not know (e.g. synced from a newer
   // release): display it and keep it unchanged on save — silently
@@ -916,7 +936,9 @@ Future<void> showEditHoldingDialog(
       !AssetType.values.any((t) => t.storageName == holding.assetType);
   final typeNotifier = ValueNotifier<AssetType>(initialType);
   final accountIdNotifier = ValueNotifier<int>(holding.accountId);
-  final riskLevelNotifier = ValueNotifier<String?>(holding.riskLevel);
+  final validRiskLevel = RiskLevel.fromStorage(holding.riskLevel)?.storageName;
+  final riskLevelNotifier = ValueNotifier<String?>(validRiskLevel);
+  var riskLevelEdited = false;
   // Manual allocation-category override; null = follow the asset type.
   final categoryNotifier = ValueNotifier<AssetCategory?>(
     AssetCategory.fromStorageOrNull(holding.categoryOverride),
@@ -958,6 +980,8 @@ Future<void> showEditHoldingDialog(
   // InvestedProfitField（其内部状态无法从外部改写）。
   String? conversionNotice;
   var conversionCount = 0;
+  var fieldsConverted = false;
+  var currentCostRecorded = holding.costRecorded;
   String? validationError;
 
   void applyTypeSwitch(AssetType next) {
@@ -966,8 +990,42 @@ Future<void> showEditHoldingDialog(
     typeNotifier.value = next;
     if (!cross) return;
     final qty = double.tryParse(quantityCtrl.text.trim());
-    final cost = double.tryParse(costCtrl.text.trim());
-    final price = double.tryParse(priceCtrl.text.trim());
+    if (prev == AssetType.liability && next.isAmountBased) {
+      if (qty == null) {
+        conversionNotice = '类型已切换为「${next.label}」：请填写当前金额';
+        return;
+      }
+      amount.value = qty;
+      investedResult = null;
+      currentCostRecorded = false;
+      costCtrl.text = _plainNum(qty);
+      priceCtrl.text = '1';
+      fieldsConverted = true;
+      conversionCount++;
+      conversionNotice = '类型已切换为「${next.label}」：请核对当前金额与累计投入';
+      return;
+    }
+    if (prev.isAmountBased && next == AssetType.liability) {
+      investedResult = null;
+      currentCostRecorded = true;
+      costCtrl.text = '1';
+      priceCtrl.text = '1';
+      fieldsConverted = true;
+      conversionNotice = '类型已切换为「${next.label}」：请核对当前欠款金额';
+      return;
+    }
+    final double? cost;
+    final double? price;
+    final bool effectiveRecorded;
+    if (prev.isAmountBased) {
+      cost = investedResult ?? qty;
+      price = 1.0;
+      effectiveRecorded = investedResult != null;
+    } else {
+      cost = double.tryParse(costCtrl.text.trim());
+      price = double.tryParse(priceCtrl.text.trim());
+      effectiveRecorded = currentCostRecorded;
+    }
     if (qty == null || cost == null || price == null) {
       conversionNotice = '类型已切换为「${next.label}」：请按新类型的含义填写数量、成本与净值';
       return;
@@ -978,7 +1036,7 @@ Future<void> showEditHoldingDialog(
       quantity: qty,
       costPrice: cost,
       latestPrice: price,
-      costRecorded: holding.costRecorded,
+      costRecorded: effectiveRecorded,
     );
     if (conv == null) {
       conversionNotice =
@@ -986,9 +1044,13 @@ Future<void> showEditHoldingDialog(
       return;
     }
     quantityCtrl.text = _plainNum(conv.quantity);
+    fieldsConverted = true;
     if (next.isAmountBased) {
       // 份额 × 净值 → 余额（市值）、份额 × 单位成本 → 累计投入。
       investedResult = conv.costPrice;
+      costCtrl.text = _plainNum(conv.costPrice);
+      priceCtrl.text = '1';
+      currentCostRecorded = true;
       amount.value = conv.quantity;
       conversionCount++;
       conversionNotice = '已按「${next.label}」口径自动换算：当前金额 ${_plainNum(conv.quantity)}、'
@@ -997,6 +1059,8 @@ Future<void> showEditHoldingDialog(
       // 余额 → 份额（净值 1 时数字不变）、累计投入 ÷ 份额 → 单位成本。
       costCtrl.text = _plainNum(conv.costPrice);
       priceCtrl.text = _plainNum(conv.latestPrice);
+      investedResult = null;
+      currentCostRecorded = true;
       conversionNotice = '已按「${next.label}」口径自动换算：份额 ${_plainNum(conv.quantity)}、'
           '成本单价 ${_plainNum(conv.costPrice)}、净值 ${_plainNum(conv.latestPrice)}（请填写真实净值）';
     }
@@ -1071,7 +1135,7 @@ Future<void> showEditHoldingDialog(
                   ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  initialValue: holding.riskLevel ?? 'auto',
+                  initialValue: validRiskLevel ?? 'auto',
                   decoration: terminalDecoration('风险等级'),
                   items: [
                     const DropdownMenuItem(
@@ -1085,6 +1149,7 @@ Future<void> showEditHoldingDialog(
                       ),
                   ],
                   onChanged: (v) => setState(() {
+                    riskLevelEdited = true;
                     riskLevelNotifier.value = v == 'auto' ? null : v;
                   }),
                 ),
@@ -1122,10 +1187,11 @@ Future<void> showEditHoldingDialog(
                 ],
                 if (!isAmount) ...[
                   const SizedBox(height: 12),
-                  TerminalTextField(
-                    controller: symbolCtrl,
-                    label: '行情代码',
-                    hint: '如 sh600519 / 110022 / AU99.99 / USD',
+                  HoldingSymbolLookupField(
+                    type: type,
+                    symbol: symbolCtrl,
+                    name: nameCtrl,
+                    source: searchSource,
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -1185,11 +1251,16 @@ Future<void> showEditHoldingDialog(
                 // A product code (Y05A9W10006A) is NOT rate-linked: it is an
                 // ordinary foreign-currency holding that converts by FX.
                 ListenableBuilder(
-                  listenable: Listenable.merge([typeNotifier, symbolCtrl]),
+                  listenable: Listenable.merge([
+                    typeNotifier,
+                    symbolCtrl,
+                    currencyCtrl,
+                  ]),
                   builder: (context, _) {
                     final forexLinked =
                         typeNotifier.value == AssetType.bankWealth &&
                             isFxCurrencyCode(symbolCtrl.text);
+                    final ccy = currencyCtrl.text.trim().toUpperCase();
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1202,39 +1273,31 @@ Future<void> showEditHoldingDialog(
                               ? '单价将随汇率自动更新（单价=汇率）；币种为标记，市值=数量×汇率'
                               : '默认人民币 CNY；外币请填 ISO 代码（如 USD），市值将按汇率折算',
                           onChanged: (v) {
-                            final ccy = v.trim().toUpperCase();
-                            final rate = fxRates[ccy];
+                            final nextCcy = v.trim().toUpperCase();
+                            final rate = fxRates[nextCcy];
                             fxRateCtrl.text = (rate == null || rate <= 0)
                                 ? ''
                                 : Formats.plainNum(rate, decimals: 4);
                           },
                         ),
-                        ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: currencyCtrl,
-                          builder: (context, value, _) {
-                            final ccy = value.text.trim().toUpperCase();
-                            if (ccy.isEmpty || ccy == 'CNY') {
-                              return const SizedBox.shrink();
-                            }
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: TerminalTextField(
-                                controller: fxRateCtrl,
-                                label: '买入时汇率（$ccy/CNY）',
-                                hint: (fxRates[ccy] == null || (fxRates[ccy] ?? 0) <= 0)
-                                    ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
-                                    : '默认已填当前汇率，可改为真实买入汇率',
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                  decimal: true,
-                                ),
+                        if (!forexLinked && ccy.isNotEmpty && ccy != 'CNY')
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: TerminalTextField(
+                              controller: fxRateCtrl,
+                              label: '买入时汇率（$ccy/CNY）',
+                              hint: (fxRates[ccy] == null || (fxRates[ccy] ?? 0) <= 0)
+                                  ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
+                                  : '默认已填当前汇率，可改为真实买入汇率',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                decimal: true,
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                          ),
                         if (!forexLinked &&
-                            currencyCtrl.text.trim().toUpperCase() !=
-                                holding.currency) ...[
+                            ccy.isNotEmpty &&
+                            ccy != holding.currency.toUpperCase()) ...[
                           const SizedBox(height: 8),
                           Text(
                             '⚠️ 仅切换币种标签：数量 / 成本单价 / 最新净值不会自动换算，'
@@ -1263,17 +1326,32 @@ Future<void> showEditHoldingDialog(
             ),
             FilledButton(
               onPressed: () {
-                final balance = _parseEditable(quantityCtrl.text, quantityText, holding.quantity);
-                final cost = _parseEditable(costCtrl.text, costText, holding.costPrice);
-                final price = _parseEditable(priceCtrl.text, priceText, holding.latestPrice);
+                if (nameCtrl.text.trim().length > 64) {
+                  setState(() => validationError = '持仓名称不能超过 64 个字符');
+                  return;
+                }
+                final balance = fieldsConverted
+                    ? _parseFinite(quantityCtrl.text)
+                    : _parseEditable(quantityCtrl.text, quantityText, holding.quantity);
+                final cost = fieldsConverted
+                    ? _parseFinite(costCtrl.text)
+                    : _parseEditable(costCtrl.text, costText, holding.costPrice);
+                final price = fieldsConverted
+                    ? _parseFinite(priceCtrl.text)
+                    : _parseEditable(priceCtrl.text, priceText, holding.latestPrice);
                 if (balance == null || (!isAmount && (cost == null || price == null))) {
                   setState(() => validationError = isAmount ? '请填写有效金额' : '请填写有效的数量、成本单价和最新单价');
                   return;
                 }
-                final fxText = fxRateCtrl.text.trim();
-                final fx = double.tryParse(fxText);
+                final fxInput = fxRateCtrl.text.trim();
+                final fx = double.tryParse(fxInput);
                 final currency = currencyCtrl.text.trim().toUpperCase();
-                if (currency.isNotEmpty && currency != 'CNY' && fxText.isNotEmpty &&
+                final forexLinked =
+                    type == AssetType.bankWealth && isFxCurrencyCode(symbolCtrl.text);
+                if (!forexLinked &&
+                    currency.isNotEmpty &&
+                    currency != 'CNY' &&
+                    fxInput.isNotEmpty &&
                     (fx == null || !fx.isFinite || fx <= 0)) {
                   setState(() => validationError = '请填写有效的正数汇率');
                   return;
@@ -1298,10 +1376,16 @@ Future<void> showEditHoldingDialog(
     // semantics must be re-derived — force a full rebuild instead of the
     // usual light window.
     final crossAmountSwitch = initialType.isAmountBased != type.isAmountBased;
-    final qty = _parseEditable(quantityCtrl.text, quantityText, holding.quantity);
+    final qty = fieldsConverted
+        ? _parseFinite(quantityCtrl.text)
+        : _parseEditable(quantityCtrl.text, quantityText, holding.quantity);
     if (qty == null) return;
-    final cost = _parseEditable(costCtrl.text, costText, holding.costPrice);
-    final price = _parseEditable(priceCtrl.text, priceText, holding.latestPrice);
+    final cost = fieldsConverted
+        ? _parseFinite(costCtrl.text)
+        : _parseEditable(costCtrl.text, costText, holding.costPrice);
+    final price = fieldsConverted
+        ? _parseFinite(priceCtrl.text)
+        : _parseEditable(priceCtrl.text, priceText, holding.latestPrice);
     if (!isAmount && (cost == null || price == null)) return;
     var symbol = symbolCtrl.text.trim();
     // Normalize bare 6-digit A-share/ETF codes (5/6 -> sh, 0/1/3 -> sz),
@@ -1376,9 +1460,7 @@ Future<void> showEditHoldingDialog(
           : (cost != null || holding.costRecorded),
       latestPrice: isAmount ? 1 : (price ?? holding.latestPrice),
       purchaseDate: Value(purchaseDate.value),
-      riskLevel: riskLevelNotifier.value == null
-          ? const Value.absent()
-          : Value(riskLevelNotifier.value),
+      riskLevel: Value(riskLevelEdited ? riskLevelNotifier.value : holding.riskLevel),
       // Only keep an override that actually differs from the type's natural
       // category; an unknown stored type keeps whatever it already had.
       categoryOverride: unknownType
@@ -1386,45 +1468,68 @@ Future<void> showEditHoldingDialog(
           : (type == AssetType.liability ||
                   categoryNotifier.value == null ||
                   categoryNotifier.value == type.category)
-              ? const Value.absent()
+              ? const Value(null)
               : Value(categoryNotifier.value!.storageName),
       // An unknown stored type keeps its original symbol regardless of the
       // fallback display form.
       symbol: unknownType
           ? Value(holding.symbol)
           : !isAmount
-              ? (symbol.isEmpty ? const Value.absent() : Value(symbol))
-              : const Value.absent(),
+              ? (symbol.isEmpty ? const Value(null) : Value(symbol))
+              : const Value(null),
       currency: currencyCtrl.text.trim().toUpperCase().isEmpty
           ? holding.currency
           : currencyCtrl.text.trim().toUpperCase(),
       costFxRate:
           _editFxRateValue(fxRateCtrl, currencyCtrl, autoCny, holding, fxText),
-      note: noteCtrl.text.trim().isEmpty ? const Value.absent() : Value(noteCtrl.text.trim()),
+      note: noteCtrl.text.trim().isEmpty
+          ? const Value(null)
+          : Value(noteCtrl.text.trim()),
     );
     final dao = ref.read(daoProvider);
-    await dao.transaction(() async {
-      final current = await dao.getHolding(holding.id);
-      if (current == null) return;
-      await dao.updateHolding(updated.copyWith(manualNavHistory: Value(current.manualNavHistory)));
-      if (hasManualNav(updated) && priceCtrl.text.trim() != priceText &&
-          updated.latestPrice.isFinite && updated.latestPrice > 0) {
-        final now = DateTime.now();
-        await dao.recordManualNav(holding.id, now, updated.latestPrice, now: now);
-      }
-    });
-    ref.read(daoProvider).setSetting(historySyncDirtyKey, historyDirtySet);
-    if (crossAmountSwitch) {
-      // The semantics of quantity/costPrice changed for every historical
-      // day; the next backfill must rebuild the whole window. Needs network
-      // (history prices), so a later failed run keeps the marker and retries.
-      await ref.read(daoProvider).setSetting(historyFullRebuildKey, '1');
+    var saved = false;
+    try {
+      await dao.transaction(() async {
+        final current = await dao.getHolding(holding.id);
+        if (current == null) return;
+        await dao.updateHolding(
+          updated.copyWith(manualNavHistory: Value(current.manualNavHistory)),
+        );
+        if (hasManualNav(updated) &&
+            priceCtrl.text.trim() != priceText &&
+            updated.latestPrice.isFinite &&
+            updated.latestPrice > 0) {
+          final now = DateTime.now();
+          await dao.recordManualNav(
+            holding.id,
+            now,
+            updated.latestPrice,
+            now: now,
+          );
+        }
+      });
+      saved = true;
+    } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('持仓类型已变更：打开总览时将联网重算全部历史净值，请在网络正常时执行'),
-          ),
+          const SnackBar(content: Text('保存持仓失败，请重试')),
         );
+      }
+    }
+    if (saved) {
+      await dao.setSetting(historySyncDirtyKey, historyDirtySet);
+      if (crossAmountSwitch) {
+        // The semantics of quantity/costPrice changed for every historical
+        // day; the next backfill must rebuild the whole window. Needs network
+        // (history prices), so a later failed run keeps the marker and retries.
+        await dao.setSetting(historyFullRebuildKey, '1');
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('持仓类型已变更：打开总览时将联网重算全部历史净值，请在网络正常时执行'),
+            ),
+          );
+        }
       }
     }
   }

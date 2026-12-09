@@ -5,7 +5,7 @@ import 'package:asset_tracker/app/theme.dart';
 import 'package:asset_tracker/core/ui_prefs.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
-import 'package:asset_tracker/ui/components/app_bar_actions.dart';
+import 'package:asset_tracker/ui/components/overview_app_bar_actions.dart';
 import 'package:asset_tracker/ui/components/delta_text.dart';
 import 'package:asset_tracker/ui/components/terminal_card.dart';
 import 'package:asset_tracker/ui/pages/settings/settings_page.dart';
@@ -218,7 +218,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.dark(),
-          home: const TerminalAppBarActions(),
+          home: const OverviewAppBarActions(),
         ),
       ),
     );

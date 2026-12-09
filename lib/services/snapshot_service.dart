@@ -12,6 +12,7 @@ import '../domain/holding_cost.dart';
 import '../domain/holding_valuation.dart';
 import '../domain/legacy_transfer_principal.dart';
 import '../domain/product_monthly_earnings.dart' show HoldingReplay;
+import '../domain/transaction_identity.dart';
 import 'market/market_service.dart';
 
 /// Records one net-worth snapshot per day (per currency).
@@ -59,12 +60,26 @@ class SnapshotService {
     // Convert non-CNY holdings with current FX rates so today's snapshot
     // matches the dashboard figures. Rate-linked 银行理财 (symbol = a
     // currency code) already embed the conversion in `latestPrice`, so they
-    // need no rate and must not be reported as missing one.
-    final currencies = holdings
-        .where((h) => h.currency != 'CNY' && !isFxLinked(h))
-        .map((h) => h.currency)
-        .toSet()
-        .toList();
+    // need no rate and must not be reported as missing one. Closed foreign
+    // holdings with zero quantity and zero cost (and no external sales) also
+    // need no rate and must not block today's snapshot.
+    final holdingsById = {for (final h in holdings) h.id: h};
+    final currencies = <String>{
+      for (final h in holdings)
+        if (h.currency.toUpperCase() != 'CNY' && !isFxLinked(h))
+          if (h.quantity != 0 ||
+              (h.assetType != 'liability' &&
+                  (AssetType.fromStorage(h.assetType).isAmountBased
+                      ? effectiveCostOf(h) != 0
+                      : h.quantity * h.costPrice != 0)))
+            h.currency.toUpperCase(),
+      for (final t in transactions)
+        if (isExternalSale(t))
+          if (holdingsById[t.holdingId] case final h? when !isFxLinked(h)) ...[
+            if (t.currency.toUpperCase() != 'CNY') t.currency.toUpperCase(),
+            if (h.currency.toUpperCase() != 'CNY') h.currency.toUpperCase(),
+          ],
+    }.toList();
     final rates = _market == null
         ? const <String, double>{}
         : await _market.loadCnyRates(currencies);
@@ -117,11 +132,7 @@ class SnapshotService {
           holdingId: h.id,
           name: h.name,
           type: AssetType.fromStorage(h.assetType),
-          value:
-              (AssetType.fromStorage(h.assetType).isAmountBased
-                  ? h.quantity
-                  : h.quantity * h.latestPrice) *
-              valueRateOf(h, rates),
+          value: nativeHoldingValueOf(h) * valueRateOf(h, rates),
           cost: h.assetType == 'liability'
               ? 0
               : (AssetType.fromStorage(h.assetType).isAmountBased

@@ -20,6 +20,7 @@ class TencentHistorySource extends HistoryDataSource {
         super(MarketSource.sina);
 
   final http.Client _client;
+  final Map<String, String> _resolvedUsSymbols = {};
 
   /// Full endpoint URLs, tried in order. The path differs between the
   /// `proxy.finance.qq.com` gateway (`/ifzqgtimg/appstock/app/newfqkline/get`)
@@ -55,25 +56,84 @@ class TencentHistorySource extends HistoryDataSource {
   /// Max rows per request accepted by the endpoint.
   static const _maxRows = 800;
 
+  /// Calendar days per chunk (strictly below [_maxRows] even for 7-day feeds).
+  static const _windowDays = 750;
+
   @override
   Future<DailyPriceHistory> fetch(String symbol, DateTime from, DateTime to) async {
     final result = <String, double>{};
-    final fromKey = _key(from);
-    final toKey = _key(to);
+    final start = DateTime(from.year, from.month, from.day);
+    final end = DateTime(to.year, to.month, to.day);
+    if (start.isAfter(end)) return result;
+    final fromKey = _key(start);
+    final toKey = _key(end);
     try {
-      final days = to.difference(from).inDays + 20;
-      if (days <= _maxRows) {
-        _collect(await _request(symbol, from, to, days), result, fromKey, toKey);
-      } else {
-        // Split into two windows so each request stays under the row cap.
-        final mid = to.subtract(Duration(days: days ~/ 2));
-        _collect(await _request(symbol, mid, to, _maxRows), result, fromKey, toKey);
-        _collect(await _request(symbol, from, mid, _maxRows), result, fromKey, toKey);
+      final resolvedSymbol = await _resolveHistorySymbol(symbol);
+      if (resolvedSymbol == null) return result;
+      var chunkStart = start;
+      while (!chunkStart.isAfter(end)) {
+        final nextEnd = DateTime(
+          chunkStart.year,
+          chunkStart.month,
+          chunkStart.day + _windowDays - 1,
+        );
+        final chunkEnd = nextEnd.isAfter(end) ? end : nextEnd;
+        final calendarDays = DateTime.utc(chunkEnd.year, chunkEnd.month, chunkEnd.day)
+            .difference(DateTime.utc(chunkStart.year, chunkStart.month, chunkStart.day))
+            .inDays;
+        final count = (calendarDays + 20).clamp(1, _maxRows);
+        _collect(
+          await _request(resolvedSymbol, chunkStart, chunkEnd, count),
+          result,
+          fromKey,
+          toKey,
+        );
+        chunkStart = DateTime(chunkEnd.year, chunkEnd.month, chunkEnd.day + 1);
       }
     } catch (_) {
       // Return what we have.
     }
     return result;
+  }
+
+  /// Tencent's US historical endpoint requires an exchange suffix (e.g.
+  /// `usAAPL.OQ`), even when the quote endpoint accepts bare `usAAPL`.
+  Future<String?> _resolveHistorySymbol(String symbol) async {
+    if (!symbol.startsWith('us')) return symbol;
+    final ticker = symbol.substring(2);
+    if (RegExp(
+      r'\.(?:OQ|N|AM|PK|OB|PS)$',
+      caseSensitive: false,
+    ).hasMatch(ticker)) {
+      return symbol;
+    }
+    final cached = _resolvedUsSymbols[symbol];
+    if (cached != null) return cached;
+    try {
+      final response = await _client
+          .get(Uri.https('qt.gtimg.cn', '/q=$symbol'))
+          .timeout(marketHttpTimeout);
+      if (response.statusCode != 200) return null;
+      final text = latin1.decode(response.bodyBytes, allowInvalid: true);
+      final match = RegExp(
+        'v_${RegExp.escape(symbol)}="([^"]*)"',
+      ).firstMatch(text);
+      if (match == null) return null;
+      final fields = match.group(1)!.split('~');
+      if (fields.length < 3) return null;
+      final resolved = fields[2].trim().toUpperCase();
+      final prefix = '${ticker.toUpperCase()}.';
+      if (!resolved.startsWith(prefix) ||
+          !RegExp(r'^[A-Z0-9.\-]+$').hasMatch(resolved) ||
+          resolved.length <= prefix.length) {
+        return null;
+      }
+      final full = 'us$resolved';
+      _resolvedUsSymbols[symbol] = full;
+      return full;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Rows for [symbol] in [from]..[to]. The endpoints are tried in order, but

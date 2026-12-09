@@ -115,7 +115,11 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     }
   }
 
-  Future<void> _generate(AnalysisSnapshot snapshot, bool useTargets) async {
+  String _targetPlan(AnalysisSnapshot snapshot) => jsonEncode([
+    for (final r in snapshot.rows) [r['id'], r['target']],
+  ]);
+
+  Future<void> _generate(bool useTargets) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -129,6 +133,21 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
       final error = validateAnalysisConnection(connection);
       if (error != null) {
         throw const AnalysisFailure('请先在「AI 分析设置」填写有效的服务地址和访问令牌。');
+      }
+      final AnalysisSnapshot snapshot;
+      try {
+        snapshot = await ref.read(prepareInvestmentSnapshotProvider)(_query);
+      } catch (_) {
+        throw const AnalysisFailure('读取组合数据或计算分析指标失败，请重试。');
+      }
+      if (!mounted) return;
+      if (!snapshot.hasAssets) {
+        throw const AnalysisFailure('当前分析范围内没有可估值的资产。');
+      }
+      if (useTargets &&
+          (snapshot.missingFx || _targetPlan(snapshot) != _confirmedPlan)) {
+        setState(() => _confirmedPlan = null);
+        throw const AnalysisFailure('目标配置或估值已变化，请重新确认本次目标配置。');
       }
       final endpoint = Uri.parse(connection.url);
       final agree = await showDialog<bool>(
@@ -279,11 +298,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     final accounts = ref.watch(accountsProvider).valueOrNull ?? [];
     final validAccount =
         _query.account == null || accounts.any((a) => a.id == _query.account);
-    final plan = snapshot == null
-        ? ''
-        : jsonEncode([
-            for (final r in snapshot.rows) [r['id'], r['target']],
-          ]);
+    final plan = snapshot == null ? '' : _targetPlan(snapshot);
     final useTargets =
         snapshot != null && !snapshot.missingFx && _confirmedPlan == plan;
     return Column(
@@ -422,7 +437,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
                   snapshot == null ||
                   !snapshot.hasAssets
               ? null
-              : () => _generate(snapshot, useTargets),
+              : () => _generate(useTargets),
           icon: const Icon(Icons.auto_awesome_outlined),
           label: Text(_busy ? '正在生成…' : '生成投资报告'),
         ),
@@ -435,7 +450,11 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     );
   }
 
-  List<Widget> _fullReport(AnalysisReport report, AnalysisSnapshot? current) {
+  List<Widget> _fullReport(
+    WidgetRef ref,
+    AnalysisReport report,
+    AnalysisSnapshot? current,
+  ) {
     if (report.json['version'] != 2) {
       return [
         const Text('上次保存的是简版分析，可以按新的分析条件重新生成完整报告。'),
@@ -452,7 +471,6 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
       for (final n in news) n['id']: '${n['title']} · ${n['source']}',
     };
     final sections = (report.json['sections'] as List).cast<AnalysisJson>();
-    final stale = current != null && report.fingerprint != current.fingerprint;
     final account = ref
         .watch(accountsProvider)
         .valueOrNull
@@ -468,7 +486,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
       Text(
         '报价截至 ${report.json['quoteDate'] ?? '日期待核实'} · 资讯检查于 ${Formats.dateTime(DateTime.parse(report.json['newsAt']).toLocal())}',
       ),
-      if (stale) const Text('持仓、分析条件或估值已变化，以下为上次快照。'),
+      const Text('以下为上次分析快照，重新生成可使用最新数据。'),
       for (final warning in report.json['warnings']) Text(warning),
       ExpansionTile(
         tilePadding: EdgeInsets.zero,
@@ -610,10 +628,12 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
   @override
   Widget build(BuildContext context) {
     final saved = ref.watch(savedAnalysisProvider);
-    final chat = ref.watch(savedConversationProvider).valueOrNull;
+    final savedChat = ref.watch(savedConversationProvider);
+    final chat = savedChat.valueOrNull;
     final report = saved.valueOrNull;
-    final snapshot = _profileLoaded
-        ? ref.watch(investmentSnapshotProvider(_query))
+    final showForm = _showForm || (chat == null && !savedChat.isLoading);
+    final snapshot = _profileLoaded && showForm
+        ? ref.watch(analysisPreviewProvider(_query.account))
         : const AsyncValue<AnalysisSnapshot>.loading();
     return Scaffold(
       appBar: AppBar(
@@ -669,15 +689,15 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
         ],
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (saved.hasError) const Text('读取本机报告失败，请稍后重试。'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: CustomScrollView(
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 16)),
+              if (saved.hasError)
+                const SliverToBoxAdapter(child: Text('读取本机报告失败，请稍后重试。')),
               InvestmentConversation(
                 key: _conversation,
-                current: snapshot.valueOrNull,
                 onNew: () {
                   setState(() => _showForm = true);
                   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -697,26 +717,49 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
                   if (mounted) setState(() => _stage = value);
                 },
               ),
-              if (chat == null || _showForm) ...[
-                if (snapshot.isLoading) const LinearProgressIndicator(),
-                if (snapshot.hasError)
-                  TextButton(
-                    onPressed: () =>
-                        ref.invalidate(investmentSnapshotProvider(_query)),
-                    child: const Text('读取组合失败，重试'),
-                  ),
-                Container(key: _formAnchor, child: _form(snapshot.valueOrNull)),
-              ],
-              if (report != null)
-                ExpansionTile(
-                  title: const Text('查看已保存报告'),
-                  children: _fullReport(report, snapshot.valueOrNull),
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (report != null)
+                      ExpansionTile(
+                        title: const Text('查看已保存报告'),
+                        children: [
+                          Consumer(
+                            builder: (context, ref, _) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: _fullReport(
+                                ref,
+                                report,
+                                snapshot.valueOrNull,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (showForm) ...[
+                      if (snapshot.isLoading) const LinearProgressIndicator(),
+                      if (snapshot.hasError)
+                        TextButton(
+                          onPressed: () => ref.invalidate(
+                            analysisPreviewProvider(_query.account),
+                          ),
+                          child: const Text('读取组合失败，重试'),
+                        ),
+                      Container(
+                        key: _formAnchor,
+                        child: _form(snapshot.valueOrNull),
+                      ),
+                    ],
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(_error!),
+                      ),
+                    const SizedBox(height: 16),
+                  ],
                 ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(_error!),
-                ),
+              ),
             ],
           ),
         ),

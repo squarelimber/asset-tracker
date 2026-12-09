@@ -12,6 +12,7 @@ import '../domain/earnings_breakdown.dart';
 import '../domain/external_sale_gains.dart';
 import '../domain/holding_valuation.dart';
 import '../domain/holding_details.dart';
+import '../domain/holding_trade_cost.dart';
 import '../domain/product_monthly_earnings.dart';
 import '../domain/transaction_service.dart';
 import '../domain/transaction_identity.dart';
@@ -19,6 +20,7 @@ import '../services/alert_notification_service.dart';
 import '../services/history_backfill_service.dart';
 import '../services/notification_service.dart';
 import '../services/market/market_service.dart';
+import '../services/market/security_search_source.dart';
 import '../services/market/trading_calendar_service.dart';
 import '../core/market_session.dart';
 import '../services/product_earnings_service.dart';
@@ -131,6 +133,13 @@ final marketServiceProvider = Provider<MarketService>(
   (ref) => MarketService(ref.watch(daoProvider)),
 );
 
+/// Security catalog / name lookup source (shared by add/edit holding dialogs).
+final securitySearchSourceProvider = Provider<SecuritySearchSource>((ref) {
+  final source = SecuritySearchSource();
+  ref.onDispose(source.close);
+  return source;
+});
+
 /// A-share trading-day calendar fetched from Eastmoney and installed into
 /// the session helpers ([setLiveTradingDays]) so A-share session/holiday
 /// decisions use the authoritative calendar (including 调休). Reads the
@@ -141,16 +150,19 @@ final marketServiceProvider = Provider<MarketService>(
 /// cannot mark today's still-unpublished session as 休市.
 final tradingCalendarProvider = FutureProvider<void>((ref) async {
   final calendar = TradingCalendarService(ref.watch(daoProvider));
-  final now = DateTime.now();
-  // Ensure this year's calendar is fetched/cached.
-  await calendar.isTradingDay(now);
-  // December rollover: pull next year now so it is ready on Jan 1.
-  if (now.month == 12) {
-    await calendar.isTradingDay(DateTime(now.year + 1, 1, 1));
+  try {
+    final now = DateTime.now();
+    // Ensure this year's calendar is fetched/cached.
+    await calendar.isTradingDay(now);
+    // December rollover: pull next year now so it is ready on Jan 1.
+    if (now.month == 12) {
+      await calendar.isTradingDay(DateTime(now.year + 1, 1, 1));
+    }
+    final all = await calendar.allTradingDays();
+    setLiveTradingDays(all.isEmpty ? null : all);
+  } finally {
+    calendar.close();
   }
-  final all = await calendar.allTradingDays();
-  setLiveTradingDays(all.isEmpty ? null : all);
-  return;
 });
 
 /// Local notification wrapper. Shared singleton (see notification_service.dart):
@@ -410,6 +422,16 @@ final holdingsProvider = StreamProvider<List<HoldingRow>>(
 final holdingsByAccountProvider = StreamProvider.family<List<HoldingRow>, int>(
   (ref, accountId) => ref.watch(daoProvider).watchHoldingsByAccount(accountId),
 );
+
+/// Single-product trade unit cost per holding id, computed from each holding's
+/// own buy trade amounts rather than portfolio-conserved funding transfers.
+final holdingTradeCostPricesProvider = Provider<Map<int, double>>((ref) {
+  final holdings =
+      ref.watch(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
+  final transactions =
+      ref.watch(transactionsProvider).valueOrNull ?? const <TransactionRow>[];
+  return tradeCostPricesByHolding(holdings, transactions);
+});
 
 // ---------------------------------------------------------------------------
 // Price cache (today's change for each holding's quote)

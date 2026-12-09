@@ -15,7 +15,6 @@ import '../../../domain/closed_holding.dart';
 import '../../../domain/holding_category.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../domain/trade_stats.dart';
-import '../../components/app_bar_actions.dart';
 import '../../components/data_row.dart';
 import '../../components/delta_text.dart';
 import '../../components/empty_state.dart';
@@ -69,15 +68,13 @@ enum HoldingFilter {
   final String label;
 }
 
-double _holdingMarketValue(HoldingRow h) {
-  final type = AssetType.fromStorage(h.assetType);
-  return type.isAmountBased ? h.quantity : h.quantity * h.latestPrice;
-}
+double _holdingMarketValue(HoldingRow h) => nativeHoldingValueOf(h);
 
 /// Total cost in the holding's own currency (same basis as market value).
-double _holdingCost(HoldingRow h) {
+double _holdingCost(HoldingRow h, Map<int, double> tradeCosts) {
   final type = AssetType.fromStorage(h.assetType);
-  return type.isAmountBased ? effectiveCostOf(h) : h.quantity * h.costPrice;
+  if (type.isAmountBased) return effectiveCostOf(h);
+  return h.quantity * (tradeCosts[h.id] ?? h.costPrice);
 }
 
 /// Today's profit in the quote currency, adjusted for intraday trades.
@@ -186,8 +183,7 @@ double assetTotalOf(List<HoldingRow> holdings, Map<String, double> rates) {
     if (type == AssetType.liability) return sum;
     final rate = valueRateOfOrNull(h, rates);
     if (rate == null) return sum;
-    return sum +
-        (type.isAmountBased ? h.quantity : h.quantity * h.latestPrice) * rate;
+    return sum + nativeHoldingValueOf(h) * rate;
   });
 }
 
@@ -197,7 +193,7 @@ double liabilityTotalOf(List<HoldingRow> holdings, Map<String, double> rates) {
     if (AssetType.fromStorage(h.assetType) != AssetType.liability) return sum;
     final rate = valueRateOfOrNull(h, rates);
     if (rate == null) return sum;
-    return sum + h.quantity * rate;
+    return sum + nativeHoldingValueOf(h) * rate;
   });
 }
 
@@ -317,8 +313,9 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
       return descending ? b.compareTo(a) : a.compareTo(b);
     }
 
+    final tradeCosts = ref.watch(holdingTradeCostPricesProvider);
     double? profit(HoldingRow h) {
-      var value = _holdingMarketValue(h) - _holdingCost(h);
+      var value = _holdingMarketValue(h) - _holdingCost(h, tradeCosts);
       if (isHoldingClosed(h) &&
           AssetType.fromStorage(h.assetType) != AssetType.liability) {
         final txns =
@@ -327,7 +324,7 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
         final amountBased = AssetType.fromStorage(h.assetType).isAmountBased;
         value =
             TradeStatsCalculator.realizedProfitByHolding(txns, {
-              h.id: h.costPrice,
+              h.id: tradeCosts[h.id] ?? h.costPrice,
             }, amountBasedHoldingIds: amountBased ? {h.id} : const {})[h.id] ??
             0;
       }
@@ -385,10 +382,10 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
           (a, b) => compareValues(
             AssetType.fromStorage(a.assetType).isAmountBased
                 ? null
-                : a.costPrice,
+                : (tradeCosts[a.id] ?? a.costPrice),
             AssetType.fromStorage(b.assetType).isAmountBased
                 ? null
-                : b.costPrice,
+                : (tradeCosts[b.id] ?? b.costPrice),
             descending: true,
           ),
         );
@@ -397,10 +394,10 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
           (a, b) => compareValues(
             AssetType.fromStorage(a.assetType).isAmountBased
                 ? null
-                : a.costPrice,
+                : (tradeCosts[a.id] ?? a.costPrice),
             AssetType.fromStorage(b.assetType).isAmountBased
                 ? null
-                : b.costPrice,
+                : (tradeCosts[b.id] ?? b.costPrice),
             descending: false,
           ),
         );
@@ -466,7 +463,6 @@ class _HoldingsPageState extends ConsumerState<HoldingsPage> {
         appBar: AppBar(
           title: const Text('持仓'),
           actions: [
-            const TerminalAppBarActions(),
             if (desktop)
               TextButton.icon(
                 onPressed: onRefresh,

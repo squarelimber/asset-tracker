@@ -298,10 +298,15 @@ class AssetDao {
   /// loser holding's flows to the surviving holding (same flow ids, new
   /// holding refs), so cascading here would tombstone those flows and the
   /// upsert guard would drop their re-insertion — losing the history.
-  Future<void> deleteHoldingRowOnly(int id) async {
+  Future<void> deleteHoldingRowOnly(
+    int id, {
+    bool writeTombstone = true,
+  }) async {
     return _db.transaction(() async {
       await (_db.delete(_db.holdings)..where((t) => t.id.equals(id))).go();
-      await upsertTombstone('holdings', '$id');
+      if (writeTombstone) {
+        await upsertTombstone('holdings', '$id');
+      }
     });
   }
 

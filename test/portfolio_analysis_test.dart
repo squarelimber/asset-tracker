@@ -6,6 +6,7 @@ import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/portfolio_analysis.dart';
 import 'package:asset_tracker/services/backup_service.dart';
+import 'package:asset_tracker/services/analysis_conversation_service.dart';
 import 'package:asset_tracker/services/portfolio_analysis_service.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_analysis_page.dart';
 import 'package:drift/drift.dart' show Value;
@@ -13,6 +14,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -102,6 +104,126 @@ void main() {
       expect(jsonEncode(partial.payload(true)), isNot(contains('target')));
     },
   );
+  test('on-demand worker prepares a scoped snapshot from local rows', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final dao = AssetDao(db);
+    final account = await dao.createAccount(
+      AccountsCompanion.insert(name: 'test', type: 'general'),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: account,
+        name: 'cash',
+        assetType: 'cash',
+        quantity: const Value(100),
+        latestPrice: const Value(1),
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [databaseProvider.overrideWithValue(db)],
+    );
+    addTearDown(container.dispose);
+    final snapshot = await container.read(prepareInvestmentSnapshotProvider)((
+      account: account,
+      months: 3,
+      purpose: 'income',
+      years: 3,
+      cashNeed: 10,
+      loss: 20,
+    ));
+    expect(snapshot.hasAssets, true);
+    expect(snapshot.reportContext['localAccountId'], account);
+    expect(snapshot.reportContext['periodMonths'], 3);
+    expect(snapshot.reportContext['facts'], isNotEmpty);
+  });
+
+  testWidgets(
+    'opening a saved chat renders visible messages without preparing a report',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      await dao.setSetting(analysisServerUrlKey, 'https://analysis.example');
+      await dao.setSetting(analysisServerTokenKey, 'test-token');
+      final chat = AnalysisConversation({
+        'createdAt': now.toIso8601String(),
+        'warnings': [],
+        'snapshot': {'metrics': []},
+        'newsContext': {'news': [], 'newsStatus': ''},
+        'messages': <Map<String, dynamic>>[
+          for (var i = 0; i < 20; i++) ...[
+            {'role': 'user', 'content': '问题 $i'},
+            {
+              'role': 'assistant',
+              'content': List.filled(12, '回答 $i').join('\n\n'),
+            },
+          ],
+        ],
+      });
+      final snapshot = AnalysisSnapshot(
+        [],
+        [],
+        [],
+        null,
+        'prepared',
+        true,
+        false,
+      );
+      var previews = 0;
+      var preparations = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            savedConversationProvider.overrideWith((ref) => Stream.value(chat)),
+            analysisPreviewProvider.overrideWith((ref, account) async {
+              previews++;
+              return snapshot;
+            }),
+            prepareInvestmentSnapshotProvider.overrideWithValue((query) async {
+              preparations++;
+              return snapshot;
+            }),
+          ],
+          child: const MaterialApp(home: PortfolioAnalysisPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(previews, 0);
+      expect(preparations, 0);
+      expect(
+        find.byType(MarkdownBody).evaluate().length,
+        inInclusiveRange(1, 5),
+      );
+      expect(find.text('问题 19'), findsNothing);
+      await tester.tap(find.text('重新分析'));
+      await tester.pumpAndSettle();
+      expect(previews, 1);
+      expect(preparations, 0);
+      final consent = find.text('已确认以上资金需求和风险偏好');
+      await tester.ensureVisible(consent);
+      await tester.pumpAndSettle();
+      await tester.tap(consent);
+      await tester.pumpAndSettle();
+      final generate = find.text('生成投资报告');
+      await tester.ensureVisible(generate);
+      await tester.pumpAndSettle();
+      await tester.tap(generate);
+      for (var i = 0; i < 20 && find.text('生成本次分析？').evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(preparations, 1);
+      expect(find.text('生成本次分析？'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(preparations, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    },
+  );
+
   testWidgets(
     'offline report opens with source context and flags changed holdings',
     (tester) async {
@@ -132,7 +254,7 @@ void main() {
         ProviderScope(
           overrides: [
             databaseProvider.overrideWithValue(db),
-            investmentSnapshotProvider.overrideWith(
+            analysisPreviewProvider.overrideWith(
               (ref, query) async => snapshot,
             ),
             savedAnalysisProvider.overrideWith((ref) => Stream.value(report)),
@@ -142,15 +264,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('查看已保存报告'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('查看已保存报告'));
       await tester.pumpAndSettle();
       expect(find.text('继续观察现金占比。'), findsOneWidget);
       expect(find.textContaining('上次快照'), findsOneWidget);
       final confirm = find.text('已确认以上资金需求和风险偏好');
       await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
       await tester.tap(confirm);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('生成投资报告'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('生成投资报告'));
       await tester.pumpAndSettle();
       expect(find.textContaining('请先在「AI 分析设置」'), findsOneWidget);
