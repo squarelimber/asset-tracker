@@ -5,10 +5,13 @@ import '../core/formats.dart';
 import '../core/history_sync.dart';
 import '../data/asset_dao.dart';
 import '../data/database.dart';
+import 'balance_calibration.dart';
 import 'holding_cost.dart';
 import 'holding_valuation.dart';
 import 'legacy_transfer_principal.dart';
 import 'transaction_identity.dart';
+
+export 'balance_calibration.dart';
 
 part 'transaction_correction.dart';
 part 'transaction_merge.dart';
@@ -680,8 +683,139 @@ class TransactionService {
         await _applyConsume(holdingId, amount);
       case TransactionType.split:
         await _applySplit(holdingId, amount);
+      case TransactionType.calibration:
+        throw ArgumentError('请使用 calibrateBalances 进行余额校准');
     }
     return 0;
+  }
+
+  /// Solution A batch balance calibration ("对账模式").
+  ///
+  /// Reconciles one or more cash/deposit/liquid-wealth/liability holdings to
+  /// their observed actual balances in a single atomic transaction:
+  /// - **Operating accounts** (bank card, Alipay/WeChat cash, credit cards):
+  ///   moves balance and principal together (`costMoved = true`,
+  ///   `costMovedAmount = costDelta`) so untracked daily spending, salary, or
+  ///   card repayments never produce fake investment profit/loss.
+  /// - **Yield-bearing liquid wealth** (余额宝/朝朝宝/存款):
+  ///   updates balance while keeping principal fixed (`costMoved = false`,
+  ///   `costMovedAmount = 0`) so balance growth is recognized as investment yield.
+  Future<BalanceCalibrationResult> calibrateBalances(
+    List<BalanceCalibrationInput> inputs, {
+    DateTime? now,
+  }) async {
+    if (inputs.isEmpty) {
+      return const BalanceCalibrationResult(ok: true);
+    }
+    try {
+      final items = <CalibratedHoldingItem>[];
+      var skipped = 0;
+      final defaultTime = now ?? DateTime.now();
+
+      await _dao.transaction(() async {
+        for (final input in inputs) {
+          if (!input.newBalance.isFinite || input.newBalance < 0) {
+            throw ArgumentError('校准余额必须为有效的非负数');
+          }
+          final holding = await _getHolding(input.holdingId);
+          final type = AssetType.fromStorage(holding.assetType);
+          final isLiability = type == AssetType.liability;
+          if (!type.isAmountBased && !isLiability) {
+            throw ArgumentError('「${holding.name}」为份额类资产，请通过交易流水调整');
+          }
+
+          final oldBalance = holding.quantity;
+          final delta = input.newBalance - oldBalance;
+          if (delta.abs() < 1e-9) {
+            skipped++;
+            continue;
+          }
+
+          final occurredAt = input.occurredAt ?? defaultTime;
+          _assertHoldingOpened(holding, occurredAt);
+
+          final account = await _dao.getAccount(holding.accountId);
+          final operating = isOperatingHolding(
+            holding,
+            account: account,
+            override: input.isOperating,
+          );
+
+          final oldCost = isLiability ? 0.0 : effectiveCostOf(holding);
+          var newCost = oldCost;
+          var costDelta = 0.0;
+          if (!isLiability) {
+            if (operating) {
+              newCost = (oldCost + delta).clamp(0.0, double.infinity);
+              costDelta = newCost - oldCost;
+            } else {
+              // Yield-bearing holding: keep principal fixed; pin costRecorded
+              // so future edits/reads don't re-infer principal from newBalance.
+              newCost = oldCost;
+              costDelta = 0.0;
+            }
+          }
+
+          await _updateHolding(
+            holding,
+            quantity: input.newBalance,
+            costPrice: isLiability ? holding.costPrice : newCost,
+            markCostRecorded: !isLiability,
+          );
+
+          final note = (input.note != null && input.note!.trim().isNotEmpty)
+              ? input.note!.trim()
+              : (isLiability
+                    ? '负债余额校准'
+                    : (operating ? '日常账户余额校准' : '理财余额校准（含收益）'));
+
+          final txnId = await _dao.createTransaction(
+            TransactionsCompanion.insert(
+              accountId: holding.accountId,
+              holdingId: Value(holding.id),
+              cashTargetId: Value(holding.id),
+              type: TransactionType.calibration.storageName,
+              // Signed balance delta for exact replay & rollback.
+              quantity: Value(delta),
+              // Post-calibration observed balance for audit trail.
+              price: Value(input.newBalance),
+              amount: delta.abs(),
+              currency: Value(holding.currency),
+              occurredAt: occurredAt,
+              note: Value(note),
+              costMoved: Value(!isLiability && operating),
+              costMovedAmount: Value(costDelta),
+              internalMove: const Value(false),
+            ),
+          );
+
+          items.add(
+            CalibratedHoldingItem(
+              holdingId: holding.id,
+              transactionId: txnId,
+              previousBalance: oldBalance,
+              newBalance: input.newBalance,
+              balanceDelta: delta,
+              costDelta: costDelta,
+              isOperating: operating,
+            ),
+          );
+        }
+
+        if (items.isNotEmpty) {
+          await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
+          await _dao.setSetting(historyFullRebuildKey, '1');
+        }
+      });
+
+      return BalanceCalibrationResult(
+        ok: true,
+        items: items,
+        skipped: skipped,
+      );
+    } catch (e) {
+      return BalanceCalibrationResult.fail(_failMessage(e));
+    }
   }
 
   /// Buys into [holdingId], optionally funded from [cashSourceId]. Returns
@@ -1122,6 +1256,7 @@ class TransactionService {
         (target ? row.amount : 0) - (source ? row.amount : 0),
       TransactionType.income || TransactionType.dividend => target ? row.amount : 0.0,
       TransactionType.expense => target ? -row.amount : 0.0,
+      TransactionType.calibration => (subject || target) ? (row.quantity ?? 0.0) : 0.0,
       _ => 0.0,
     };
     return (delta.toDouble(), subject && type == TransactionType.split && row.amount > 0
@@ -1227,7 +1362,35 @@ class TransactionService {
         await _applyConsume(txn.holdingId, -txn.amount);
       case TransactionType.split:
         await _reverseSplit(txn, checkNewer: checkNewer);
+      case TransactionType.calibration:
+        await _reverseCalibration(txn);
     }
+  }
+
+  Future<void> _reverseCalibration(TransactionRow txn) async {
+    final holdingId = txn.holdingId ?? txn.cashTargetId;
+    if (holdingId == null) throw ArgumentError('校准流水缺少持仓');
+    final holding = await _getHolding(holdingId);
+    final type = AssetType.fromStorage(holding.assetType);
+    final isLiability = type == AssetType.liability;
+    if (!type.isAmountBased && !isLiability) {
+      throw ArgumentError('校准流水对应的持仓不支持余额回滚');
+    }
+    final balanceDelta = txn.quantity ?? 0.0;
+    final restoredBalance = holding.quantity - balanceDelta;
+    if (restoredBalance < -1e-6) {
+      throw ArgumentError('当前余额不足以撤销该笔余额校准');
+    }
+    final costDelta = txn.costMoved ? (txn.costMovedAmount ?? 0.0) : 0.0;
+    final restoredCost = isLiability
+        ? holding.costPrice
+        : (effectiveCostOf(holding) - costDelta).clamp(0.0, double.infinity);
+    await _updateHolding(
+      holding,
+      quantity: restoredBalance < 0 ? 0.0 : restoredBalance,
+      costPrice: restoredCost,
+      markCostRecorded: !isLiability,
+    );
   }
 
   Future<void> _reverseBuy(TransactionRow txn, {required bool checkNewer}) async {

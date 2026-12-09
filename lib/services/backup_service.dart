@@ -210,9 +210,15 @@ class BackupService {
           await _dao.createAccount(
             AccountsCompanion.insert(
               id: _idValue(accountIds, i),
+              uuid: a['uuid'] == null
+                  ? const Value.absent()
+                  : Value(a['uuid'].toString()),
               name: a['name']?.toString() ?? '',
               type: a['type']?.toString() ?? 'cash',
               currency: Value(a['currency']?.toString() ?? 'CNY'),
+              isOperating: a['isOperating'] == null
+                  ? const Value.absent()
+                  : Value(a['isOperating'] == true),
               note: a['note'] == null
                   ? const Value.absent()
                   : Value(a['note'].toString()),
@@ -226,6 +232,12 @@ class BackupService {
           await _dao.createHolding(
             HoldingsCompanion.insert(
               id: _idValue(holdingIds, i),
+              uuid: h['uuid'] == null
+                  ? const Value.absent()
+                  : Value(h['uuid'].toString()),
+              instrumentUuid: h['instrumentUuid'] == null
+                  ? const Value.absent()
+                  : Value(h['instrumentUuid'].toString()),
               accountId: (h['accountId'] as num?)?.toInt() ?? 0,
               name: h['name']?.toString() ?? '',
               assetType: h['assetType']?.toString() ?? 'cash',
@@ -272,6 +284,9 @@ class BackupService {
           await _dao.createTransaction(
             TransactionsCompanion.insert(
               id: _idValue(transactionIds, i),
+              uuid: t['uuid'] == null
+                  ? const Value.absent()
+                  : Value(t['uuid'].toString()),
               accountId: (t['accountId'] as num?)?.toInt() ?? 0,
               holdingId: t['holdingId'] == null
                   ? const Value.absent()
@@ -337,6 +352,9 @@ class BackupService {
           await _dao.createAlertRule(
             AlertRulesCompanion.insert(
               id: _idValue(ruleIds, i),
+              uuid: r['uuid'] == null
+                  ? const Value.absent()
+                  : Value(r['uuid'].toString()),
               type: r['type']?.toString() ?? 'concentration',
               name: r['name']?.toString() ?? '',
               params: Value(r['params']?.toString() ?? '{}'),
@@ -346,6 +364,9 @@ class BackupService {
             ),
           );
         }
+        // Populate canonical instruments and ensure every restored row carries
+        // a stable UUIDv7 identity.
+        await _dao.backfillInstrumentsForAllHoldings();
         // Restore carried-over settings (target-allocation plan). Absent
         // in older backups: skip, keeping the device's own settings.
         final settings = payload['settings'];
@@ -440,9 +461,11 @@ class BackupService {
 
   static Map<String, dynamic> _accountToJson(AccountRow a) => {
     'id': a.id,
+    if (a.uuid != null) 'uuid': a.uuid,
     'name': a.name,
     'type': a.type,
     'currency': a.currency,
+    if (a.isOperating != null) 'isOperating': a.isOperating,
     'note': a.note,
     'createdAt': a.createdAt.toIso8601String(),
     'updatedAt': a.updatedAt.toIso8601String(),
@@ -450,6 +473,8 @@ class BackupService {
 
   static Map<String, dynamic> _holdingToJson(HoldingRow h) => {
     'id': h.id,
+    if (h.uuid != null) 'uuid': h.uuid,
+    if (h.instrumentUuid != null) 'instrumentUuid': h.instrumentUuid,
     'accountId': h.accountId,
     'name': h.name,
     'assetType': h.assetType,
@@ -473,6 +498,7 @@ class BackupService {
 
   static Map<String, dynamic> _transactionToJson(TransactionRow t) => {
     'id': t.id,
+    if (t.uuid != null) 'uuid': t.uuid,
     'accountId': t.accountId,
     'holdingId': t.holdingId,
     'cashSourceId': t.cashSourceId,
@@ -510,6 +536,7 @@ class BackupService {
 
   static Map<String, dynamic> _ruleToJson(AlertRuleRow r) => {
     'id': r.id,
+    if (r.uuid != null) 'uuid': r.uuid,
     'type': r.type,
     'name': r.name,
     'params': r.params,

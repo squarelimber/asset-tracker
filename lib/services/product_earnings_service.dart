@@ -5,9 +5,11 @@ import '../data/asset_dao.dart';
 import '../data/database.dart';
 import '../domain/product_monthly_earnings.dart';
 import '../domain/smooth_history.dart';
+import 'market/caching_history_source.dart';
 import 'market/history_lookup.dart';
 import 'market/history_source.dart';
 import 'market/market_service.dart';
+import 'market/server_market_proxy.dart';
 import 'market/tencent_history_source.dart';
 
 /// Computes per-product monthly earnings for the product earnings calendar.
@@ -27,14 +29,40 @@ class ProductEarningsService {
     this._dao, {
     Map<MarketSource, HistoryDataSource>? sources,
     MarketService? market,
+    ServerMarketProxyClient? proxy,
+    bool enableLocalCache = true,
   }) : _sources =
            sources ??
-           {
-             MarketSource.eastmoney: EastmoneyHistorySource(),
-             MarketSource.sina: TencentHistorySource(),
-             MarketSource.sge: XauGoldHistorySource(),
-           } {
+           _buildDefaultSources(_dao, proxy: proxy, enableLocalCache: enableLocalCache) {
     _market = market;
+  }
+
+  static Map<MarketSource, HistoryDataSource> _buildDefaultSources(
+    AssetDao dao, {
+    ServerMarketProxyClient? proxy,
+    required bool enableLocalCache,
+  }) {
+    final direct = <MarketSource, HistoryDataSource>{
+      MarketSource.eastmoney: EastmoneyHistorySource(),
+      MarketSource.sina: TencentHistorySource(),
+      MarketSource.sge: XauGoldHistorySource(),
+    };
+    final out = <MarketSource, HistoryDataSource>{};
+    for (final entry in direct.entries) {
+      HistoryDataSource adapter = entry.value;
+      if (proxy != null) {
+        adapter = ProxyHistoryDataSource(
+          source: entry.key,
+          proxy: proxy,
+          directFallback: adapter,
+        );
+      }
+      if (enableLocalCache) {
+        adapter = CachingHistoryDataSource(dao: dao, upstream: adapter);
+      }
+      out[entry.key] = adapter;
+    }
+    return out;
   }
 
   final AssetDao _dao;

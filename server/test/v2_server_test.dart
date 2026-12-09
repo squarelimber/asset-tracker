@@ -1,0 +1,353 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:asset_sync_server/analysis_chat.dart';
+import 'package:asset_sync_server/market_proxy.dart';
+import 'package:asset_sync_server/portfolio_analysis.dart';
+import 'package:asset_sync_server/sync_store.dart';
+import 'package:shelf/shelf.dart';
+import 'package:test/test.dart';
+
+import '../bin/server.dart' show buildServerHandler;
+
+void main() {
+  group('v2 SyncStore revisions, rollback, backup & event log', () {
+    late Directory tmpDir;
+    late SyncStore store;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('asset_sync_v2_');
+      store = SyncStore('${tmpDir.path}/sync.sqlite', maxRevisions: 3);
+    });
+
+    tearDown(() {
+      store.close();
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    });
+
+    test('archives revisions with cap and rolls back cleanly to a forward rev', () {
+      store.write({'v': 1}, [], deviceId: 'phone-1');
+      store.write({'v': 2}, [], baseRev: 1, deviceId: 'pc-1');
+      store.write({'v': 3}, [], baseRev: 2, deviceId: 'phone-1');
+      store.write({'v': 4}, [], baseRev: 3, deviceId: 'pc-1');
+
+      // Cap = 3 keeps rev 4, 3, 2 and prunes rev 1.
+      final revs = store.listRevisions();
+      expect(revs.map((r) => r['rev']), [4, 3, 2]);
+      expect(store.readRevision(1), isNull);
+
+      final rolled = store.rollbackTo(2, deviceId: 'admin');
+      expect(rolled, isNotNull);
+      expect(rolled!.rev, 5);
+      expect(rolled.restoredFrom, 2);
+      expect(store.read()!.rev, 5);
+      expect(store.read()!.snapshot, {'v': 2});
+    });
+
+    test('backupTo creates a readable point-in-time SQLite snapshot', () {
+      store.write({'accounts': [{'id': 1, 'name': '主卡'}]}, []);
+      final backupPath = '${tmpDir.path}/backups/snap.sqlite';
+      store.backupTo(backupPath);
+      expect(File(backupPath).existsSync(), isTrue);
+
+      final restored = SyncStore(backupPath);
+      addTearDown(restored.close);
+      expect(restored.read()!.rev, 1);
+      expect((restored.read()!.snapshot['accounts'] as List).single['name'], '主卡');
+    });
+
+    test('appendEvents is idempotent and readEvents paginates by seq', () {
+      final first = store.appendEvents([
+        {
+          'eventId': '019b0000-0001-7000-8000-000000000001',
+          'entityTable': 'accounts',
+          'entityUuid': 'acc-1',
+          'op': 'upsert',
+          'payload': {'name': '证券'},
+          'hlc': '2026-12-09T00:00:00.000Z:0:dev1',
+          'deviceId': 'dev1',
+        },
+        {
+          'eventId': '019b0000-0002-7000-8000-000000000002',
+          'entityTable': 'holdings',
+          'entityUuid': 'h-1',
+          'op': 'upsert',
+          'payload': {'name': '黄金ETF'},
+          'hlc': '2026-12-09T00:00:01.000Z:0:dev1',
+          'deviceId': 'dev1',
+        },
+      ]);
+      expect(first.accepted, 2);
+      expect(first.duplicates, 0);
+      expect(first.lastSeq, 2);
+
+      // Re-sending event 1 + adding event 3 deduplicates event 1.
+      final second = store.appendEvents([
+        {
+          'eventId': '019b0000-0001-7000-8000-000000000001',
+          'entityTable': 'accounts',
+          'entityUuid': 'acc-1',
+          'op': 'upsert',
+          'payload': {'name': '证券'},
+          'hlc': '2026-12-09T00:00:00.000Z:0:dev1',
+          'deviceId': 'dev1',
+        },
+        {
+          'eventId': '019b0000-0003-7000-8000-000000000003',
+          'entityTable': 'holdings',
+          'entityUuid': 'h-1',
+          'op': 'delete',
+          'payload': {},
+          'hlc': '2026-12-09T00:00:02.000Z:0:dev2',
+          'deviceId': 'dev2',
+        },
+      ]);
+      expect(second.accepted, 1);
+      expect(second.duplicates, 1);
+      expect(second.lastSeq, greaterThan(first.lastSeq));
+
+      final page1 = store.readEvents(sinceSeq: 0, limit: 2);
+      expect(page1.events.length, 2);
+      expect(page1.hasMore, isTrue);
+      expect(page1.lastSeq, 2);
+
+      final page2 = store.readEvents(sinceSeq: page1.lastSeq, limit: 2);
+      expect(page2.events.length, 1);
+      expect(page2.hasMore, isFalse);
+      expect(page2.lastSeq, second.lastSeq);
+      expect(page2.events.single['op'], 'delete');
+    });
+  });
+
+  group('v2 Server HTTP endpoints (revisions, events, market proxy)', () {
+    late Directory tmpDir;
+    late SyncStore store;
+    late Handler handler;
+    var upstreamCalls = 0;
+
+    setUp(() {
+      upstreamCalls = 0;
+      tmpDir = Directory.systemTemp.createTempSync('asset_http_v2_');
+      store = SyncStore('${tmpDir.path}/sync.sqlite');
+      final proxy = MarketProxyService(
+        store.database,
+        clock: () => DateTime.utc(2026, 12, 9, 6, 0),
+        httpGet: (uri, {headers}) async {
+          upstreamCalls++;
+          final url = uri.toString();
+          if (url.contains('qt.gtimg.cn')) {
+            final f = List.filled(34, '0');
+            f[3] = '6.185';
+            f[4] = '6.112';
+            f[30] = '20261209143500';
+            f[31] = '0.073';
+            f[32] = '1.19';
+            final body = 'v_sh518880="${f.join('~')}";';
+            return (statusCode: 200, bodyBytes: latin1.encode(body));
+          }
+          if (url.contains('newfqkline')) {
+            final body = jsonEncode({
+              'code': 0,
+              'data': {
+                'sh518880': {
+                  'qfqday': [
+                    ['2026-12-01', '6.00', '6.05', '6.08', '5.98', '1000'],
+                    ['2026-12-02', '6.05', '6.12', '6.15', '6.03', '1200'],
+                  ],
+                },
+              },
+            });
+            return (statusCode: 200, bodyBytes: utf8.encode(body));
+          }
+          if (url.contains('push2his.eastmoney.com')) {
+            final body = jsonEncode({
+              'data': {
+                'klines': ['2026-01-05,3400', '2026-01-06,3420'],
+              },
+            });
+            return (statusCode: 200, bodyBytes: utf8.encode(body));
+          }
+          if (url.contains('smartbox')) {
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({'code': 0, 'data': {'stock': []}})),
+            );
+          }
+          if (url.contains('FundMNFInfo')) {
+            final body = jsonEncode({
+              'Datas': [
+                {
+                  'FCODE': '630002',
+                  'SHORTNAME': '华商盛世成长混合',
+                  'NAV': '4.812',
+                  'NAVCHGRT': '1.25',
+                  'PDATE': '2026-12-08',
+                },
+              ],
+            });
+            return (statusCode: 200, bodyBytes: utf8.encode(body));
+          }
+          return (statusCode: 404, bodyBytes: <int>[]);
+        },
+      );
+      final analysis = PortfolioAnalysisService(const {});
+      handler = buildServerHandler(
+        store: store,
+        analysis: analysis,
+        chat: AnalysisChatService(analysis),
+        marketProxy: proxy,
+        token: 'secret-token',
+      );
+    });
+
+    tearDown(() {
+      store.close();
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    });
+
+    Map<String, String> authHeaders([String deviceId = 'dev-a']) => {
+      'authorization': 'Bearer secret-token',
+      'content-type': 'application/json',
+      'x-device-id': deviceId,
+    };
+
+    test('PUT /api/sync -> GET /api/sync/revisions -> POST /api/sync/rollback', () async {
+      await handler(Request(
+        'PUT',
+        Uri.parse('http://localhost/api/sync'),
+        headers: authHeaders('phone'),
+        body: jsonEncode({'snapshot': {'tag': 'first'}, 'tombstones': []}),
+      ));
+      await handler(Request(
+        'PUT',
+        Uri.parse('http://localhost/api/sync'),
+        headers: authHeaders('desktop'),
+        body: jsonEncode({'snapshot': {'tag': 'bad'}, 'tombstones': [], 'baseRev': 1}),
+      ));
+
+      final listRes = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/sync/revisions'),
+        headers: authHeaders(),
+      ));
+      expect(listRes.statusCode, 200);
+      final listBody = jsonDecode(await listRes.readAsString()) as Map<String, dynamic>;
+      expect(listBody['currentRev'], 2);
+      expect((listBody['revisions'] as List).length, 2);
+      expect((listBody['revisions'] as List).first['deviceId'], 'desktop');
+
+      final rbRes = await handler(Request(
+        'POST',
+        Uri.parse('http://localhost/api/sync/rollback'),
+        headers: authHeaders('phone'),
+        body: jsonEncode({'targetRev': 1}),
+      ));
+      expect(rbRes.statusCode, 200);
+      final rbBody = jsonDecode(await rbRes.readAsString()) as Map<String, dynamic>;
+      expect(rbBody['rev'], 3);
+      expect(rbBody['restoredFrom'], 1);
+
+      final getRes = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/sync'),
+        headers: authHeaders(),
+      ));
+      final getBody = jsonDecode(await getRes.readAsString()) as Map<String, dynamic>;
+      expect(getBody['snapshot'], {'tag': 'first'});
+    });
+
+    test('POST and GET /api/sync/events round-trip incremental events', () async {
+      final postRes = await handler(Request(
+        'POST',
+        Uri.parse('http://localhost/api/sync/events'),
+        headers: authHeaders('dev-a'),
+        body: jsonEncode({
+          'events': [
+            {
+              'eventId': '019b0000-0010-7000-8000-000000000010',
+              'entityTable': 'transactions',
+              'entityUuid': 'tx-1',
+              'op': 'upsert',
+              'payload': {'amount': 1000},
+              'hlc': '2026-12-09T01:00:00.000Z:0:dev-a',
+            },
+          ],
+        }),
+      ));
+      expect(postRes.statusCode, 200);
+      final postBody = jsonDecode(await postRes.readAsString()) as Map<String, dynamic>;
+      expect(postBody['accepted'], 1);
+      expect(postBody['lastSeq'], 1);
+
+      final getRes = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/sync/events?since=0'),
+        headers: authHeaders('dev-b'),
+      ));
+      expect(getRes.statusCode, 200);
+      final getBody = jsonDecode(await getRes.readAsString()) as Map<String, dynamic>;
+      expect((getBody['events'] as List).length, 1);
+      expect((getBody['events'] as List).single['entityUuid'], 'tx-1');
+    });
+
+    test('market proxy caches quotes, history, calendar, and falls back to Eastmoney on search', () async {
+      // 1. Quotes + 30s cache hit
+      final q1 = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/quotes?source=sina&symbols=sh518880'),
+        headers: authHeaders(),
+      ));
+      expect(q1.statusCode, 200);
+      final q1Body = jsonDecode(await q1.readAsString()) as Map<String, dynamic>;
+      expect((q1Body['quotes'] as List).single['price'], 6.185);
+      expect(upstreamCalls, 1);
+
+      final q2 = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/quotes?source=sina&symbols=sh518880'),
+        headers: authHeaders(),
+      ));
+      expect(q2.statusCode, 200);
+      expect(upstreamCalls, 1); // served from cache!
+
+      // 2. History + persistent SQLite coverage hit
+      final h1 = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/history?source=sina&symbol=sh518880&from=2026-12-01&to=2026-12-02'),
+        headers: authHeaders(),
+      ));
+      expect(h1.statusCode, 200);
+      final h1Body = jsonDecode(await h1.readAsString()) as Map<String, dynamic>;
+      expect(h1Body['prices'], {'2026-12-01': 6.05, '2026-12-02': 6.12});
+      expect(upstreamCalls, 2);
+
+      final h2 = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/history?source=sina&symbol=sh518880&from=2026-12-01&to=2026-12-02'),
+        headers: authHeaders(),
+      ));
+      expect(h2.statusCode, 200);
+      expect(upstreamCalls, 2); // served from SQLite history cache!
+
+      // 3. Calendar + cache hit
+      final c1 = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/calendar?year=2026'),
+        headers: authHeaders(),
+      ));
+      expect(c1.statusCode, 200);
+      expect(jsonDecode(await c1.readAsString())['days'], ['2026-01-05', '2026-01-06']);
+      expect(upstreamCalls, 3);
+
+      // 4. Search with Eastmoney fund fallback
+      final s1 = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/search?q=630002&includeFunds=true'),
+        headers: authHeaders(),
+      ));
+      expect(s1.statusCode, 200);
+      final s1Body = jsonDecode(await s1.readAsString()) as Map<String, dynamic>;
+      expect((s1Body['results'] as List).single['name'], '华商盛世成长混合');
+    });
+  });
+}

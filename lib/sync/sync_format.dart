@@ -44,9 +44,11 @@ class SyncFormatter {
 
   Map<String, dynamic> accountToRow(AccountRow a) => {
     'id': a.id,
+    if (a.uuid != null) 'uuid': a.uuid,
     'name': a.name,
     'type': a.type,
     'currency': a.currency,
+    if (a.isOperating != null) 'isOperating': a.isOperating,
     'note': a.note,
     'createdAt': a.createdAt.toIso8601String(),
     'updatedAt': a.updatedAt.toIso8601String(),
@@ -54,6 +56,8 @@ class SyncFormatter {
 
   Map<String, dynamic> holdingToRow(HoldingRow h) => {
     'id': h.id,
+    if (h.uuid != null) 'uuid': h.uuid,
+    if (h.instrumentUuid != null) 'instrumentUuid': h.instrumentUuid,
     'accountId': h.accountId,
     'name': h.name,
     'assetType': h.assetType,
@@ -77,6 +81,7 @@ class SyncFormatter {
 
   Map<String, dynamic> transactionToRow(TransactionRow t) => {
     'id': t.id,
+    if (t.uuid != null) 'uuid': t.uuid,
     'accountId': t.accountId,
     'holdingId': t.holdingId,
     'cashSourceId': t.cashSourceId,
@@ -120,6 +125,7 @@ class SyncFormatter {
 
   Map<String, dynamic> ruleToRow(AlertRuleRow r) => {
     'id': r.id,
+    if (r.uuid != null) 'uuid': r.uuid,
     'type': r.type,
     'name': r.name,
     'params': r.params,

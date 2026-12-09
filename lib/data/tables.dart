@@ -5,18 +5,41 @@ import 'package:drift/drift.dart';
 @DataClassName('AccountRow')
 class Accounts extends Table {
   IntColumn get id => integer().autoIncrement()();
+  TextColumn get uuid => text().nullable()();
   TextColumn get name => text().withLength(min: 1, max: 64)();
   TextColumn get type => text()();
   TextColumn get currency => text().withDefault(const Constant('CNY'))();
+  BoolColumn get isOperating => boolean().nullable()();
   TextColumn get note => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+/// Canonical instrument definition decoupled from per-account positions.
+@DataClassName('InstrumentRow')
+class Instruments extends Table {
+  TextColumn get uuid => text()();
+  TextColumn get canonicalKey => text().unique()();
+  TextColumn get name => text().withLength(min: 1, max: 64)();
+  TextColumn get assetType => text()();
+  TextColumn get pricingMode => text()();
+  TextColumn get marketSource => text().withDefault(const Constant('manual'))();
+  TextColumn get symbol => text().nullable()();
+  TextColumn get currency => text().withDefault(const Constant('CNY'))();
+  TextColumn get exposureCategory => text().nullable()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {uuid};
 }
 
 /// A single holding position within an account.
 @DataClassName('HoldingRow')
 class Holdings extends Table {
   IntColumn get id => integer().autoIncrement()();
+  TextColumn get uuid => text().nullable()();
+  TextColumn get instrumentUuid => text().nullable()();
   IntColumn get accountId => integer().references(Accounts, #id)();
   TextColumn get name => text().withLength(min: 1, max: 64)();
   TextColumn get assetType => text()();
@@ -71,6 +94,7 @@ class Holdings extends Table {
 @DataClassName('TransactionRow')
 class Transactions extends Table {
   IntColumn get id => integer().autoIncrement()();
+  TextColumn get uuid => text().nullable()();
   IntColumn get accountId => integer().references(Accounts, #id)();
   IntColumn get holdingId => integer().nullable().references(Holdings, #id)();
   IntColumn get cashSourceId =>
@@ -200,6 +224,7 @@ class Snapshots extends Table {
 @DataClassName('AlertRuleRow')
 class AlertRules extends Table {
   IntColumn get id => integer().autoIncrement()();
+  TextColumn get uuid => text().nullable()();
   TextColumn get type => text()();
   TextColumn get name => text()();
   TextColumn get params => text().withDefault(const Constant('{}'))();
@@ -245,4 +270,48 @@ class Settings extends Table {
 
   @override
   Set<Column> get primaryKey => {key};
+}
+
+/// Persistent local historical daily close / NAV cache for offline-fast
+/// snapshot recomputation and earnings attribution.
+@DataClassName('PriceHistoryRow')
+class PriceHistory extends Table {
+  TextColumn get source => text()();
+  TextColumn get symbol => text()();
+  TextColumn get date => text()();
+  RealColumn get close => real()();
+  DateTimeColumn get fetchedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {source, symbol, date};
+}
+
+/// Persistent local historical FX rate series (CNY per 1 unit of foreign
+/// currency) enabling daily multi-currency valuation and FX return attribution.
+@DataClassName('FxHistoryRow')
+class FxHistory extends Table {
+  TextColumn get currency => text()();
+  TextColumn get date => text()();
+  RealColumn get cnyRate => real()();
+  DateTimeColumn get fetchedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {currency, date};
+}
+
+/// Append-only UUIDv7 ledger event log for incremental multi-device sync.
+@DataClassName('LedgerEventRow')
+class LedgerEvents extends Table {
+  TextColumn get eventId => text()();
+  TextColumn get entityTable => text()();
+  TextColumn get entityUuid => text()();
+  TextColumn get op => text()();
+  TextColumn get payload => text().withDefault(const Constant('{}'))();
+  TextColumn get hlc => text()();
+  TextColumn get deviceId => text()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {eventId};
 }

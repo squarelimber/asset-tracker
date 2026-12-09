@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/enums.dart';
+import '../../core/formats.dart';
 import '../../core/symbols.dart';
 import '../../data/asset_dao.dart';
 import '../../data/database.dart';
@@ -12,6 +13,7 @@ import 'fallback_source.dart';
 import 'gold_fx_source.dart';
 import 'market_data_source.dart';
 import 'price_sanity.dart';
+import 'server_market_proxy.dart';
 import 'sina_source.dart';
 import 'tencent_quote_source.dart';
 
@@ -53,10 +55,14 @@ PriceCacheCompanion _priceCacheCompanion(String symbol, MarketQuote quote) {
 /// holdings and the price cache. Failures degrade gracefully to the
 /// previously cached price.
 class MarketService {
-  MarketService(this._dao, {Map<MarketSource, MarketDataSource>? sources})
-      : _overrides = sources ?? const {};
+  MarketService(
+    this._dao, {
+    Map<MarketSource, MarketDataSource>? sources,
+    this.proxy,
+  }) : _overrides = sources ?? const {};
 
   final AssetDao _dao;
+  final ServerMarketProxyClient? proxy;
   Future<MarketRefreshResult>? _refreshInFlight;
 
   /// Source overrides merged over the platform defaults. Used by tests to
@@ -66,33 +72,59 @@ class MarketService {
   // The Sina/Eastmoney endpoints used on native platforms have no CORS
   // headers and require a Referer header, so the web build uses the
   // CORS-friendly Tencent quote endpoint and the fund-only Eastmoney mobile
-  // fund API instead.
-  late final Map<MarketSource, MarketDataSource> _sources = _withOverrides(kIsWeb
-      ? {
-          MarketSource.sina: TencentQuoteSource(source: MarketSource.sina),
-          MarketSource.eastmoney: EastmoneyFundQuoteSource(),
-          // Gold (sge) holdings are served by the combined gold/fx adapter.
-          MarketSource.sge: TencentGoldFxAdapter(),
-          MarketSource.forex: TencentGoldFxAdapter(),
-          MarketSource.coingecko: CoinGeckoSource(),
-        }
-      : {
-          // Native: highest-fidelity endpoints first, with the CORS-friendly
-          // web endpoints as fallback so a single endpoint outage degrades
-          // to a slower source instead of stale cached prices.
-          MarketSource.sina: FallbackSource(
-            SinaSource(),
-            TencentQuoteSource(source: MarketSource.sina),
-          ),
-          MarketSource.eastmoney: FallbackSource(
-            EastmoneySource(),
-            EastmoneyFundQuoteSource(),
-          ),
-          // Gold (sge) holdings are served by the combined gold/fx source.
-          MarketSource.sge: FallbackSource(GoldFxSource(), TencentGoldFxAdapter()),
-          MarketSource.forex: FallbackSource(GoldFxSource(), TencentGoldFxAdapter()),
-          MarketSource.coingecko: CoinGeckoSource(),
-        });
+  // fund API instead. When a self-hosted server proxy is configured, all
+  // sources try `/api/market/quotes` first and transparently fall back.
+  late final Map<MarketSource, MarketDataSource> _sources = _withOverrides(
+    _wrapWithProxy(
+      kIsWeb
+          ? {
+              MarketSource.sina: TencentQuoteSource(source: MarketSource.sina),
+              MarketSource.eastmoney: EastmoneyFundQuoteSource(),
+              // Gold (sge) holdings are served by the combined gold/fx adapter.
+              MarketSource.sge: TencentGoldFxAdapter(),
+              MarketSource.forex: TencentGoldFxAdapter(),
+              MarketSource.coingecko: CoinGeckoSource(),
+            }
+          : {
+              // Native: highest-fidelity endpoints first, with the CORS-friendly
+              // web endpoints as fallback so a single endpoint outage degrades
+              // to a slower source instead of stale cached prices.
+              MarketSource.sina: FallbackSource(
+                SinaSource(),
+                TencentQuoteSource(source: MarketSource.sina),
+              ),
+              MarketSource.eastmoney: FallbackSource(
+                EastmoneySource(),
+                EastmoneyFundQuoteSource(),
+              ),
+              // Gold (sge) holdings are served by the combined gold/fx source.
+              MarketSource.sge: FallbackSource(
+                GoldFxSource(),
+                TencentGoldFxAdapter(),
+              ),
+              MarketSource.forex: FallbackSource(
+                GoldFxSource(),
+                TencentGoldFxAdapter(),
+              ),
+              MarketSource.coingecko: CoinGeckoSource(),
+            },
+    ),
+  );
+
+  Map<MarketSource, MarketDataSource> _wrapWithProxy(
+    Map<MarketSource, MarketDataSource> base,
+  ) {
+    final p = proxy;
+    if (p == null) return base;
+    return {
+      for (final entry in base.entries)
+        entry.key: ProxyMarketDataSource(
+          source: entry.key,
+          proxy: p,
+          directFallback: entry.value,
+        ),
+    };
+  }
 
   Map<MarketSource, MarketDataSource> _withOverrides(
     Map<MarketSource, MarketDataSource> base,
@@ -247,6 +279,12 @@ class MarketService {
             rates[q.symbol] = q.price;
             await _dao.upsertPriceCache(_priceCacheCompanion(
                 quoteCacheKey(MarketSource.forex, q.symbol), q));
+            await _dao.upsertFxRate(
+              q.symbol,
+              q.quoteDate ?? todayKey(now),
+              q.price,
+              fetchedAt: q.fetchedAt,
+            );
           }
         }
       } catch (_) {

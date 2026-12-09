@@ -13,9 +13,11 @@ import '../domain/holding_valuation.dart';
 import '../domain/legacy_transfer_principal.dart';
 import '../domain/product_monthly_earnings.dart';
 import '../domain/smooth_history.dart';
+import 'market/caching_history_source.dart';
 import 'market/history_lookup.dart';
 import 'market/history_source.dart';
 import 'market/market_service.dart';
+import 'market/server_market_proxy.dart';
 import 'market/tencent_history_source.dart';
 
 export '../domain/holding_valuation.dart' show DayHoldingValue;
@@ -96,19 +98,47 @@ class HistoryBackfillService {
     this._dao, {
     Map<MarketSource, HistoryDataSource>? sources,
     MarketService? market,
-  }) : _sources =
+    ServerMarketProxyClient? proxy,
+    bool enableLocalCache = true,
+  }) : _proxy = proxy,
+       _sources =
            sources ??
-           {
-             MarketSource.eastmoney: EastmoneyHistorySource(),
-             // Tencent qfq (adjusted) klines keep unit splits/ex-rights
-             // continuous over time, so backfilled history has no jumps.
-             MarketSource.sina: TencentHistorySource(),
-             MarketSource.sge: XauGoldHistorySource(),
-           } {
+           _buildDefaultSources(_dao, proxy: proxy, enableLocalCache: enableLocalCache) {
     _market = market;
   }
 
+  static Map<MarketSource, HistoryDataSource> _buildDefaultSources(
+    AssetDao dao, {
+    ServerMarketProxyClient? proxy,
+    required bool enableLocalCache,
+  }) {
+    final direct = <MarketSource, HistoryDataSource>{
+      MarketSource.eastmoney: EastmoneyHistorySource(),
+      // Tencent qfq (adjusted) klines keep unit splits/ex-rights
+      // continuous over time, so backfilled history has no jumps.
+      MarketSource.sina: TencentHistorySource(),
+      MarketSource.sge: XauGoldHistorySource(),
+    };
+    final out = <MarketSource, HistoryDataSource>{};
+    for (final entry in direct.entries) {
+      HistoryDataSource adapter = entry.value;
+      if (proxy != null) {
+        adapter = ProxyHistoryDataSource(
+          source: entry.key,
+          proxy: proxy,
+          directFallback: adapter,
+        );
+      }
+      if (enableLocalCache) {
+        adapter = CachingHistoryDataSource(dao: dao, upstream: adapter);
+      }
+      out[entry.key] = adapter;
+    }
+    return out;
+  }
+
   final AssetDao _dao;
+  final ServerMarketProxyClient? _proxy;
   final Map<MarketSource, HistoryDataSource> _sources;
   MarketService? _market;
 
@@ -209,14 +239,14 @@ class HistoryBackfillService {
     DateTime? now,
     bool forceRebuild = false,
   }) async {
-    // The Sina/Eastmoney history endpoints have no CORS support; the web
-    // build cannot backfill history. Use the desktop/mobile app for this.
-    if (kIsWeb) {
+    // Direct Sina/Eastmoney history endpoints have no CORS support; the web
+    // build can only backfill when a self-hosted server market proxy is wired.
+    if (kIsWeb && _proxy == null) {
       return const BackfillResult(
         ok: false,
         days: 0,
         holdings: 0,
-        message: '网页版暂不支持历史回填，请使用桌面版',
+        message: '网页版暂不支持历史回填，请配置自托管同步服务器或使用桌面版',
       );
     }
     final current = (now ?? DateTime.now());

@@ -68,6 +68,8 @@ abstract final class SyncSettingsKeys {
   static const lastRev = 'sync.lastRev';
   static const lastSyncAt = 'sync.lastSyncAt';
   static const lastServerUrl = 'sync.lastServerUrl';
+  static const deviceId = 'sync.deviceId';
+  static const lastEventSeq = 'sync.lastEventSeq';
 }
 
 /// Pulls the remote snapshot, merges it into the local database with
@@ -542,9 +544,15 @@ class SyncService {
           await _dao.createAccount(
             AccountsCompanion.insert(
               id: Value(id),
+              uuid: row['uuid'] == null
+                  ? const Value.absent()
+                  : Value(row['uuid'].toString()),
               name: row['name']?.toString() ?? '',
               type: row['type']?.toString() ?? 'cash',
               currency: Value(row['currency']?.toString() ?? 'CNY'),
+              isOperating: row['isOperating'] == null
+                  ? const Value.absent()
+                  : Value(row['isOperating'] == true),
               note: row['note'] == null
                   ? const Value.absent()
                   : Value(row['note'].toString()),
@@ -564,6 +572,12 @@ class SyncService {
           await _dao.createHolding(
             HoldingsCompanion.insert(
               id: Value(id),
+              uuid: row['uuid'] == null
+                  ? const Value.absent()
+                  : Value(row['uuid'].toString()),
+              instrumentUuid: row['instrumentUuid'] == null
+                  ? const Value.absent()
+                  : Value(row['instrumentUuid'].toString()),
               accountId: (row['accountId'] as num?)?.toInt() ?? 0,
               name: row['name']?.toString() ?? '',
               assetType: row['assetType']?.toString() ?? 'cash',
@@ -642,6 +656,9 @@ class SyncService {
           await _dao.createAlertRule(
             AlertRulesCompanion.insert(
               id: Value(id),
+              uuid: row['uuid'] == null
+                  ? const Value.absent()
+                  : Value(row['uuid'].toString()),
               type: row['type']?.toString() ?? 'concentration',
               name: row['name']?.toString() ?? '',
               params: Value(row['params']?.toString() ?? '{}'),
@@ -695,9 +712,11 @@ class SyncService {
   // Row -> data class conversions (kept here to avoid touching the DAO).
   static AccountRow _rowToAccount(Map<String, dynamic> row) => AccountRow(
     id: (row['id'] as num).toInt(),
+    uuid: row['uuid'] as String?,
     name: row['name']?.toString() ?? '',
     type: row['type']?.toString() ?? 'cash',
     currency: row['currency']?.toString() ?? 'CNY',
+    isOperating: row['isOperating'] as bool?,
     note: row['note'] as String?,
     createdAt: parseIso(row['createdAt']) ?? DateTime.now(),
     updatedAt: parseIso(row['updatedAt']) ?? DateTime.now(),
@@ -705,6 +724,8 @@ class SyncService {
 
   static HoldingRow _rowToHolding(Map<String, dynamic> row) => HoldingRow(
     id: (row['id'] as num).toInt(),
+    uuid: row['uuid'] as String?,
+    instrumentUuid: row['instrumentUuid'] as String?,
     accountId: (row['accountId'] as num?)?.toInt() ?? 0,
     name: row['name']?.toString() ?? '',
     assetType: row['assetType']?.toString() ?? 'cash',
@@ -731,6 +752,7 @@ class SyncService {
   static TransactionRow _rowToTransaction(Map<String, dynamic> row) =>
       TransactionRow(
         id: (row['id'] as num).toInt(),
+        uuid: row['uuid'] as String?,
         accountId: (row['accountId'] as num?)?.toInt() ?? 0,
         holdingId: (row['holdingId'] as num?)?.toInt(),
         cashSourceId: (row['cashSourceId'] as num?)?.toInt(),
@@ -756,6 +778,7 @@ class SyncService {
 
   static AlertRuleRow _rowToRule(Map<String, dynamic> row) => AlertRuleRow(
     id: (row['id'] as num).toInt(),
+    uuid: row['uuid'] as String?,
     type: row['type']?.toString() ?? 'concentration',
     name: row['name']?.toString() ?? '',
     params: row['params']?.toString() ?? '{}',

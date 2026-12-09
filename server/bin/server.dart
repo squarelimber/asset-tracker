@@ -12,6 +12,7 @@ import 'package:asset_sync_server/rate_limit.dart';
 import 'package:asset_sync_server/portfolio_analysis.dart';
 import 'package:asset_sync_server/analysis_chat.dart';
 import 'package:asset_sync_server/analysis_diagnostics.dart';
+import 'package:asset_sync_server/market_proxy.dart';
 import 'package:asset_sync_server/sync_store.dart';
 
 /// AssetTracker sync server.
@@ -99,9 +100,11 @@ Handler buildServerHandler({
   required PortfolioAnalysisService analysis,
   required AnalysisChatService chat,
   required String? token,
+  MarketProxyService? marketProxy,
   bool trustProxy = false,
   int rateLimitMax = 300,
 }) {
+  final market = marketProxy ?? MarketProxyService(store.database);
   final router = Router()
     ..post(
         '/api/portfolio-analysis/chat',
@@ -118,8 +121,16 @@ Handler buildServerHandler({
         (Request req) => token == null || token.isEmpty
             ? Response.forbidden('Configure ASSET_SYNC_TOKEN for AI analysis')
             : analysis.handle(req))
+    ..get('/api/sync/revisions', (Request req) => _handleListRevisions(store, req))
+    ..post('/api/sync/rollback', (Request req) => _handleRollback(store, req))
+    ..get('/api/sync/events', (Request req) => _handleGetEvents(store, req))
+    ..post('/api/sync/events', (Request req) => _handlePostEvents(store, req))
     ..get('/api/sync', (Request req) => _handleGet(store, req))
     ..put('/api/sync', (Request req) => _handlePut(store, req))
+    ..get('/api/market/quotes', market.handleQuotes)
+    ..get('/api/market/history', market.handleHistory)
+    ..get('/api/market/calendar', market.handleCalendar)
+    ..get('/api/market/search', market.handleSearch)
     ..get('/health', (Request req) => Response.ok('ok'));
 
   return const Pipeline()
@@ -175,8 +186,14 @@ Future<Response> _handlePut(SyncStore store, Request req) async {
     return Response.badRequest(body: 'baseRev must be a finite number');
   }
   final baseRev = (rawBaseRev as num?)?.toInt();
+  final deviceId = req.headers['x-device-id']?.trim();
   try {
-    final result = store.write(snapshot, tombstones, baseRev: baseRev);
+    final result = store.write(
+      snapshot,
+      tombstones,
+      baseRev: baseRev,
+      deviceId: deviceId,
+    );
     if (result.conflict) {
       return Response(
         409,
@@ -187,6 +204,109 @@ Future<Response> _handlePut(SyncStore store, Request req) async {
     return _json({'rev': result.rev});
   } on JsonUnsupportedObjectError {
     return Response.badRequest(body: 'payload contains non-finite numbers');
+  }
+}
+
+Response _handleListRevisions(SyncStore store, Request req) {
+  final limit = int.tryParse(req.url.queryParameters['limit'] ?? '') ?? 20;
+  return _json({
+    'currentRev': store.read()?.rev ?? 0,
+    'revisions': store.listRevisions(limit: limit),
+  });
+}
+
+Future<Response> _handleRollback(SyncStore store, Request req) async {
+  final String raw;
+  try {
+    raw = await readLimitedBody(req.read(), 64 * 1024);
+  } on BodyTooLarge {
+    return Response(413, body: 'request body too large');
+  } on SlowBody {
+    return Response(408, body: 'request body timed out');
+  } on FormatException {
+    return Response.badRequest(body: 'body is not valid UTF-8');
+  }
+  final Object? body;
+  try {
+    body = jsonDecode(raw);
+  } on FormatException {
+    return Response.badRequest(body: 'body is not valid JSON');
+  }
+  if (body is! Map<String, dynamic>) {
+    return Response.badRequest(body: 'expected JSON object');
+  }
+  final rawRev = body['targetRev'];
+  if (rawRev is! num || !rawRev.isFinite || rawRev.toInt() <= 0) {
+    return Response.badRequest(body: 'targetRev must be a positive integer');
+  }
+  final restored = store.rollbackTo(
+    rawRev.toInt(),
+    deviceId: req.headers['x-device-id']?.trim(),
+  );
+  if (restored == null) {
+    return Response.notFound(
+      jsonEncode({'error': 'revision ${rawRev.toInt()} not found'}),
+      headers: const {'content-type': 'application/json; charset=utf-8'},
+    );
+  }
+  return _json({'rev': restored.rev, 'restoredFrom': restored.restoredFrom});
+}
+
+Response _handleGetEvents(SyncStore store, Request req) {
+  final since = int.tryParse(req.url.queryParameters['since'] ?? '') ?? 0;
+  final limit = int.tryParse(req.url.queryParameters['limit'] ?? '') ?? 500;
+  final result = store.readEvents(
+    sinceSeq: since < 0 ? 0 : since,
+    limit: limit,
+  );
+  return _json({
+    'events': result.events,
+    'lastSeq': result.lastSeq,
+    'latestSeq': store.latestEventSeq(),
+    'hasMore': result.hasMore,
+  });
+}
+
+Future<Response> _handlePostEvents(SyncStore store, Request req) async {
+  final String raw;
+  try {
+    raw = await readLimitedBody(req.read(), 8 * 1024 * 1024);
+  } on BodyTooLarge {
+    return Response(413, body: 'request body too large');
+  } on SlowBody {
+    return Response(408, body: 'request body timed out');
+  } on FormatException {
+    return Response.badRequest(body: 'body is not valid UTF-8');
+  }
+  final Object? body;
+  try {
+    body = jsonDecode(raw);
+  } on FormatException {
+    return Response.badRequest(body: 'body is not valid JSON');
+  }
+  if (body is! Map<String, dynamic> || body['events'] is! List) {
+    return Response.badRequest(body: 'expected JSON object with events list');
+  }
+  final rawEvents = body['events'] as List;
+  final events = <Map<String, dynamic>>[];
+  for (final item in rawEvents) {
+    if (item is! Map<String, dynamic>) {
+      return Response.badRequest(body: 'each event must be a JSON object');
+    }
+    events.add(item);
+  }
+  try {
+    final result = store.appendEvents(
+      events,
+      fallbackDeviceId: req.headers['x-device-id']?.trim(),
+    );
+    return _json({
+      'accepted': result.accepted,
+      'duplicates': result.duplicates,
+      'lastSeq': result.lastSeq,
+    });
+  } on FormatException catch (e) {
+    return Response.badRequest(body: e.message);
   }
 }
 
@@ -244,7 +364,7 @@ Middleware _cors() {
 const _corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Device-Id',
 };
 
 Response _json(Object body) => Response.ok(

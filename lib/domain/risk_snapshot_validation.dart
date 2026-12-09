@@ -257,6 +257,20 @@ String? riskSnapshotValidationIssue(
         valid = identities[subject]?.liability ?? false;
       case TransactionType.split:
         valid = share(subject);
+      case TransactionType.calibration:
+        final targetId = subject ?? target;
+        if (identities[targetId]?.liability ?? false) {
+          valid = true;
+        } else if (cash(targetId)) {
+          if (transaction.costMoved) {
+            final delta = recordedPrincipal;
+            valid = delta != null && delta.isFinite && add(targetId, delta);
+          } else {
+            valid = true;
+          }
+        } else {
+          valid = false;
+        }
     }
     if (!valid) return '交易流水的本金或关联持仓无法核对';
   }

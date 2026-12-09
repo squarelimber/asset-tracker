@@ -7,6 +7,8 @@ import '../core/formats.dart';
 import '../core/history_sync.dart';
 import '../core/nav_history.dart';
 import '../core/symbols.dart';
+import '../core/uuid_v7.dart';
+import '../domain/instrument_registry.dart';
 import '../domain/transaction_identity.dart';
 import 'database.dart';
 
@@ -42,10 +44,21 @@ class AssetDao {
     )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
+  Future<AccountRow?> getAccountByUuid(String uuid) {
+    return (_db.select(
+      _db.accounts,
+    )..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
+  }
+
   Future<int> createAccount(AccountsCompanion entry) => _db
       .into(_db.accounts)
       .insert(
-        entry.id.present ? entry : entry.copyWith(id: Value(newSyncId())),
+        entry.copyWith(
+          id: entry.id.present ? entry.id : Value(newSyncId()),
+          uuid: entry.uuid.present && entry.uuid.value != null
+              ? entry.uuid
+              : Value(UuidV7.generate()),
+        ),
       );
 
   Future<int> updateAccount(AccountRow account, {DateTime? now}) async {
@@ -53,9 +66,11 @@ class AssetDao {
       ..where((t) => t.id.equals(account.id));
     return stmt.write(
       AccountsCompanion(
+        uuid: account.uuid == null ? const Value.absent() : Value(account.uuid),
         name: Value(account.name),
         type: Value(account.type),
         currency: Value(account.currency),
+        isOperating: Value(account.isOperating),
         note: Value(account.note),
         updatedAt: Value(now ?? DateTime.now()),
       ),
@@ -211,10 +226,21 @@ class AssetDao {
     )..where((t) => t.symbol.equals(symbol))).getSingleOrNull();
   }
 
+  Future<HoldingRow?> getHoldingByUuid(String uuid) {
+    return (_db.select(
+      _db.holdings,
+    )..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
+  }
+
   Future<int> createHolding(HoldingsCompanion entry) => _db
       .into(_db.holdings)
       .insert(
-        entry.id.present ? entry : entry.copyWith(id: Value(newSyncId())),
+        entry.copyWith(
+          id: entry.id.present ? entry.id : Value(newSyncId()),
+          uuid: entry.uuid.present && entry.uuid.value != null
+              ? entry.uuid
+              : Value(UuidV7.generate()),
+        ),
       );
 
   Future<void> updateHolding(HoldingRow holding, {DateTime? now}) async {
@@ -222,6 +248,10 @@ class AssetDao {
       ..where((t) => t.id.equals(holding.id));
     await stmt.write(
       HoldingsCompanion(
+        uuid: holding.uuid == null ? const Value.absent() : Value(holding.uuid),
+        instrumentUuid: holding.instrumentUuid == null
+            ? const Value.absent()
+            : Value(holding.instrumentUuid),
         name: Value(holding.name),
         accountId: Value(holding.accountId),
         assetType: Value(holding.assetType),
@@ -434,19 +464,28 @@ class AssetDao {
         _db.transactions,
       )..where((t) => t.occurredAt.isBiggerOrEqualValue(start))).get();
 
+  Future<TransactionRow?> getTransactionByUuid(String uuid) {
+    return (_db.select(
+      _db.transactions,
+    )..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
+  }
+
   Future<int> createTransaction(TransactionsCompanion entry) {
+    final withUuid = entry.uuid.present && entry.uuid.value != null
+        ? entry
+        : entry.copyWith(uuid: Value(UuidV7.generate()));
     // Sync and restore already carry a persistent identity. Keep distinct
     // IDs even when their trades happened to have identical values.
-    if (entry.id.present) return _db.into(_db.transactions).insert(entry);
+    if (withUuid.id.present) return _db.into(_db.transactions).insert(withUuid);
     return transaction(() async {
-      await _rejectDuplicateTransaction(entry);
+      await _rejectDuplicateTransaction(withUuid);
       final now = DateTime.now().microsecondsSinceEpoch;
       _lastRecordedAt = max(now, _lastRecordedAt + 1);
-      return _db.into(_db.transactions).insert(entry.copyWith(
+      return _db.into(_db.transactions).insert(withUuid.copyWith(
         id: Value(newSyncId()),
         recordedAtMicros: Value(_lastRecordedAt),
-        opensHolding: entry.opensHolding.present
-            ? entry.opensHolding
+        opensHolding: withUuid.opensHolding.present
+            ? withUuid.opensHolding
             : const Value(false),
       ));
     });
@@ -745,10 +784,21 @@ class AssetDao {
     )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
+  Future<AlertRuleRow?> getAlertRuleByUuid(String uuid) {
+    return (_db.select(
+      _db.alertRules,
+    )..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
+  }
+
   Future<int> createAlertRule(AlertRulesCompanion entry) => _db
       .into(_db.alertRules)
       .insert(
-        entry.id.present ? entry : entry.copyWith(id: Value(newSyncId())),
+        entry.copyWith(
+          id: entry.id.present ? entry.id : Value(newSyncId()),
+          uuid: entry.uuid.present && entry.uuid.value != null
+              ? entry.uuid
+              : Value(UuidV7.generate()),
+        ),
       );
 
   Future<void> updateAlertRule(AlertRuleRow rule, {DateTime? now}) async {
@@ -862,6 +912,334 @@ class AssetDao {
   Future<void> deleteAllAccounts() => _db.delete(_db.accounts).go();
   Future<void> deleteAllSnapshots() => _db.delete(_db.snapshots).go();
   Future<void> deleteAllAlertRules() => _db.delete(_db.alertRules).go();
+
+  // ---------------------------------------------------------------------------
+  // M2: Persistent daily price history & FX history
+  // ---------------------------------------------------------------------------
+
+  Future<void> upsertPriceHistory(
+    String source,
+    String symbol,
+    Map<String, double> prices, {
+    DateTime? fetchedAt,
+  }) async {
+    if (prices.isEmpty) return;
+    final at = fetchedAt ?? DateTime.now();
+    await _db.batch((b) {
+      for (final entry in prices.entries) {
+        if (!entry.value.isFinite || entry.value <= 0) continue;
+        b.insert(
+          _db.priceHistory,
+          PriceHistoryCompanion.insert(
+            source: source,
+            symbol: symbol,
+            date: entry.key,
+            close: entry.value,
+            fetchedAt: Value(at),
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+      }
+    });
+  }
+
+  Future<Map<String, double>> getPriceHistory(
+    String source,
+    String symbol, {
+    String? fromDate,
+    String? toDate,
+  }) async {
+    final query = _db.select(_db.priceHistory)
+      ..where((t) {
+        var expr = t.source.equals(source) & t.symbol.equals(symbol);
+        if (fromDate != null) {
+          expr = expr & t.date.isBiggerOrEqualValue(fromDate);
+        }
+        if (toDate != null) {
+          expr = expr & t.date.isSmallerOrEqualValue(toDate);
+        }
+        return expr;
+      })
+      ..orderBy([(t) => OrderingTerm.asc(t.date)]);
+    final rows = await query.get();
+    return {for (final r in rows) r.date: r.close};
+  }
+
+  Future<({String minDate, String maxDate, int count})?> getPriceHistoryBounds(
+    String source,
+    String symbol,
+  ) async {
+    final rows = await (_db.select(_db.priceHistory)
+          ..where((t) => t.source.equals(source) & t.symbol.equals(symbol))
+          ..orderBy([(t) => OrderingTerm.asc(t.date)]))
+        .get();
+    if (rows.isEmpty) return null;
+    return (
+      minDate: rows.first.date,
+      maxDate: rows.last.date,
+      count: rows.length,
+    );
+  }
+
+  Future<void> upsertFxRate(
+    String currency,
+    String date,
+    double cnyRate, {
+    DateTime? fetchedAt,
+  }) async {
+    final code = currency.trim().toUpperCase();
+    if (code.isEmpty || code == 'CNY' || !cnyRate.isFinite || cnyRate <= 0) {
+      return;
+    }
+    await _db.into(_db.fxHistory).insertOnConflictUpdate(
+      FxHistoryCompanion.insert(
+        currency: code,
+        date: date,
+        cnyRate: cnyRate,
+        fetchedAt: Value(fetchedAt ?? DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> upsertFxHistory(
+    String currency,
+    Map<String, double> rates, {
+    DateTime? fetchedAt,
+  }) async {
+    final code = currency.trim().toUpperCase();
+    if (code.isEmpty || code == 'CNY' || rates.isEmpty) return;
+    final at = fetchedAt ?? DateTime.now();
+    await _db.batch((b) {
+      for (final entry in rates.entries) {
+        if (!entry.value.isFinite || entry.value <= 0) continue;
+        b.insert(
+          _db.fxHistory,
+          FxHistoryCompanion.insert(
+            currency: code,
+            date: entry.key,
+            cnyRate: entry.value,
+            fetchedAt: Value(at),
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+      }
+    });
+  }
+
+  Future<Map<String, double>> getFxHistory(
+    String currency, {
+    String? fromDate,
+    String? toDate,
+  }) async {
+    final code = currency.trim().toUpperCase();
+    final query = _db.select(_db.fxHistory)
+      ..where((t) {
+        var expr = t.currency.equals(code);
+        if (fromDate != null) {
+          expr = expr & t.date.isBiggerOrEqualValue(fromDate);
+        }
+        if (toDate != null) {
+          expr = expr & t.date.isSmallerOrEqualValue(toDate);
+        }
+        return expr;
+      })
+      ..orderBy([(t) => OrderingTerm.asc(t.date)]);
+    final rows = await query.get();
+    return {for (final r in rows) r.date: r.cnyRate};
+  }
+
+  Future<double?> getFxRateOnOrBefore(String currency, String date) async {
+    final code = currency.trim().toUpperCase();
+    if (code == 'CNY') return 1.0;
+    final row = await (_db.select(_db.fxHistory)
+          ..where((t) =>
+              t.currency.equals(code) & t.date.isSmallerOrEqualValue(date))
+          ..orderBy([(t) => OrderingTerm.desc(t.date)])
+          ..limit(1))
+        .getSingleOrNull();
+    return row?.cnyRate;
+  }
+
+  // ---------------------------------------------------------------------------
+  // M3: Canonical Instruments registry
+  // ---------------------------------------------------------------------------
+
+  Future<List<InstrumentRow>> getInstruments() =>
+      _db.select(_db.instruments).get();
+
+  Stream<List<InstrumentRow>> watchInstruments() =>
+      _db.select(_db.instruments).watch();
+
+  Future<InstrumentRow?> getInstrumentByKey(String canonicalKey) =>
+      (_db.select(_db.instruments)
+            ..where((t) => t.canonicalKey.equals(canonicalKey)))
+          .getSingleOrNull();
+
+  Future<InstrumentRow?> getInstrumentByUuid(String uuid) =>
+      (_db.select(_db.instruments)..where((t) => t.uuid.equals(uuid)))
+          .getSingleOrNull();
+
+  Future<void> upsertInstrument(InstrumentsCompanion entry) =>
+      _db.into(_db.instruments).insertOnConflictUpdate(entry);
+
+  /// Finds or creates the canonical [InstrumentRow] matching [holding] and
+  /// links `holding.instrumentUuid` if not yet populated.
+  Future<String> ensureInstrumentForHolding(HoldingRow holding) async {
+    final type = AssetType.fromStorage(holding.assetType);
+    final source = MarketSource.fromStorage(holding.marketSource);
+    final fallbackUuid = holding.uuid ?? 'holding:${holding.id}';
+    final key = canonicalInstrumentKey(
+      assetType: type,
+      marketSource: source,
+      symbol: holding.symbol,
+      currency: holding.currency,
+      fallbackUuid: fallbackUuid,
+    );
+    var instrument = await getInstrumentByKey(key);
+    final now = DateTime.now();
+    if (instrument == null) {
+      final uuid = UuidV7.generate();
+      final pricing = PricingMode.ofAssetType(type);
+      await _db.into(_db.instruments).insert(
+        InstrumentsCompanion.insert(
+          uuid: uuid,
+          canonicalKey: key,
+          name: holding.name,
+          assetType: holding.assetType,
+          marketSource: Value(holding.marketSource),
+          symbol: holding.symbol == null
+              ? const Value.absent()
+              : Value(holding.symbol),
+          currency: Value(holding.currency),
+          pricingMode: pricing.storageName,
+          createdAt: Value(now),
+          updatedAt: Value(now),
+        ),
+      );
+      instrument = await getInstrumentByUuid(uuid);
+    }
+    final targetUuid = instrument!.uuid;
+    if (holding.instrumentUuid != targetUuid) {
+      await (_db.update(_db.holdings)..where((t) => t.id.equals(holding.id)))
+          .write(HoldingsCompanion(instrumentUuid: Value(targetUuid)));
+    }
+    return targetUuid;
+  }
+
+  /// Idempotently populates missing UUIDv7 identifiers and links every holding
+  /// row to its canonical [InstrumentRow].
+  Future<int> backfillInstrumentsForAllHoldings() async {
+    return transaction(() async {
+      // 1. Ensure all core rows have UUIDs (e.g., after legacy restore/import).
+      final accounts = await getAccounts();
+      for (final a in accounts) {
+        if (a.uuid == null || a.uuid!.isEmpty) {
+          await (_db.update(_db.accounts)..where((t) => t.id.equals(a.id)))
+              .write(AccountsCompanion(uuid: Value(UuidV7.generate())));
+        }
+      }
+      final holdings = await getHoldings();
+      var linked = 0;
+      for (final h in holdings) {
+        if (h.uuid == null || h.uuid!.isEmpty) {
+          await (_db.update(_db.holdings)..where((t) => t.id.equals(h.id)))
+              .write(HoldingsCompanion(uuid: Value(UuidV7.generate())));
+        }
+        final before = h.instrumentUuid;
+        final after = await ensureInstrumentForHolding(h);
+        if (before != after) linked++;
+      }
+      final txns = await getTransactions();
+      for (final t in txns) {
+        if (t.uuid == null || t.uuid!.isEmpty) {
+          await (_db.update(_db.transactions)..where((c) => c.id.equals(t.id)))
+              .write(TransactionsCompanion(uuid: Value(UuidV7.generate())));
+        }
+      }
+      final rules = await getAlertRules();
+      for (final r in rules) {
+        if (r.uuid == null || r.uuid!.isEmpty) {
+          await (_db.update(_db.alertRules)..where((c) => c.id.equals(r.id)))
+              .write(AlertRulesCompanion(uuid: Value(UuidV7.generate())));
+        }
+      }
+      return linked;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // M3: Append-only LedgerEvents outbox & inbox
+  // ---------------------------------------------------------------------------
+
+  Future<String> recordLedgerEvent({
+    String? eventId,
+    required String hlc,
+    required String deviceId,
+    required String entityTable,
+    required String entityUuid,
+    required String op,
+    required String payloadJson,
+    bool synced = false,
+  }) async {
+    final id = eventId ?? UuidV7.generate();
+    await _db.into(_db.ledgerEvents).insert(
+      LedgerEventsCompanion.insert(
+        eventId: id,
+        hlc: hlc,
+        deviceId: deviceId,
+        entityTable: entityTable,
+        entityUuid: entityUuid,
+        op: op,
+        payload: Value(payloadJson),
+        synced: Value(synced),
+      ),
+      mode: InsertMode.insertOrIgnore,
+    );
+    return id;
+  }
+
+  Future<List<LedgerEventRow>> getUnsyncedLedgerEvents({int limit = 500}) =>
+      (_db.select(_db.ledgerEvents)
+            ..where((t) => t.synced.equals(false))
+            ..orderBy([(t) => OrderingTerm.asc(t.hlc)])
+            ..limit(limit))
+          .get();
+
+  Future<void> markLedgerEventsSynced(List<String> eventIds) async {
+    if (eventIds.isEmpty) return;
+    await (_db.update(_db.ledgerEvents)
+          ..where((t) => t.eventId.isIn(eventIds)))
+        .write(const LedgerEventsCompanion(synced: Value(true)));
+  }
+
+  Future<bool> hasLedgerEvent(String eventId) async {
+    final row = await (_db.select(_db.ledgerEvents)
+          ..where((t) => t.eventId.equals(eventId)))
+        .getSingleOrNull();
+    return row != null;
+  }
+
+  Future<String?> getLatestLedgerEventHlc(
+    String entityTable,
+    String entityUuid,
+  ) async {
+    final row = await (_db.select(_db.ledgerEvents)
+          ..where(
+            (t) =>
+                t.entityTable.equals(entityTable) &
+                t.entityUuid.equals(entityUuid),
+          )
+          ..orderBy([(t) => OrderingTerm.desc(t.hlc)])
+          ..limit(1))
+        .getSingleOrNull();
+    return row?.hlc;
+  }
+
+  Future<List<LedgerEventRow>> getLedgerEvents({int limit = 500}) =>
+      (_db.select(_db.ledgerEvents)
+            ..orderBy([(t) => OrderingTerm.asc(t.hlc)])
+            ..limit(limit))
+          .get();
 
   /// Runs [action] inside a transaction.
   Future<T> transaction<T>(Future<T> Function() action) =>

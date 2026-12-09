@@ -13,6 +13,8 @@ import '../domain/external_sale_gains.dart';
 import '../domain/holding_valuation.dart';
 import '../domain/holding_details.dart';
 import '../domain/holding_trade_cost.dart';
+import '../domain/instrument_registry.dart';
+import '../domain/performance_metrics.dart';
 import '../domain/product_monthly_earnings.dart';
 import '../domain/transaction_service.dart';
 import '../domain/transaction_identity.dart';
@@ -21,10 +23,13 @@ import '../services/history_backfill_service.dart';
 import '../services/notification_service.dart';
 import '../services/market/market_service.dart';
 import '../services/market/security_search_source.dart';
+import '../services/market/server_market_proxy.dart';
 import '../services/market/trading_calendar_service.dart';
 import '../core/market_session.dart';
 import '../services/product_earnings_service.dart';
 import '../services/snapshot_service.dart';
+import '../sync/event_sync_service.dart';
+import '../sync/sync_service.dart';
 
 /// App-wide database instance.
 final databaseProvider = Provider<AppDatabase>((ref) => AppDatabase());
@@ -128,9 +133,26 @@ final transactionCnyRatesProvider = FutureProvider<Map<String, double>>((
   return rates;
 });
 
+/// Self-hosted `/api/market/*` cache proxy client (transparently falls back
+/// to direct sources when no sync server URL is configured).
+final serverMarketProxyProvider = Provider<ServerMarketProxyClient>((ref) {
+  final dao = ref.watch(daoProvider);
+  final proxy = ServerMarketProxyClient(() async {
+    final url = await dao.getSetting(SyncSettingsKeys.serverUrl);
+    if (url == null || url.trim().isEmpty) return null;
+    final token = await dao.getSetting(SyncSettingsKeys.token);
+    return (url: url, token: token);
+  });
+  ref.onDispose(proxy.close);
+  return proxy;
+});
+
 /// Market data orchestration engine.
 final marketServiceProvider = Provider<MarketService>(
-  (ref) => MarketService(ref.watch(daoProvider)),
+  (ref) => MarketService(
+    ref.watch(daoProvider),
+    proxy: ref.watch(serverMarketProxyProvider),
+  ),
 );
 
 /// Security catalog / name lookup source (shared by add/edit holding dialogs).
@@ -184,6 +206,7 @@ final historyBackfillServiceProvider = Provider<HistoryBackfillService>(
   (ref) => HistoryBackfillService(
     ref.watch(daoProvider),
     market: ref.watch(marketServiceProvider),
+    proxy: ref.watch(serverMarketProxyProvider),
   ),
 );
 
@@ -335,7 +358,29 @@ final productEarningsServiceProvider = Provider<ProductEarningsService>(
   (ref) => ProductEarningsService(
     ref.watch(daoProvider),
     market: ref.watch(marketServiceProvider),
+    proxy: ref.watch(serverMarketProxyProvider),
   ),
+);
+
+/// Standard portfolio performance summary (TWR, XIRR, Max Drawdown,
+/// Volatility, Sharpe ratio) derived from daily CNY snapshots.
+final performanceSummaryProvider = FutureProvider<PerformanceSummary>((
+  ref,
+) async {
+  final snapshots = await ref.watch(snapshotsProvider.future);
+  return const PerformanceCalculator().compute(snapshots);
+});
+
+/// Cross-account grouped positions keyed by canonical instrument identity.
+final instrumentGroupsProvider = Provider<Map<String, List<HoldingRow>>>((ref) {
+  final holdings =
+      ref.watch(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
+  return groupHoldingsByInstrument(holdings);
+});
+
+/// M3 incremental UUIDv7 + HLC event-log sync engine.
+final eventSyncServiceProvider = Provider<EventSyncService>(
+  (ref) => EventSyncService(ref.watch(daoProvider)),
 );
 
 /// Per-product earnings through [year], with the prior baseline retained.

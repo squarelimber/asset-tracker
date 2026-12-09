@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../core/uuid_v7.dart';
 import 'tables.dart';
 
 part 'database.g.dart';
@@ -8,21 +9,25 @@ part 'database.g.dart';
 @DriftDatabase(
   tables: [
     Accounts,
+    Instruments,
     Holdings,
     Transactions,
     PriceCache,
+    PriceHistory,
+    FxHistory,
     Snapshots,
     AlertRules,
     AlertEvents,
     Settings,
     SyncTombstones,
+    LedgerEvents,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 20;
 
   static QueryExecutor _openConnection() {
     // Web requires explicit web options: sqlite3.wasm and drift_worker.js
@@ -35,6 +40,14 @@ class AppDatabase extends _$AppDatabase {
         driftWorker: Uri.parse('drift_worker.js'),
       ),
     );
+  }
+
+  Future<bool> _hasTable(String tableName) async {
+    final match = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+      variables: [Variable(tableName)],
+    ).getSingleOrNull();
+    return match != null;
   }
 
   Future<bool> _hasColumn(TableInfo table, GeneratedColumn column) async {
@@ -205,11 +218,69 @@ class AppDatabase extends _$AppDatabase {
               newColumns: [
                 if (!await _hasColumn(transactions, transactions.legacySyncKey))
                   transactions.legacySyncKey,
+                if (!await _hasColumn(transactions, transactions.uuid))
+                  transactions.uuid,
               ],
             ),
           );
         }
       }
+      // v19 -> v20: M1/M2/M3 backend foundation:
+      // - persistent local price_history & fx_history tables
+      // - canonical instruments table decoupled from per-account holdings
+      // - ledger_events append-only UUIDv7 event log
+      // - nullable uuid / is_operating / instrument_uuid columns on existing
+      //   tables, backfilled with UUIDv7 for existing rows.
+      if (from < 20) {
+        if (!await _hasTable(instruments.actualTableName)) {
+          await m.createTable(instruments);
+        }
+        if (!await _hasTable(priceHistory.actualTableName)) {
+          await m.createTable(priceHistory);
+        }
+        if (!await _hasTable(fxHistory.actualTableName)) {
+          await m.createTable(fxHistory);
+        }
+        if (!await _hasTable(ledgerEvents.actualTableName)) {
+          await m.createTable(ledgerEvents);
+        }
+        if (await _hasTable(accounts.actualTableName)) {
+          await _addMissingColumn(m, accounts, accounts.uuid);
+          await _addMissingColumn(m, accounts, accounts.isOperating);
+        }
+        if (await _hasTable(holdings.actualTableName)) {
+          await _addMissingColumn(m, holdings, holdings.uuid);
+          await _addMissingColumn(m, holdings, holdings.instrumentUuid);
+        }
+        if (await _hasTable(transactions.actualTableName)) {
+          await _addMissingColumn(m, transactions, transactions.uuid);
+        }
+        if (await _hasTable(alertRules.actualTableName)) {
+          await _addMissingColumn(m, alertRules, alertRules.uuid);
+        }
+        await _backfillMissingUuids();
+      }
     }),
   );
+
+  Future<void> _backfillMissingUuids() async {
+    for (final tableName in const [
+      'accounts',
+      'holdings',
+      'transactions',
+      'alert_rules',
+    ]) {
+      if (!await _hasTable(tableName)) continue;
+      final missing = await customSelect(
+        'SELECT id FROM "$tableName" WHERE uuid IS NULL OR uuid = \'\'',
+      ).get();
+      for (final row in missing) {
+        final id = row.read<int>('id');
+        await customStatement(
+          'UPDATE "$tableName" SET uuid = ? WHERE id = ?',
+          [UuidV7.generate(), id],
+        );
+      }
+    }
+  }
 }

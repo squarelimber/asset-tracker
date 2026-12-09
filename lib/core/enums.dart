@@ -198,7 +198,8 @@ enum TransactionType {
   income('收入', 'income', Icons.south_west),
   expense('支出', 'expense', Icons.north_east),
   consume('消费', 'consume', Icons.shopping_cart_outlined),
-  split('份额折算', 'split', Icons.call_split_outlined);
+  split('份额折算', 'split', Icons.call_split_outlined),
+  calibration('余额校准', 'calibration', Icons.tune);
 
   const TransactionType(this.label, this.storageName, this.icon);
 

@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../core/enums.dart';
+import '../data/asset_dao.dart';
 import '../data/database.dart';
 
 /// One-time data migrations that run after the schema is in place.
@@ -66,6 +67,7 @@ class DataMigrationService {
     await _migrateTransferCost();
     await _migrateCostFxRate();
     await _migrateSnapshotLiabilities();
+    await _migrateV20InstrumentsAndUuids();
     // The device-specific 512480 split patch (and its rollback) was
     // removed: it doubled/renormalized every matching holding on every
     // installation, which mis-sized small third-party positions. Devices
@@ -92,7 +94,9 @@ class DataMigrationService {
     await _db.customStatement('''
       CREATE TABLE holdings (
         id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        uuid TEXT NULL,
         account_id INTEGER NOT NULL REFERENCES accounts (id),
+        instrument_uuid TEXT NULL,
         name TEXT NOT NULL,
         asset_type TEXT NOT NULL,
         market_source TEXT NOT NULL DEFAULT 'manual',
@@ -114,6 +118,10 @@ class DataMigrationService {
       );
     ''');
     final oldColumns = await _columnNames('holdings_tmp');
+    final uuidSelect = oldColumns.contains('uuid') ? 'uuid' : 'NULL AS uuid';
+    final instrumentUuidSelect = oldColumns.contains('instrument_uuid')
+        ? 'instrument_uuid'
+        : 'NULL AS instrument_uuid';
     final manualNavSelect = oldColumns.contains('manual_nav_history')
         ? 'manual_nav_history'
         : 'NULL AS manual_nav_history';
@@ -132,15 +140,15 @@ class DataMigrationService {
         // positive cost had been recorded, a 0 had not.
         : 'CASE WHEN cost_price > 0 THEN 1 ELSE 0 END AS cost_recorded';
     await _db.customStatement('''
-      INSERT INTO holdings (id, account_id, name, asset_type, market_source, symbol,
-                            quantity, cost_price, latest_price, manual_nav_history,
-                            currency, cost_fx_rate, purchase_date, risk_level,
-                            category_override, note, archived, cost_recorded,
+      INSERT INTO holdings (id, uuid, account_id, instrument_uuid, name, asset_type,
+                            market_source, symbol, quantity, cost_price, latest_price,
+                            manual_nav_history, currency, cost_fx_rate, purchase_date,
+                            risk_level, category_override, note, archived, cost_recorded,
                             created_at, updated_at)
-      SELECT id, account_id, name, asset_type, market_source, symbol,
-             quantity, cost_price, latest_price, $manualNavSelect,
-             currency, $costFxSelect, purchase_date, $riskSelect,
-             $categorySelect, note, $archivedSelect, $costRecordedSelect,
+      SELECT id, $uuidSelect, account_id, $instrumentUuidSelect, name, asset_type,
+             market_source, symbol, quantity, cost_price, latest_price,
+             $manualNavSelect, currency, $costFxSelect, purchase_date,
+             $riskSelect, $categorySelect, note, $archivedSelect, $costRecordedSelect,
              created_at, updated_at
       FROM holdings_tmp;
     ''');
@@ -401,6 +409,26 @@ class DataMigrationService {
     } catch (_) {
       // Column already present.
     }
+  }
+
+  /// Ensures v20 UUID / Instrument columns exist and links every holding to
+  /// its canonical `Instruments` record. Idempotent on every startup.
+  Future<void> _migrateV20InstrumentsAndUuids() async {
+    for (final ddl in const [
+      'ALTER TABLE accounts ADD COLUMN uuid TEXT NULL;',
+      'ALTER TABLE accounts ADD COLUMN is_operating INTEGER NULL;',
+      'ALTER TABLE holdings ADD COLUMN uuid TEXT NULL;',
+      'ALTER TABLE holdings ADD COLUMN instrument_uuid TEXT NULL;',
+      'ALTER TABLE transactions ADD COLUMN uuid TEXT NULL;',
+      'ALTER TABLE alert_rules ADD COLUMN uuid TEXT NULL;',
+    ]) {
+      try {
+        await _db.customStatement(ddl);
+      } catch (_) {
+        // Column already present.
+      }
+    }
+    await AssetDao(_db).backfillInstrumentsForAllHoldings();
   }
 
   Future<String?> _getSetting(String key) async {

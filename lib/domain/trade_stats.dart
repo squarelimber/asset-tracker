@@ -156,6 +156,8 @@ class TradeStatsCalculator {
           break; // liability change, not a cash flow
         case TransactionType.split:
           break; // share adjustment, not a cash flow
+        case TransactionType.calibration:
+          break; // balance calibration, not an investment trade flow
       }
     }
 

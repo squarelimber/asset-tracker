@@ -414,6 +414,11 @@ class SmoothHistoryCalculator {
             AssetType.fromStorage(h.assetType).isAmountBased) {
           return -moved;
         }
+      case TransactionType.calibration:
+        if (t.holdingId == h.id || t.cashTargetId == h.id) {
+          if (!t.costMoved) return 0;
+          return t.costMovedAmount ?? (t.quantity ?? 0);
+        }
       case TransactionType.dividend ||
           TransactionType.consume ||
           TransactionType.split:
