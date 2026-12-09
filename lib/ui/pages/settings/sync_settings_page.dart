@@ -49,6 +49,10 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
   int? _lastRev;
   String? _error;
   String? _result;
+  List<ServerRevisionMeta>? _revisions;
+  bool _loadingRevisions = false;
+  bool _rollingBack = false;
+  String? _revisionsMessage;
 
   @override
   void initState() {
@@ -178,6 +182,80 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
     }
   }
 
+  Future<void> _loadRevisions() async {
+    final url = _config.url;
+    if (url.isEmpty || validateServerUrl(url) != null || _loadingRevisions) {
+      return;
+    }
+    setState(() {
+      _loadingRevisions = true;
+      _revisionsMessage = null;
+    });
+    final api = SyncApi(url, token: _config.token);
+    try {
+      final list = await api.listRevisions(limit: 20);
+      if (!mounted) return;
+      setState(() {
+        _revisions = list;
+        if (list == null) {
+          _revisionsMessage = '当前服务端为 v1 版本，升级服务端后可启用历史版本回滚';
+        } else if (list.isEmpty) {
+          _revisionsMessage = '云端暂无已归档的历史版本';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _revisionsMessage = '拉取云端版本失败：$e');
+    } finally {
+      api.close();
+      if (mounted) setState(() => _loadingRevisions = false);
+    }
+  }
+
+  Future<void> _rollbackTo(int targetRev) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认回滚云端版本'),
+        content: Text(
+          '将把云端快照回滚至版本 #$targetRev（生成新的前进版本号），'
+          '不会丢失操作历史。确认继续吗？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认回滚'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _rollingBack = true;
+      _revisionsMessage = null;
+    });
+    final api = SyncApi(_config.url, token: _config.token);
+    try {
+      final newRev = await api.rollback(targetRev);
+      if (!mounted) return;
+      setState(() {
+        _lastRev = newRev;
+        _result = '已将云端回滚至 #$targetRev（新版本 #$newRev），建议立即同步或拉取';
+      });
+      await _loadRevisions();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _revisionsMessage = '回滚失败：$e');
+    } finally {
+      api.close();
+      if (mounted) setState(() => _rollingBack = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -286,6 +364,94 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
                       ].join(' · '),
               ),
               trailing: const SizedBox.shrink(),
+            ),
+          ),
+          const SizedBox(height: T.s4),
+          Row(
+            children: [
+              const Expanded(child: SectionHeader(label: '云端历史版本（防误操作回滚）')),
+              TextButton.icon(
+                onPressed: _busy || _loadingRevisions || _config.url.isEmpty
+                    ? null
+                    : _loadRevisions,
+                icon: _loadingRevisions
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.history, size: 16),
+                label: Text(_revisions == null ? '加载版本' : '刷新'),
+              ),
+            ],
+          ),
+          TerminalCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_revisionsMessage != null)
+                  Text(
+                    _revisionsMessage!,
+                    style: context.palette.label(color: context.palette.text3),
+                  )
+                else if (_revisions == null)
+                  Text(
+                    'v2 同步服务端自动归档最近 50 个版本，点击「加载版本」可随时回滚。',
+                    style: context.palette.label(color: context.palette.text3),
+                  )
+                else
+                  for (var i = 0; i < _revisions!.length; i++) ...[
+                    if (i > 0)
+                      Divider(height: 1, color: context.palette.borderSoft),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'rev #${_revisions![i].rev}'
+                                  '${_revisions![i].rev == _lastRev ? ' · 当前' : ''}',
+                                  style: context.palette.mono(
+                                    size: 13,
+                                    weight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  [
+                                    if (_revisions![i].createdAt != null)
+                                      _formatTime(
+                                        _revisions![i].createdAt!
+                                            .toIso8601String(),
+                                      ),
+                                    if (_revisions![i].deviceId != null &&
+                                        _revisions![i].deviceId!.isNotEmpty)
+                                      _revisions![i].deviceId!,
+                                    '${(_revisions![i].bytes / 1024).toStringAsFixed(1)} KB',
+                                  ].join(' · '),
+                                  style: context.palette.label(
+                                    size: 11,
+                                    color: context.palette.text3,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_revisions![i].rev != _lastRev)
+                            OutlinedButton(
+                              onPressed: _rollingBack
+                                  ? null
+                                  : () => _rollbackTo(_revisions![i].rev),
+                              child: const Text('回滚'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+              ],
             ),
           ),
           const SizedBox(height: T.s3),

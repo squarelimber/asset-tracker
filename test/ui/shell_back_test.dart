@@ -104,11 +104,11 @@ void main() {
     await tester.tap(find.text('open settings'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/settings');
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byTooltip('记一笔'), findsNothing);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/holdings');
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byTooltip('记一笔'), findsOneWidget);
     await tester.tap(find.text('open settings'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
@@ -130,7 +130,7 @@ void main() {
     addTearDown(router.dispose);
     await tester.pumpWidget(app(router));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byTooltip('记一笔'), findsNothing);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/portfolio');
@@ -150,22 +150,22 @@ void main() {
           routes: [
             GoRoute(path: '/portfolio', builder: (_, _) => const Scaffold()),
             GoRoute(
-              path: '/holdings',
+              path: '/markets',
               builder: (_, _) => Scaffold(
-                appBar: AppBar(title: const Text('持仓列表')),
+                appBar: AppBar(title: const Text('行情列表')),
                 body: const TextField(),
               ),
             ),
             GoRoute(
-              path: '/accounts',
+              path: '/assets',
               builder: (context, _) => Scaffold(
-                appBar: AppBar(title: const Text('账户列表')),
+                appBar: AppBar(title: const Text('资产列表')),
                 body: Column(
                   children: [
                     const TextField(),
                     TextButton(
-                      onPressed: () => context.push('/accounts/7'),
-                      child: const Text('账户七'),
+                      onPressed: () => context.push('/assets/7'),
+                      child: const Text('资产七'),
                     ),
                   ],
                 ),
@@ -174,7 +174,7 @@ void main() {
                 GoRoute(
                   path: ':id',
                   builder: (_, _) =>
-                      Scaffold(appBar: AppBar(title: const Text('账户详情'))),
+                      Scaffold(appBar: AppBar(title: const Text('资产详情'))),
                 ),
               ],
             ),
@@ -186,19 +186,19 @@ void main() {
     await tester.pumpWidget(app(router));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(NavigationDestination, '持仓'));
+    await tester.tap(find.text('行情').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(NavigationDestination, '账户'));
+    await tester.tap(find.text('资产').first);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '银行');
-    await tester.tap(find.widgetWithText(NavigationDestination, '账户'));
+    await tester.tap(find.text('资产').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('账户七'));
+    await tester.tap(find.text('资产七'));
     await tester.pumpAndSettle();
-    expect(router.state.uri.path, '/accounts/7');
+    expect(router.state.uri.path, '/assets/7');
 
     Future<void> back() async {
-      if (Theme.of(tester.element(find.byType(NavigationBar))).platform ==
+      if (Theme.of(tester.element(find.byTooltip('记一笔'))).platform ==
           TargetPlatform.iOS) {
         await tester.dragFrom(const Offset(1, 300), const Offset(320, 0));
       } else {
@@ -208,7 +208,7 @@ void main() {
     }
 
     await back();
-    expect(router.state.uri.path, '/accounts');
+    expect(router.state.uri.path, '/assets');
     expect(
       tester.widget<EditableText>(find.byType(EditableText)).controller.text,
       '银行',
@@ -217,14 +217,14 @@ void main() {
     expect(router.state.uri.path, '/portfolio');
     expect(router.canPop(), isFalse);
 
-    router.go('/accounts/7');
+    router.go('/assets/7');
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(router.state.uri.path, '/accounts');
-    await tester.tap(find.text('账户七'));
+    expect(router.state.uri.path, '/assets');
+    await tester.tap(find.text('资产七'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(NavigationDestination, '持仓'));
+    await tester.tap(find.text('行情').first);
     await tester.pumpAndSettle();
     await back();
     expect(router.state.uri.path, '/portfolio');

@@ -62,22 +62,24 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('上证指数'), findsOneWidget);
+    // Switch to 全球大盘 to inspect grouped global benchmarks & filters.
+    await tester.tap(find.text('全球大盘'));
+    await tester.pumpAndSettle();
+    expect(find.text('上证指数'), findsWidgets);
     expect(find.text('恒生指数'), findsOneWidget);
     final cards = tester
         .widgetList<QuoteTable>(find.byType(QuoteTable))
         .toList();
-    expect(cards.map((card) => card.group), containsAll(['A股', '港股', '日股']));
+    expect(cards.map((card) => card.group), containsAll(['A股', '亚太']));
     expect(cards.every((card) => card.sessionLabel != null), isTrue);
-    final filter = find.widgetWithText(TerminalChoice, '港股');
+    final filter = find.widgetWithText(TerminalChoice, '亚太');
     expect(tester.getSize(filter).width, 64);
     expect(tester.getSize(filter).height, greaterThanOrEqualTo(44));
-    expect(tester.getSize(find.text('港股').first).width, greaterThan(20));
+    expect(tester.getSize(find.text('亚太').first).width, greaterThan(20));
     await tester.tap(filter);
     await tester.pump();
     expect(find.text('恒生指数'), findsOneWidget);
-    expect(find.text('上证指数'), findsNothing);
-    expect(find.text('日经225'), findsNothing);
+    expect(find.text('日经225'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

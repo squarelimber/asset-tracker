@@ -47,7 +47,11 @@ class GlobalQuoteCatalog {
     GlobalQuoteDef('sz399006', '创业板指', 'A股', 'point'),
     // 亚太
     GlobalQuoteDef('rt_hkHSI', '恒生指数', '亚太', 'point'),
+    GlobalQuoteDef('rt_hkHSTECH', '恒生科技', '亚太', 'point'),
     GlobalQuoteDef('int_nikkei', '日经225', '亚太', 'point'),
+    GlobalQuoteDef('b_KOSPI', '韩国KOSPI', '亚太', 'point'),
+    GlobalQuoteDef('b_TWSE', '台湾加权', '亚太', 'point'),
+    GlobalQuoteDef('b_SENSEX', '印度Sensex', '亚太', 'point'),
     // 欧美
     GlobalQuoteDef(r'gb_$dji', '道琼斯', '欧美', 'point'),
     GlobalQuoteDef('gb_inx', '标普500', '欧美', 'point'),
@@ -163,8 +167,8 @@ class GlobalQuoteSource {
       if (prev <= 0) return null;
       return _quote(def, price, change, prev);
     }
-    if (code.startsWith('int_')) {
-      // Global: name, price, change, changePct
+    if (code.startsWith('int_') || code.startsWith('b_')) {
+      // Global (int_* / b_*): name, price, change, changePct
       if (f.length < 4) return null;
       final price = double.tryParse(f[1]);
       final change = double.tryParse(f[2]);
@@ -251,7 +255,8 @@ class GlobalQuoteSource {
     'sz399001': 'sz399001',
     'sz399006': 'sz399006',
     'rt_hkHSI': 'hkHSI',
-    // int_nikkei: no Tencent symbol; skipped on the web.
+    'rt_hkHSTECH': 'hkHSTECH',
+    // int_nikkei / b_KOSPI / b_TWSE / b_SENSEX: no Tencent symbol; skipped on web.
     r'gb_$dji': 'usDJI',
     'gb_inx': 'usINX',
     'gb_ixic': 'usIXIC',

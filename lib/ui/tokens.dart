@@ -23,6 +23,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
     this.down = T.down,
     this.warning = T.warning,
     this.trendFrom = T.trendFrom,
+    this.cardBg1 = const Color(0xFF1F2B38),
+    this.cardBg2 = const Color(0xFF2D3B4A),
+    this.cardBg3 = const Color(0xFF1A2027),
+    this.cardGlow1 = const Color(0x3DD5B276),
+    this.cardGlow2 = const Color(0x339BAFC3),
+    this.cardBorder = const Color(0x73D5B276),
+    this.cardDivider = const Color(0x24E6E8EB),
+    this.cardText1 = const Color(0xFFF3F5F7),
+    this.cardText2 = const Color(0xB8E6E8EB),
+    this.cardText3 = const Color(0x80E6E8EB),
+    this.cardUp = const Color(0xFFFF9C98),
+    this.cardDown = const Color(0xFF7ED4B8),
+    this.cardAccent = const Color(0xFFE5C487),
   });
 
   static const graphite = AppPalette(
@@ -35,7 +48,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     overviewGradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      colors: [Color(0xFF263341), Color(0xFF22272F)],
+      colors: [Color(0xFF1F2B38), Color(0xFF2D3B4A), Color(0xFF1A2027)],
     ),
   );
 
@@ -56,8 +69,23 @@ class AppPalette extends ThemeExtension<AppPalette> {
     onAccent: Colors.white,
     trendFrom: Color(0xFF384F86),
     overviewGradient: LinearGradient(
-      colors: [Color(0xFFFFFCF6), Color(0xFFFFFCF6)],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF1E2E52), Color(0xFF2D4578), Color(0xFF17233D)],
     ),
+    cardBg1: Color(0xFF1E2E52),
+    cardBg2: Color(0xFF2D4578),
+    cardBg3: Color(0xFF17233D),
+    cardGlow1: Color(0x47E2BD78),
+    cardGlow2: Color(0x427298E0),
+    cardBorder: Color(0x85C4A872),
+    cardDivider: Color(0x26FFFCF6),
+    cardText1: Color(0xFFFFFDF8),
+    cardText2: Color(0xC2FFFCF6),
+    cardText3: Color(0x85FFFCF6),
+    cardUp: Color(0xFFFFA6A2),
+    cardDown: Color(0xFF82DFC1),
+    cardAccent: Color(0xFFE8C784),
   );
 
   static const deepSeaAmber = AppPalette(
@@ -76,8 +104,23 @@ class AppPalette extends ThemeExtension<AppPalette> {
     onAccent: Color(0xFF0D1A27),
     trendFrom: Color(0xFFEBB971),
     overviewGradient: LinearGradient(
-      colors: [Color(0xFF172A3A), Color(0xFF172A3A)],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF0E2336), Color(0xFF1D3E59), Color(0xFF102030)],
     ),
+    cardBg1: Color(0xFF0E2336),
+    cardBg2: Color(0xFF1D3E59),
+    cardBg3: Color(0xFF102030),
+    cardGlow1: Color(0x52EBB971),
+    cardGlow2: Color(0x3D4194C6),
+    cardBorder: Color(0x8AEBB971),
+    cardDivider: Color(0x26F7F2E8),
+    cardText1: Color(0xFFFAF5EC),
+    cardText2: Color(0xC2F7F2E8),
+    cardText3: Color(0x85F7F2E8),
+    cardUp: Color(0xFFFFA69F),
+    cardDown: Color(0xFF7DE0B9),
+    cardAccent: Color(0xFFF4C77E),
   );
 
   static const porcelainIris = AppPalette(
@@ -97,8 +140,23 @@ class AppPalette extends ThemeExtension<AppPalette> {
     onAccent: Colors.white,
     trendFrom: Color(0xFF7354AF),
     overviewGradient: LinearGradient(
-      colors: [Color(0xFFFDFCFF), Color(0xFFFDFCFF)],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF37255A), Color(0xFF543984), Color(0xFF281B42)],
     ),
+    cardBg1: Color(0xFF37255A),
+    cardBg2: Color(0xFF543984),
+    cardBg3: Color(0xFF281B42),
+    cardGlow1: Color(0x4DD4B6FF),
+    cardGlow2: Color(0x38F2BEDA),
+    cardBorder: Color(0x85C4ACF2),
+    cardDivider: Color(0x29FDFCFF),
+    cardText1: Color(0xFFFDFCFF),
+    cardText2: Color(0xC7FDFCFF),
+    cardText3: Color(0x8AFDFCFF),
+    cardUp: Color(0xFFFFAEBF),
+    cardDown: Color(0xFF8EE2CA),
+    cardAccent: Color(0xFFDFC9FF),
   );
 
   static const cocoaMoonlight = AppPalette(
@@ -107,7 +165,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     surface2: Color(0xFF3C3332),
     border: Color(0xFF70615C),
     borderSoft: Color(0xFF504441),
-    accent: Color(0xFFA8C8ED),
+    // Warm moonlight champagne gold (harmonized with cocoa — no cold blue).
+    accent: Color(0xFFE2C59B),
     text1: Color(0xFFFAEEE4),
     text2: Color(0xFFCEC1B9),
     text3: Color(0xFFB7A8A1),
@@ -115,10 +174,25 @@ class AppPalette extends ThemeExtension<AppPalette> {
     down: Color(0xFF91D4AA),
     warning: Color(0xFFEDC481),
     onAccent: Color(0xFF211C1B),
-    trendFrom: Color(0xFFA8C8ED),
+    trendFrom: Color(0xFFE2C59B),
     overviewGradient: LinearGradient(
-      colors: [Color(0xFF302929), Color(0xFF302929)],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF3A2A24), Color(0xFF543D33), Color(0xFF291E1B)],
     ),
+    cardBg1: Color(0xFF3A2A24),
+    cardBg2: Color(0xFF543D33),
+    cardBg3: Color(0xFF291E1B),
+    cardGlow1: Color(0x4DEDC481),
+    cardGlow2: Color(0x3DD9A58E),
+    cardBorder: Color(0x85E2C59B),
+    cardDivider: Color(0x26FAEEE4),
+    cardText1: Color(0xFFFDF5EE),
+    cardText2: Color(0xC2FAEEE4),
+    cardText3: Color(0x85FAEEE4),
+    cardUp: Color(0xFFFFADA8),
+    cardDown: Color(0xFF9BE0B4),
+    cardAccent: Color(0xFFF0D2A4),
   );
 
   static AppPalette forPreset(AppColorPreset preset) => switch (preset) {
@@ -145,6 +219,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color down;
   final Color warning;
   final Color trendFrom;
+  final Color cardBg1;
+  final Color cardBg2;
+  final Color cardBg3;
+  final Color cardGlow1;
+  final Color cardGlow2;
+  final Color cardBorder;
+  final Color cardDivider;
+  final Color cardText1;
+  final Color cardText2;
+  final Color cardText3;
+  final Color cardUp;
+  final Color cardDown;
+  final Color cardAccent;
 
   bool get isLight => brightness == Brightness.light;
   Color get trendTo => trendFrom;
@@ -221,6 +308,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? down,
     Color? warning,
     Color? trendFrom,
+    Color? cardBg1,
+    Color? cardBg2,
+    Color? cardBg3,
+    Color? cardGlow1,
+    Color? cardGlow2,
+    Color? cardBorder,
+    Color? cardDivider,
+    Color? cardText1,
+    Color? cardText2,
+    Color? cardText3,
+    Color? cardUp,
+    Color? cardDown,
+    Color? cardAccent,
   }) => AppPalette(
     bg: bg ?? this.bg,
     surface: surface ?? this.surface,
@@ -238,6 +338,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
     down: down ?? this.down,
     warning: warning ?? this.warning,
     trendFrom: trendFrom ?? this.trendFrom,
+    cardBg1: cardBg1 ?? this.cardBg1,
+    cardBg2: cardBg2 ?? this.cardBg2,
+    cardBg3: cardBg3 ?? this.cardBg3,
+    cardGlow1: cardGlow1 ?? this.cardGlow1,
+    cardGlow2: cardGlow2 ?? this.cardGlow2,
+    cardBorder: cardBorder ?? this.cardBorder,
+    cardDivider: cardDivider ?? this.cardDivider,
+    cardText1: cardText1 ?? this.cardText1,
+    cardText2: cardText2 ?? this.cardText2,
+    cardText3: cardText3 ?? this.cardText3,
+    cardUp: cardUp ?? this.cardUp,
+    cardDown: cardDown ?? this.cardDown,
+    cardAccent: cardAccent ?? this.cardAccent,
   );
 
   @override
@@ -264,6 +377,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
         other.overviewGradient,
         t,
       )!,
+      cardBg1: Color.lerp(cardBg1, other.cardBg1, t)!,
+      cardBg2: Color.lerp(cardBg2, other.cardBg2, t)!,
+      cardBg3: Color.lerp(cardBg3, other.cardBg3, t)!,
+      cardGlow1: Color.lerp(cardGlow1, other.cardGlow1, t)!,
+      cardGlow2: Color.lerp(cardGlow2, other.cardGlow2, t)!,
+      cardBorder: Color.lerp(cardBorder, other.cardBorder, t)!,
+      cardDivider: Color.lerp(cardDivider, other.cardDivider, t)!,
+      cardText1: Color.lerp(cardText1, other.cardText1, t)!,
+      cardText2: Color.lerp(cardText2, other.cardText2, t)!,
+      cardText3: Color.lerp(cardText3, other.cardText3, t)!,
+      cardUp: Color.lerp(cardUp, other.cardUp, t)!,
+      cardDown: Color.lerp(cardDown, other.cardDown, t)!,
+      cardAccent: Color.lerp(cardAccent, other.cardAccent, t)!,
     );
   }
 }

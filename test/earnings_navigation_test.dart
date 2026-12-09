@@ -159,11 +159,11 @@ void main() {
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }
-        if (width < 1100) {
-          await tester.tap(find.byTooltip('收益日历'));
-        } else {
-          await tester.tap(find.text('收益日历'));
+        await tester.tap(find.text('复盘').first);
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(milliseconds: 300));
         }
+        await tester.tap(find.byTooltip('收益日历'));
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }
@@ -183,9 +183,11 @@ void main() {
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }
-        expect(router.state.uri.path, '/portfolio');
+        expect(router.state.uri.path, '/review');
 
         if (width < 1100) {
+          await tester.tap(find.text('总览').first);
+          await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('设置'));
           await tester.pumpAndSettle();
           expect(router.state.uri.path, '/settings');
@@ -194,15 +196,15 @@ void main() {
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
           expect(router.state.uri.path, '/portfolio');
-          await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('账户')));
+          await tester.tap(find.text('资产').first);
           await tester.pumpAndSettle();
-          expect(find.byTooltip('设置'), findsNothing);
-          await tester.tap(find.text('全部流水'));
+          expect(router.state.uri.path, '/assets');
+          await tester.tap(find.byTooltip('交易流水'));
           await tester.pumpAndSettle();
           expect(router.state.uri.path, '/transactions');
           await tester.tap(find.byTooltip('返回'));
           await tester.pumpAndSettle();
-          expect(router.state.uri.path, '/accounts');
+          expect(router.state.uri.path, '/assets');
         }
 
         router.go('/earnings-calendar');
@@ -213,7 +215,7 @@ void main() {
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }
-        expect(router.state.uri.path, '/stats');
+        expect(router.state.uri.path, '/review');
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 1));

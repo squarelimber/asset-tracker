@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/providers.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../services/market/kline_source.dart';
@@ -7,6 +9,7 @@ import '../../components/error_state.dart';
 import '../../components/kline_chart.dart';
 import '../../components/terminal_choice.dart';
 import '../../tokens.dart';
+import 'watchlist_store.dart';
 
 /// Historical candlesticks for an index or a searched security.
 class KlinePage extends StatefulWidget {
@@ -59,8 +62,17 @@ class _KlinePageState extends State<KlinePage> {
   Widget build(BuildContext context) {
     final isIndex = _symbols.containsKey(_symbol);
     final name = _symbols[_symbol] ?? widget.initialName ?? _symbol;
+    final hasProviderScope =
+        context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() !=
+        null;
     return Scaffold(
-      appBar: AppBar(title: Text(isIndex ? '指数 K 线' : '证券 K 线')),
+      appBar: AppBar(
+        title: Text(isIndex ? '指数 K 线' : '证券 K 线'),
+        actions: [
+          if (!isIndex && hasProviderScope)
+            _KlineWatchlistButton(symbol: _symbol, name: name),
+        ],
+      ),
       body: ResponsiveShell(
         child: ListView(
           children: [
@@ -101,7 +113,10 @@ class _KlinePageState extends State<KlinePage> {
                 const SizedBox(width: T.s2),
                 Text(
                   _symbol.toUpperCase(),
-                  style: context.palette.mono(size: 11, color: context.palette.text3),
+                  style: context.palette.mono(
+                    size: 11,
+                    color: context.palette.text3,
+                  ),
                 ),
                 const Spacer(),
                 IconButton(
@@ -158,7 +173,10 @@ class _KlinePageState extends State<KlinePage> {
                   children: [
                     Text(
                       '最近 K 线  ${Formats.num(latest.close)}',
-                      style: context.palette.mono(size: 19, weight: FontWeight.w600),
+                      style: context.palette.mono(
+                        size: 19,
+                        weight: FontWeight.w600,
+                      ),
                     ),
                     const SizedBox(height: T.s1),
                     Text(
@@ -166,7 +184,10 @@ class _KlinePageState extends State<KlinePage> {
                       style: context.palette.label(),
                     ),
                     if (DateTime.now().difference(latest.date).inDays > 14)
-                      Text('行情已较长时间未更新，证券可能已停牌或退市。', style: context.palette.label()),
+                      Text(
+                        '行情已较长时间未更新，证券可能已停牌或退市。',
+                        style: context.palette.label(),
+                      ),
                     const SizedBox(height: T.s3),
                     KlineChart(bars: bars),
                   ],
@@ -176,6 +197,41 @@ class _KlinePageState extends State<KlinePage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _KlineWatchlistButton extends ConsumerWidget {
+  const _KlineWatchlistButton({required this.symbol, required this.name});
+
+  final String symbol;
+  final String name;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final watchlist =
+        ref.watch(marketWatchlistProvider).valueOrNull ??
+        const <WatchlistItem>[];
+    final inWatchlist = watchlist.any(
+      (e) => e.symbol.toLowerCase() == symbol.toLowerCase(),
+    );
+    return TextButton.icon(
+      onPressed: () async {
+        final dao = ref.read(daoProvider);
+        final added = await toggleWatchlistItem(
+          dao,
+          WatchlistItem(symbol: symbol, name: name),
+        );
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(added ? '已加入关注自选' : '已移出关注自选')),
+        );
+      },
+      icon: Icon(
+        inWatchlist ? Icons.check_circle_outline : Icons.add_circle_outline,
+        size: 16,
+      ),
+      label: Text(inWatchlist ? '已关注' : '加自选'),
     );
   }
 }

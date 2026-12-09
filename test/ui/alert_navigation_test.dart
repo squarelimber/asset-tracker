@@ -39,11 +39,11 @@ void main() {
     await tester.tap(find.text('打开提醒'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/alerts');
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byTooltip('记一笔'), findsNothing);
     await tester.tap(find.text('通知设置'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/settings');
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byTooltip('记一笔'), findsNothing);
     await tester.tap(find.text('同步设置'));
     await tester.pumpAndSettle();
     expect(find.byType(SyncSettingsPage), findsOneWidget);
@@ -56,7 +56,7 @@ void main() {
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/holdings');
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byTooltip('记一笔'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -40,13 +40,18 @@ class TransactionTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final type = TransactionType.fromStorage(txn.type);
     final hide = ref.watch(hideAmountsProvider);
-    final isIn =
-        type == TransactionType.buy ||
-        type == TransactionType.transferIn ||
-        type == TransactionType.income ||
-        type == TransactionType.dividend;
+    final isCalibration = type == TransactionType.calibration;
+    final calibrationDelta = isCalibration ? (txn.quantity ?? txn.amount) : 0.0;
+    final isIn = isCalibration
+        ? calibrationDelta >= 0
+        : (type == TransactionType.buy ||
+              type == TransactionType.transferIn ||
+              type == TransactionType.income ||
+              type == TransactionType.dividend);
     final isSplit = type == TransactionType.split;
     final color = repaymentLabel != null || isSplit
+        ? context.palette.text3
+        : (isCalibration && calibrationDelta == 0)
         ? context.palette.text3
         : context.palette.changeColor(isIn ? 1 : -1);
     final realized =

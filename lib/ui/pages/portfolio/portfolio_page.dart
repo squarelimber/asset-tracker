@@ -14,6 +14,7 @@ import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/portfolio_calculator.dart';
 import '../../../domain/portfolio_intraday.dart';
+import '../../../domain/target_allocation.dart';
 import '../../../services/history_backfill_service.dart';
 import '../../../services/market/market_service.dart';
 import '../../components/overview_app_bar_actions.dart';
@@ -21,8 +22,11 @@ import '../../components/asset_overview_card.dart';
 import '../../components/error_state.dart';
 import '../../components/key_shortcuts.dart';
 import '../../components/rotating_spotlight_card.dart';
+import '../../components/section_header.dart';
 import '../../components/session_chip.dart';
+import '../../components/terminal_card.dart';
 import '../../tokens.dart';
+import '../assets/balance_calibration_sheet.dart';
 import '../holdings/open_holding_details.dart';
 import 'day_detail_sheet.dart';
 import 'portfolio_intraday.dart';
@@ -405,19 +409,44 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
                 ),
               ),
             ),
-          _KpiRow(summary: s),
-          const SizedBox(height: T.s3),
-          PortfolioIntradayCard(day: _marketDay, session: _session),
+          // Hero row: bank-card-proportioned AssetOverviewCard paired with
+          // intraday chart on wide desktop, stacked cleanly on phone.
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 960) {
+                return Column(
+                  children: [
+                    _KpiRow(summary: s),
+                    const SizedBox(height: T.s3),
+                    PortfolioIntradayCard(day: _marketDay, session: _session),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 396, child: _KpiRow(summary: s)),
+                  const SizedBox(width: T.s3),
+                  Expanded(
+                    child: PortfolioIntradayCard(
+                      day: _marketDay,
+                      session: _session,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
           // 轮动焦点卡：今日最佳 / 今日最差 / 本月最佳（自动切换）。
           const RotatingSpotlightCard(),
           const SizedBox(height: T.s3),
+          // 待办事项 + 原版圆环资产配置（长期净值趋势图已移至「复盘」页）
           LayoutBuilder(
             builder: (context, constraints) {
-              // Use the content width: the desktop sidebar consumes space too.
-              if (constraints.maxWidth < 1000) {
+              if (constraints.maxWidth < 960) {
                 return Column(
                   children: [
-                    NetWorthChart(),
+                    _PortfolioTodoCard(summary: s),
                     const SizedBox(height: T.s3),
                     AllocationCard(summary: s),
                   ],
@@ -426,9 +455,9 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(flex: 3, child: NetWorthChart()),
+                  Expanded(flex: 2, child: _PortfolioTodoCard(summary: s)),
                   const SizedBox(width: T.s3),
-                  Expanded(flex: 2, child: AllocationCard(summary: s)),
+                  Expanded(flex: 3, child: AllocationCard(summary: s)),
                 ],
               );
             },
@@ -550,6 +579,157 @@ class _KpiRow extends ConsumerWidget {
         final now = ref.read(hideAmountsProvider);
         ref.read(hideAmountsProvider.notifier).state = !now;
       },
+    );
+  }
+}
+
+/// Lightweight overview action reminders (calibration cadence & allocation drift).
+class _PortfolioTodoCard extends ConsumerWidget {
+  const _PortfolioTodoCard({required this.summary});
+
+  final PortfolioSummary summary;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final palette = context.palette;
+    final holdings =
+        ref.watch(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
+    final txns =
+        ref.watch(transactionsProvider).valueOrNull ?? const <TransactionRow>[];
+    final plan =
+        ref.watch(targetAllocationProvider).valueOrNull ??
+        const <AssetCategory, double>{};
+
+    final hasCalibratable = holdings.any((h) {
+      if (h.archived) return false;
+      final t = AssetType.fromStorage(h.assetType);
+      return t.isAmountBased || t == AssetType.liability;
+    });
+    final lastCalibration = txns
+        .where((t) => t.type == TransactionType.calibration.storageName)
+        .map((t) => t.occurredAt)
+        .fold<DateTime?>(
+          null,
+          (latest, d) => latest == null || d.isAfter(latest) ? d : latest,
+        );
+    final daysSinceCalibration = lastCalibration == null
+        ? null
+        : DateTime.now().difference(lastCalibration).inDays;
+    final needsCalibration =
+        hasCalibratable &&
+        (daysSinceCalibration == null || daysSinceCalibration >= 7);
+
+    final todos =
+        <({String text, String cta, bool warn, VoidCallback onTap})>[];
+    if (needsCalibration) {
+      todos.add((
+        text: daysSinceCalibration == null
+            ? '现金/理财/信用卡尚未进行过余额校准'
+            : '日常账户已 $daysSinceCalibration 天未校准余额',
+        cta: '去对账',
+        warn: true,
+        onTap: () => showBalanceCalibrationSheet(context),
+      ));
+    }
+
+    if (summary.totalAssets > 0 && plan.isNotEmpty) {
+      for (final b in summary.categoryBreakdown) {
+        final target = plan[b.category] ?? 0;
+        if (target <= 0) continue;
+        final pp = ((b.marketValue / summary.totalAssets - target) * 100)
+            .round();
+        if (pp.abs() >= 5) {
+          todos.add((
+            text:
+                '${b.category.label}占比偏离目标 ${pp > 0 ? '+' : ''}$pp pp',
+            cta: '看健康度',
+            warn: false,
+            onTap: () => context.push('/review?tab=1'),
+          ));
+          break;
+        }
+      }
+    }
+
+    if (todos.isEmpty) {
+      return TerminalCard(
+        child: Row(
+          children: [
+            Icon(Icons.check_circle_outline, size: 16, color: palette.down),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '账本状态良好，暂无待处理对账或偏离提醒',
+                style: palette.label(size: 12, color: palette.text2),
+              ),
+            ),
+            if (hasCalibratable)
+              TextButton(
+                onPressed: () => showBalanceCalibrationSheet(context),
+                child: const Text('余额校准'),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return TerminalCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: SectionHeader(label: '待办事项 (${todos.length})')),
+              Text(
+                '自动检测',
+                style: palette.label(size: 10, color: palette.text3),
+              ),
+            ],
+          ),
+          const SizedBox(height: T.s2),
+          for (var i = 0; i < todos.length; i++) ...[
+            if (i > 0) const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: palette.bg,
+                borderRadius: BorderRadius.circular(T.rInput),
+                border: Border.all(color: palette.borderSoft),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 3,
+                    height: 18,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color: todos[i].warn ? palette.warning : palette.accent,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      todos[i].text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: palette.text1),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: todos[i].onTap,
+                    child: Text('${todos[i].cta} ›'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

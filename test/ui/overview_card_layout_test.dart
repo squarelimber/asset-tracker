@@ -128,26 +128,20 @@ void main() {
     },
   );
 
-  testWidgets('desktop 1280px: 4-in-a-row (1 row of 4 cells)', (tester) async {
+  testWidgets('desktop 1280px: bank-card layout retains all 4 metrics cleanly', (
+    tester,
+  ) async {
     await pumpCard(tester, const Size(1280, 800));
-
-    final rows = tester.widgetList<Row>(find.byType(Row));
-    expect(
-      rows
-          .where((row) => row.children.whereType<Expanded>().length == 4)
-          .length,
-      1,
-      reason: 'Desktop should render 1 row (4 columns)',
-    );
 
     for (final label in ['总资产', '总负债', '净资产', '今日盈亏']) {
       expect(find.text(label), findsOneWidget, reason: '$label duplicated');
-      expect(cellCount(tester, label), 4);
     }
+    expect(cellCount(tester, '总资产'), 2);
     expect(
-      identical(rowOf(tester, '总资产'), rowOf(tester, '今日盈亏')),
+      identical(rowOf(tester, '总资产'), rowOf(tester, '总负债')),
       isTrue,
-      reason: 'all four cells must share the single row',
+      reason: '总资产 and 总负债 share the bank-card footer row',
     );
+    expect(tester.takeException(), isNull);
   });
 }

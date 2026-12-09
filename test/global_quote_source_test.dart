@@ -65,6 +65,33 @@ void main() {
     expect(nk.changePct, closeTo(-0.009, 1e-9));
   });
 
+  test('parses expanded Asia-Pacific indices (rt_hkHSTECH & b_ prefix)', () async {
+    final source = _sourceWith(
+      'var hq_str_rt_hkHSTECH="HSTECH,HSTECH,5100.0,5000.0,5200.0,5050.0,5150.0,150.0";'
+      'var hq_str_b_KOSPI="KOSPI,2550.40,25.50,1.01";'
+      'var hq_str_b_TWSE="TWSE,22800.00,-120.00,-0.52";'
+      'var hq_str_b_SENSEX="SENSEX,79500.25,310.50,0.39";',
+    );
+    final quotes = await source.fetch();
+    final hstech = quotes.firstWhere((q) => q.code == 'rt_hkHSTECH');
+    expect(hstech.group, '亚太');
+    expect(hstech.price, 5150.0);
+    expect(hstech.changePct, closeTo(0.03, 1e-9));
+
+    final kospi = quotes.firstWhere((q) => q.code == 'b_KOSPI');
+    expect(kospi.group, '亚太');
+    expect(kospi.price, 2550.40);
+    expect(kospi.changePct, closeTo(0.0101, 1e-9));
+
+    final twse = quotes.firstWhere((q) => q.code == 'b_TWSE');
+    expect(twse.group, '亚太');
+    expect(twse.change, -120.00);
+
+    final sensex = quotes.firstWhere((q) => q.code == 'b_SENSEX');
+    expect(sensex.group, '亚太');
+    expect(sensex.price, 79500.25);
+  });
+
   test('parses commodity quotes (hf_ prefix)', () async {
     final source = _sourceWith(
         'var hq_str_hf_CL="77.031,,77.080,77.110,78.770,76.530,04:59:59,77.290,78.170";');

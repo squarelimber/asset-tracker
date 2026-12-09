@@ -9,8 +9,8 @@ import 'package:asset_tracker/services/market/market_service.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_intraday.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_widgets.dart';
+import 'package:asset_tracker/ui/pages/review/review_page.dart';
 import 'package:asset_tracker/ui/pages/stats/category_earnings_page.dart';
-import 'package:asset_tracker/ui/pages/stats/stats_page.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -100,21 +100,34 @@ Future<void> _mountApp(WidgetTester tester, double width) async {
 }
 
 void _expectAnalysisNavigationHidden() {
-  expect(find.byType(NavigationBar), findsNothing);
-  expect(find.text('资产管理'), findsNothing);
+  expect(find.byTooltip('记一笔'), findsNothing);
+  expect(find.text('核心视图'), findsNothing);
 }
 
 void main() {
   for (final width in [390.0, 1280.0]) {
     testWidgets(
-      'stats and allocation open category earnings and return to their source ($width)',
+      'review and allocation open category earnings and return to their source ($width)',
       (tester) async {
         await _mountApp(tester, width);
 
-        await tester.tap(find.text('统计'));
+        await tester.tap(find.text('复盘').first);
         await _pumpNavigation(tester);
-        expect(find.byType(StatsPage), findsOneWidget);
-        await tester.tap(find.widgetWithText(OutlinedButton, '分类收益'));
+        expect(find.byType(ReviewPage), findsOneWidget);
+        final catBtn = find.text('分类收益归因');
+        await tester.scrollUntilVisible(
+          catBtn,
+          300,
+          scrollable: find
+              .descendant(
+                of: find.byType(ReviewPage),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.ensureVisible(catBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(catBtn);
         await _pumpNavigation(tester);
         expect(find.byType(CategoryEarningsPage), findsOneWidget);
         _expectAnalysisNavigationHidden();
@@ -122,9 +135,9 @@ void main() {
         expect(find.textContaining('10.00'), findsWidgets);
         await tester.tap(find.byTooltip('返回'));
         await _pumpNavigation(tester);
-        expect(find.byType(StatsPage), findsOneWidget);
+        expect(find.byType(ReviewPage), findsOneWidget);
 
-        final router = GoRouter.of(tester.element(find.byType(StatsPage)));
+        final router = GoRouter.of(tester.element(find.byType(ReviewPage)));
         router.go('/portfolio');
         await _pumpNavigation(tester);
         final shortcut = find.descendant(
@@ -159,7 +172,7 @@ void main() {
     );
 
     testWidgets(
-      'direct category link preserves classification, masks amounts and falls back to stats ($width)',
+      'direct category link preserves classification, masks amounts and falls back to review ($width)',
       (tester) async {
         await _mountApp(tester, width);
         final router = GoRouter.of(tester.element(find.byType(PortfolioPage)));
@@ -180,13 +193,13 @@ void main() {
         expect(find.textContaining('0.91%'), findsNothing);
         await tester.tap(find.byTooltip('返回'));
         await _pumpNavigation(tester);
-        expect(router.state.uri.path, '/stats');
+        expect(router.state.uri.path, '/review');
 
         router.go('/category-earnings');
         await _pumpNavigation(tester);
         await tester.binding.handlePopRoute();
         await _pumpNavigation(tester);
-        expect(router.state.uri.path, '/stats');
+        expect(router.state.uri.path, '/review');
         expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(const SizedBox.shrink());

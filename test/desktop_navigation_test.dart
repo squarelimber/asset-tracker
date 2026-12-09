@@ -22,6 +22,8 @@ GoRouter _router({bool hasAccounts = false}) => GoRouter(
               Scaffold(body: PortfolioWelcome(hasAccounts: hasAccounts)),
         ),
         for (final path in [
+          'assets',
+          'review',
           'accounts',
           'holdings',
           'markets',
@@ -49,7 +51,9 @@ void main() {
     final router = _router();
     addTearDown(router.dispose);
     await tester.pumpWidget(
-      MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+      ProviderScope(
+        child: MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -72,7 +76,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
       await tester.pumpAndSettle();
       expect(find.text('确认操作'), findsOneWidget);
-      expect(find.text('page:holdings'), findsNothing);
+      expect(find.text('page:assets'), findsNothing);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
     }
@@ -84,7 +88,7 @@ void main() {
     expect(find.byType(PortfolioWelcome), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
     await tester.pumpAndSettle();
-    expect(find.text('page:holdings'), findsOneWidget);
+    expect(find.text('page:assets'), findsOneWidget);
   });
 
   testWidgets('desktop secondary navigation selects only its own destination', (
@@ -96,7 +100,9 @@ void main() {
     final router = _router();
     addTearDown(router.dispose);
     await tester.pumpWidget(
-      MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+      ProviderScope(
+        child: MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -136,7 +142,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(
-      find.descendant(of: find.byType(ListView), matching: find.text('持仓')),
+      find.descendant(of: find.byType(ListView), matching: find.text('资产')),
     );
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
@@ -173,7 +179,7 @@ void main() {
       platform: 'windows',
     );
     await tester.pumpAndSettle();
-    expect(router.state.uri.path, '/holdings');
+    expect(router.state.uri.path, '/assets');
     await altLeft();
     expect(router.state.uri.path, '/portfolio');
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
@@ -188,7 +194,12 @@ void main() {
         final router = _router(hasAccounts: true);
         addTearDown(router.dispose);
         await tester.pumpWidget(
-          MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+          ProviderScope(
+            child: MaterialApp.router(
+              theme: AppTheme.dark(),
+              routerConfig: router,
+            ),
+          ),
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

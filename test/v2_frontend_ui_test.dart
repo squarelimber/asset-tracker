@@ -1,0 +1,474 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:asset_tracker/app/providers.dart';
+import 'package:asset_tracker/app/theme.dart';
+import 'package:asset_tracker/core/enums.dart';
+import 'package:asset_tracker/core/ui_prefs.dart';
+import 'package:asset_tracker/data/asset_dao.dart';
+import 'package:asset_tracker/data/database.dart';
+import 'package:asset_tracker/services/market/global_quote_source.dart';
+import 'package:asset_tracker/ui/components/asset_overview_card.dart';
+import 'package:asset_tracker/ui/components/transaction_tile.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
+import 'package:asset_tracker/ui/pages/assets/balance_calibration_sheet.dart';
+import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
+import 'package:asset_tracker/ui/pages/assets/quick_record_sheet.dart';
+import 'package:asset_tracker/ui/pages/markets/markets_page.dart';
+import 'package:asset_tracker/ui/pages/review/review_page.dart';
+import 'package:asset_tracker/ui/tokens.dart';
+
+const _sampleGlobalQuotes = [
+  GlobalQuote(
+    code: 'sh000001',
+    name: '上证指数',
+    group: 'A股',
+    price: 3350.25,
+    change: 18.4,
+    changePct: 0.0055,
+  ),
+  GlobalQuote(
+    code: 'gb_ixic',
+    name: '纳斯达克',
+    group: '欧美',
+    price: 19450.10,
+    change: 120.5,
+    changePct: 0.0062,
+  ),
+  GlobalQuote(
+    code: 'hf_XAU',
+    name: '伦敦金',
+    group: '大宗商品',
+    price: 2680.50,
+    change: -12.3,
+    changePct: -0.0046,
+    unit: '美元/盎司',
+  ),
+  GlobalQuote(
+    code: 'fx_susdcny',
+    name: '美元人民币',
+    group: '货币',
+    price: 7.2450,
+    change: 0.008,
+    changePct: 0.0011,
+    fxSymbol: 'USD',
+  ),
+  GlobalQuote(
+    code: 'rt_hkHSI',
+    name: '恒生指数',
+    group: '亚太',
+    price: 20400.0,
+    change: 210.0,
+    changePct: 0.0104,
+  ),
+  GlobalQuote(
+    code: 'rt_hkHSTECH',
+    name: '恒生科技',
+    group: '亚太',
+    price: 4620.0,
+    change: 82.0,
+    changePct: 0.0181,
+  ),
+  GlobalQuote(
+    code: 'b_KOSPI',
+    name: '韩国KOSPI',
+    group: '亚太',
+    price: 2510.2,
+    change: -14.5,
+    changePct: -0.0057,
+  ),
+  GlobalQuote(
+    code: 'b_TWSE',
+    name: '台湾加权',
+    group: '亚太',
+    price: 22950.0,
+    change: 110.0,
+    changePct: 0.0048,
+  ),
+  GlobalQuote(
+    code: 'b_SENSEX',
+    name: '印度Sensex',
+    group: '亚太',
+    price: 79850.0,
+    change: 240.0,
+    changePct: 0.003,
+  ),
+];
+
+void main() {
+  test('all 5 presets have harmonized bank-card gradients and warm cocoa accent', () {
+    for (final preset in AppColorPreset.values) {
+      final p = AppPalette.forPreset(preset);
+      expect(p.cardBg1, isNot(equals(p.cardBg3)));
+      expect(p.cardText1, isNot(equals(p.cardBg2)));
+    }
+    final cocoa = AppPalette.forPreset(AppColorPreset.cocoaMoonlight);
+    // Warm champagne accent (red channel clearly dominates blue channel — no cold blue).
+    expect(cocoa.accent.r, greaterThan(cocoa.accent.b));
+    expect(cocoa.trendFrom.r, greaterThan(cocoa.trendFrom.b));
+  });
+
+  testWidgets('AssetOverviewCard settles cleanly across all 5 presets without calendar icon', (
+    tester,
+  ) async {
+    for (final preset in AppColorPreset.values) {
+      var hidden = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.forPreset(preset),
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: AssetOverviewCard(
+                totalAssets: 520000,
+                totalLiabilities: 20000,
+                netWorth: 500000,
+                todayProfit: 1820.5,
+                todayPct: 0.0036,
+                hidden: hidden,
+                onToggleHidden: () => hidden = !hidden,
+                onOpenEarnings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('净资产'), findsOneWidget);
+      expect(find.byTooltip('隐藏金额'), findsOneWidget);
+      expect(find.byIcon(Icons.calendar_month_outlined), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('AssetsPage merges cross-account instruments and toggles isOperating inline', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    final dao = AssetDao(db);
+
+    final acc1 = await dao.createAccount(
+      AccountsCompanion.insert(name: '华泰证券', type: 'general'),
+    );
+    final acc2 = await dao.createAccount(
+      AccountsCompanion.insert(name: '招商银行', type: 'bank'),
+    );
+
+    // Same ETF held across two accounts -> merged into one canonical instrument.
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc1,
+        name: '黄金ETF',
+        assetType: 'etf',
+        symbol: const Value('sh518880'),
+        quantity: const Value(1000),
+        costPrice: const Value(8.5),
+        latestPrice: const Value(8.9),
+      ),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc2,
+        name: '黄金ETF',
+        assetType: 'etf',
+        symbol: const Value('sh518880'),
+        quantity: const Value(500),
+        costPrice: const Value(8.65),
+        latestPrice: const Value(8.9),
+      ),
+    );
+    // Closed holding -> placed inside collapsible closed section.
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc1,
+        name: '已清仓旧基金',
+        assetType: 'mutual_fund',
+        symbol: const Value('000001'),
+        quantity: const Value(0),
+        costPrice: const Value(1.0),
+        latestPrice: const Value(1.1),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          cnyRatesProvider.overrideWith((_) async => const {'CNY': 1.0}),
+        ],
+        child: MaterialApp(theme: AppTheme.dark(), home: const AssetsPage()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('黄金ETF'), findsOneWidget);
+    expect(find.text('2 账户合并'), findsOneWidget);
+    // Tap merged instrument to open InstrumentDetailPage.
+    await tester.tap(find.text('黄金ETF'));
+    await tester.pumpAndSettle();
+    expect(find.byType(InstrumentDetailPage), findsOneWidget);
+    expect(find.text('账户分布 (2)'), findsOneWidget);
+    expect(find.text('华泰证券'), findsOneWidget);
+    expect(find.text('招商银行'), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(InstrumentDetailPage))).pop();
+    await tester.pumpAndSettle();
+
+    // Switch to 按账户视图 and toggle 日常收支 switch.
+    await tester.tap(find.text('按账户视图'));
+    await tester.pumpAndSettle();
+    expect(find.text('招商银行'), findsOneWidget);
+    final switches = find.byType(Switch);
+    expect(switches, findsWidgets);
+    await tester.tap(switches.last);
+    await tester.pumpAndSettle();
+
+    final accounts = await dao.getAccounts();
+    expect(accounts.any((a) => a.isOperating == true), isTrue);
+
+    expect(tester.takeException(), isNull);
+    await db.close();
+    await tester.pump();
+  });
+
+  testWidgets('BalanceCalibrationSheet calibrates balances and TransactionTile renders signed delta', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    final dao = AssetDao(db);
+
+    final bankAcc = await dao.createAccount(
+      AccountsCompanion.insert(
+        name: '日常招行',
+        type: 'bank',
+        isOperating: const Value(true),
+      ),
+    );
+    final depositId = await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: bankAcc,
+        name: '活期余额',
+        assetType: 'bank_deposit',
+        quantity: const Value(10000),
+        costPrice: const Value(10000),
+        latestPrice: const Value(1),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          cnyRatesProvider.overrideWith((_) async => const {'CNY': 1.0}),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showBalanceCalibrationSheet(context),
+                child: const Text('打开校准'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    await tester.tap(find.text('打开校准'));
+    await tester.pumpAndSettle();
+    expect(find.text('批量余额校准（对账模式）'), findsOneWidget);
+    expect(find.textContaining('活期余额'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '12500');
+    await tester.pump();
+    expect(find.textContaining('+2,500.00'), findsWidgets);
+
+    await tester.tap(find.text('确认校准'));
+    await tester.pumpAndSettle();
+
+    final updated = await dao.getHolding(depositId);
+    expect(updated?.quantity, closeTo(12500, 1e-6));
+
+    final txns = await dao.getTransactions();
+    expect(txns, hasLength(1));
+    expect(txns.first.type, TransactionType.calibration.storageName);
+    expect(txns.first.quantity, closeTo(2500, 1e-6));
+
+    // Verify TransactionTile shows '+' for positive calibration delta.
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('calibration-tile-scope'),
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          hideAmountsProvider.overrideWith((_) => false),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(body: TransactionTile(txn: txns.first)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('+¥2,500.00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await db.close();
+    await tester.pump();
+  });
+
+  testWidgets('QuickRecordSheet renders 4 actions cleanly at 360x640', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [databaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) => ElevatedButton(
+                onPressed: () => showQuickRecordSheet(context, ref),
+                child: const Text('触发记一笔'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('触发记一笔'));
+    await tester.pumpAndSettle();
+    expect(find.text('买入 / 卖出'), findsOneWidget);
+    expect(find.text('余额校准'), findsOneWidget);
+    expect(find.text('转账 / 还款'), findsOneWidget);
+    expect(find.text('新增持仓'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await db.close();
+    await tester.pump();
+  });
+
+  testWidgets('MarketsPage pins 4 macro cards, hides stars, cycles pill mode, and lists Asia-Pacific', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    final dao = AssetDao(db);
+    final acc = await dao.createAccount(
+      AccountsCompanion.insert(name: '证券', type: 'general'),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc,
+        name: '黄金ETF',
+        assetType: 'etf',
+        symbol: const Value('sh518880'),
+        quantity: const Value(100),
+        costPrice: const Value(8.0),
+        latestPrice: const Value(8.8),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          quotesProvider.overrideWith((_) async => _sampleGlobalQuotes),
+        ],
+        child: MaterialApp(theme: AppTheme.dark(), home: const MarketsPage()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Core 4 macro cards pinned on 自选与持仓 tab
+    expect(find.text('上证指数'), findsOneWidget);
+    expect(find.text('纳斯达克'), findsOneWidget);
+    expect(find.text('伦敦金'), findsOneWidget);
+    expect(find.text('美元人民币'), findsOneWidget);
+
+    // No yellow stars on list rows
+    expect(find.byIcon(Icons.star), findsNothing);
+    expect(find.byIcon(Icons.star_border), findsNothing);
+
+    // Held instrument visible & pill cycles pct -> amount -> costDistance (+10.00%)
+    expect(find.text('黄金ETF'), findsOneWidget);
+    expect(find.text('今日涨跌%'), findsOneWidget);
+    await tester.tap(find.text('今日涨跌%'));
+    await tester.pump();
+    expect(find.text('今日涨跌额'), findsOneWidget);
+    await tester.tap(find.text('今日涨跌额'));
+    await tester.pump();
+    expect(find.text('距成本价%'), findsOneWidget);
+    expect(find.text('+10.00%'), findsOneWidget);
+
+    // Switch to 全球大盘 -> 亚太 shows all expanded benchmarks
+    await tester.tap(find.text('全球大盘'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('亚太').first);
+    await tester.pumpAndSettle();
+    expect(find.text('恒生科技'), findsOneWidget);
+    expect(find.text('韩国KOSPI'), findsOneWidget);
+    expect(find.text('台湾加权'), findsOneWidget);
+    expect(find.text('印度Sensex'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await db.close();
+    await tester.pump();
+  });
+
+  testWidgets('ReviewPage switches across all 3 tabs cleanly', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          historySyncProvider.overrideWith((_) async => null),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.forPreset(AppColorPreset.cocoaMoonlight),
+          home: const ReviewPage(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('组合绩效引擎'), findsOneWidget);
+
+    await tester.tap(find.text('账户健康度'));
+    await tester.pumpAndSettle();
+    expect(find.text('账户健康度体检'), findsOneWidget);
+
+    await tester.tap(find.text('AI 投顾'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('AI'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await db.close();
+    await tester.pump();
+  });
+}

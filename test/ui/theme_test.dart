@@ -189,10 +189,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('phone shell shows 5 bottom destinations', (tester) async {
+  testWidgets('phone shell shows 4 bottom tabs and center quick-record button', (tester) async {
     await pumpShell(tester, const Size(360, 640));
-    expect(find.byType(NavigationBar), findsOneWidget);
-    for (final name in ['总览', '持仓', '账户', '行情', '统计']) {
+    expect(find.byTooltip('记一笔'), findsOneWidget);
+    for (final name in ['总览', '资产', '行情', '复盘']) {
       expect(find.text(name), findsWidgets, reason: 'missing $name');
     }
   });
@@ -202,20 +202,17 @@ void main() {
   ) async {
     await pumpShell(tester, const Size(1400, 900));
     expect(find.byType(NavigationBar), findsNothing);
-    for (final label in ['交易流水', '提醒', '设置']) {
+    for (final label in ['记一笔', '交易流水', '设置']) {
       expect(find.text(label), findsWidgets);
     }
-    for (final name in ['总览', '持仓', '账户', '行情', '统计']) {
+    for (final name in ['总览', '资产', '行情', '复盘']) {
       expect(find.text(name), findsWidgets, reason: 'missing $name');
     }
   });
 
-  testWidgets('app bar actions show bell and gear', (tester) async {
+  testWidgets('app bar actions show transactions and settings', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          alertEventsProvider.overrideWith((ref) => Stream.value(const [])),
-        ],
         child: MaterialApp(
           theme: AppTheme.dark(),
           home: const OverviewAppBarActions(),
@@ -224,7 +221,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.receipt_long_outlined), findsOneWidget);
     expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
   });
 }
