@@ -63,6 +63,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         title: const Text('资产'),
         actions: [
           TextButton.icon(

@@ -272,6 +272,71 @@ final todayEarningProvider =
             );
     });
 
+/// Real-time today's P&L that keeps the hero card's profit figure synchronized
+/// with 30-second live quote refreshes without rewriting historical snapshots.
+///
+/// Falls back to exact [todayEarningProvider] whenever a transaction/rebuild
+/// is in progress or no market-quoted price has moved since the last snapshot.
+final liveTodayEarningProvider =
+    Provider<({double profit, double? pct, DateTime updatedAt, bool live})?>((
+      ref,
+    ) {
+      final base = ref.watch(todayEarningProvider);
+      if (base == null) return null;
+      final snapshots = ref.watch(snapshotsProvider).valueOrNull;
+      if (snapshots == null || snapshots.isEmpty) {
+        return (
+          profit: base.profit,
+          pct: base.pct,
+          updatedAt: base.updatedAt,
+          live: false,
+        );
+      }
+      final dirty = ref.watch(historyDirtyFlagProvider).valueOrNull;
+      final syncing = ref.watch(historySyncProvider).isLoading;
+      if (dirty != null || syncing) {
+        return (
+          profit: base.profit,
+          pct: base.pct,
+          updatedAt: base.updatedAt,
+          live: false,
+        );
+      }
+      final holdings = ref.watch(holdingsProvider).valueOrNull;
+      final cnyRates = ref.watch(cnyRatesProvider).valueOrNull;
+      if (holdings == null || cnyRates == null) {
+        return (
+          profit: base.profit,
+          pct: base.pct,
+          updatedAt: base.updatedAt,
+          live: false,
+        );
+      }
+      final delta = liveTodayPriceDelta(
+        todaySnapshot: snapshots.last,
+        holdings: holdings,
+        cnyRates: cnyRates,
+      );
+      if (delta.abs() < 0.005) {
+        return (
+          profit: base.profit,
+          pct: base.pct,
+          updatedAt: base.updatedAt,
+          live: false,
+        );
+      }
+      final profit = base.profit + delta;
+      final yesterdayBase = snapshots.length >= 2
+          ? snapshotAssets(snapshots[snapshots.length - 2])
+          : 0.0;
+      final pct = yesterdayBase > 0 ? profit / yesterdayBase : base.pct;
+      var latestAt = base.updatedAt;
+      for (final h in holdings) {
+        if (h.updatedAt.isAfter(latestAt)) latestAt = h.updatedAt;
+      }
+      return (profit: profit, pct: pct, updatedAt: latestAt, live: true);
+    });
+
 /// Emits whenever the history dirty flag flips (settings row watch), so
 /// the history provider can rebuild in-session after a startup sync
 /// merged source rows.

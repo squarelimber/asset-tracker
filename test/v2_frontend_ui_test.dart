@@ -7,9 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/app/theme.dart';
 import 'package:asset_tracker/core/enums.dart';
+import 'package:asset_tracker/core/market_session.dart';
 import 'package:asset_tracker/core/ui_prefs.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
+import 'package:asset_tracker/domain/holding_valuation.dart';
+import 'package:asset_tracker/domain/portfolio_calculator.dart';
+import 'package:asset_tracker/domain/target_allocation.dart';
 import 'package:asset_tracker/services/market/global_quote_source.dart';
 import 'package:asset_tracker/ui/components/asset_overview_card.dart';
 import 'package:asset_tracker/ui/components/transaction_tile.dart';
@@ -19,6 +23,7 @@ import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/assets/quick_record_sheet.dart';
 import 'package:asset_tracker/ui/pages/markets/markets_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
+import 'package:asset_tracker/ui/pages/portfolio/portfolio_widgets.dart';
 import 'package:asset_tracker/ui/pages/review/review_page.dart';
 import 'package:asset_tracker/ui/tokens.dart';
 
@@ -581,5 +586,188 @@ void main() {
       await tester.pump();
     }
     tester.view.reset();
+  });
+
+  test('hasActiveMarketForHoldings covers A-share, HK, US, gold and 24/7 crypto', () {
+    // 2026-12-10 is Thursday.
+    // 10:00 Beijing = 02:00 UTC (A-share open)
+    expect(
+      hasActiveMarketForHoldings(DateTime.utc(2026, 12, 10, 2, 0), const []),
+      isTrue,
+    );
+    // 15:30 Beijing = 07:30 UTC (A-share closed, HK open until 16:00)
+    expect(
+      hasActiveMarketForHoldings(DateTime.utc(2026, 12, 10, 7, 30), const [
+        (source: MarketSource.sina, symbol: 'sh518880', currency: 'CNY'),
+      ]),
+      isFalse,
+    );
+    expect(
+      hasActiveMarketForHoldings(DateTime.utc(2026, 12, 10, 7, 30), const [
+        (source: MarketSource.sina, symbol: 'hk00700', currency: 'HKD'),
+      ]),
+      isTrue,
+    );
+    // 23:00 Beijing = 15:00 UTC (10:00 EST: US open)
+    expect(
+      hasActiveMarketForHoldings(DateTime.utc(2026, 12, 10, 15, 0), const [
+        (source: MarketSource.sina, symbol: 'usAAPL', currency: 'USD'),
+      ]),
+      isTrue,
+    );
+    // Saturday (2026-12-12): gold closed, crypto still live 24/7.
+    expect(
+      hasActiveMarketForHoldings(DateTime.utc(2026, 12, 12, 10, 0), const [
+        (source: MarketSource.sge, symbol: 'AU9999', currency: 'CNY'),
+      ]),
+      isFalse,
+    );
+    expect(
+      hasActiveMarketForHoldings(DateTime.utc(2026, 12, 12, 10, 0), const [
+        (source: MarketSource.coingecko, symbol: 'bitcoin', currency: 'USD'),
+      ]),
+      isTrue,
+    );
+  });
+
+  test('liveTodayPriceDelta tracks pure market price move and ignores cash/manual', () {
+    final snapshot = SnapshotRow(
+      date: '2026-12-10',
+      currency: 'CNY',
+      totalValue: 18500,
+      totalCost: 18000,
+      liabilities: 0,
+      holdingValues: encodeHoldingValues(const [
+        DayHoldingValue(
+          holdingId: 1,
+          name: '黄金ETF',
+          type: AssetType.etf,
+          value: 8500,
+          cost: 8000,
+          liability: false,
+        ),
+        DayHoldingValue(
+          holdingId: 2,
+          name: '活期现金',
+          type: AssetType.cash,
+          value: 10000,
+          cost: 10000,
+          liability: false,
+        ),
+      ]),
+      createdAt: DateTime(2026, 12, 10, 9, 30),
+    );
+    final holdings = [
+      HoldingRow(
+        id: 1,
+        accountId: 1,
+        name: '黄金ETF',
+        assetType: AssetType.etf.storageName,
+        marketSource: MarketSource.sina.storageName,
+        symbol: 'sh518880',
+        quantity: 1000,
+        costPrice: 8.0,
+        costRecorded: true,
+        latestPrice: 8.62, // +120 live move vs 8500 snapshot
+        costFxRate: 1,
+        currency: 'CNY',
+        archived: false,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 12, 10, 9, 31),
+      ),
+      HoldingRow(
+        id: 2,
+        accountId: 1,
+        name: '活期现金',
+        assetType: AssetType.cash.storageName,
+        marketSource: MarketSource.manual.storageName,
+        quantity: 20000, // +10,000 cash deposit must NOT count as live P&L
+        costPrice: 1,
+        costRecorded: true,
+        latestPrice: 1,
+        costFxRate: 1,
+        currency: 'CNY',
+        archived: false,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 12, 10, 9, 31),
+      ),
+    ];
+
+    final delta = liveTodayPriceDelta(
+      todaySnapshot: snapshot,
+      holdings: holdings,
+      cnyRates: const {'CNY': 1.0},
+    );
+    expect(delta, closeTo(120.0, 0.001));
+  });
+
+  testWidgets('AllocationCard hides target columns when unset and updates donut center on row tap', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(415, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const summary = PortfolioSummary(
+      totalAssets: 100000,
+      totalLiabilities: 0,
+      totalCost: 90000,
+      todayChange: 0,
+      todayChangePct: 0,
+      breakdown: [
+        TypeBreakdown(type: AssetType.etf, marketValue: 60000, cost: 55000),
+        TypeBreakdown(type: AssetType.gold, marketValue: 40000, cost: 35000),
+      ],
+      categoryBreakdown: [
+        CategoryBreakdown(
+          category: AssetCategory.equity,
+          marketValue: 60000,
+          cost: 55000,
+        ),
+        CategoryBreakdown(
+          category: AssetCategory.gold,
+          marketValue: 40000,
+          cost: 35000,
+        ),
+      ],
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        hideAmountsProvider.overrideWith((ref) => false),
+        targetAllocationProvider.overrideWith(
+          (ref) async => const <AssetCategory, double>{},
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const Scaffold(body: AllocationCard(summary: summary)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // No target plan set -> empty 目标 / 偏离 columns must be hidden.
+    expect(find.text('目标'), findsNothing);
+    expect(find.text('偏离'), findsNothing);
+    expect(find.text('2 类'), findsOneWidget);
+
+    // Tapping a category row highlights it and displays its % inside the donut center.
+    await tester.tap(find.text('黄金'));
+    await tester.pumpAndSettle();
+    expect(find.text('40.00%'), findsOneWidget);
+    expect(find.text('2 类'), findsNothing);
+
+    // Tapping the same category again resets back to default summary center.
+    await tester.tap(find.text('黄金').last);
+    await tester.pumpAndSettle();
+    expect(find.text('2 类'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

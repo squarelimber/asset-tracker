@@ -8,6 +8,7 @@ library;
 
 import 'enums.dart';
 import 'formats.dart';
+import 'global_market_session.dart';
 
 /// A-share trading session derived from the local clock.
 ///
@@ -169,4 +170,61 @@ bool quoteObservationIsToday(
   final observedDay = quoteDate ?? todayKey(fetchedAt.toLocal());
   return observedDay == todayKey(marketDay) &&
       (source == null || quoteChangeIsToday(marketDay, source));
+}
+
+bool _isGlobalEquityOpen(QuoteMarket market, DateTime now) {
+  final session = quoteMarketSession(market, now);
+  if (session == QuoteMarketSession.open) return true;
+  if (session != QuoteMarketSession.unknown) return false;
+  // Fallback for years outside the verified 2026 exchange holiday table.
+  final utc = now.toUtc();
+  final offset = market == QuoteMarket.hongKong ? 8 : -5;
+  final local = utc.add(Duration(hours: offset));
+  if (local.weekday == DateTime.saturday || local.weekday == DateTime.sunday) {
+    return false;
+  }
+  final minutes = local.hour * 60 + local.minute;
+  if (market == QuoteMarket.hongKong) {
+    return (minutes >= 9 * 60 + 30 && minutes < 12 * 60) ||
+        (minutes >= 13 * 60 && minutes < 16 * 60);
+  }
+  return minutes >= 9 * 60 + 30 && minutes < 16 * 60;
+}
+
+/// Whether any non-zero holding belongs to a market currently trading at [now].
+///
+/// Covers A-shares/CN funds, HK stocks, US stocks, weekday gold/FX, and 24/7
+/// crypto so staying on the Overview page keeps live quotes flowing across all
+/// active markets without polling when everything is closed.
+bool hasActiveMarketForHoldings(
+  DateTime now,
+  Iterable<({MarketSource source, String? symbol, String currency})> holdings,
+) {
+  final cnTime = now.toUtc().add(const Duration(hours: 8));
+  if (aShareSession(cnTime) == MarketSession.open) {
+    return true;
+  }
+  for (final h in holdings) {
+    switch (h.source) {
+      case MarketSource.manual:
+      case MarketSource.eastmoney:
+        continue;
+      case MarketSource.coingecko:
+        return true;
+      case MarketSource.sge:
+      case MarketSource.forex:
+        if (!isWeekend(cnTime)) return true;
+      case MarketSource.sina:
+        final sym = (h.symbol ?? '').trim().toLowerCase();
+        final curr = h.currency.trim().toUpperCase();
+        if (sym.startsWith('hk') || curr == 'HKD') {
+          if (_isGlobalEquityOpen(QuoteMarket.hongKong, now)) return true;
+        } else if (sym.startsWith('us') ||
+            sym.startsWith('gb_') ||
+            curr == 'USD') {
+          if (_isGlobalEquityOpen(QuoteMarket.us, now)) return true;
+        }
+    }
+  }
+  return false;
 }

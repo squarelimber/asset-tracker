@@ -25,14 +25,34 @@ import '../../tokens.dart';
 import 'day_detail_sheet.dart';
 import 'target_allocation_dialog.dart';
 
-/// Asset allocation: donut + table (实际/目标/偏离), reference-mock layout.
-class AllocationCard extends ConsumerWidget {
+/// Interactive asset allocation donut + adaptive breakdown list.
+///
+/// Tapping any slice or category row expands that slice and displays its
+/// share & value inside the donut center. When no target allocation plan is
+/// configured, the empty "目标/偏离" columns are replaced with clean mini
+/// proportion bars to maximize legibility.
+class AllocationCard extends ConsumerStatefulWidget {
   const AllocationCard({super.key, required this.summary});
 
   final PortfolioSummary summary;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AllocationCard> createState() => _AllocationCardState();
+}
+
+class _AllocationCardState extends ConsumerState<AllocationCard> {
+  int? _selectedIndex;
+
+  void _toggleSelection(int index) {
+    setState(() {
+      _selectedIndex = _selectedIndex == index ? null : index;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = widget.summary;
+    final palette = context.palette;
     final hidden = ref.watch(hideAmountsProvider);
     final breakdown = summary.breakdown.where((b) => b.marketValue > 0).toList()
       ..sort((a, b) => b.marketValue.compareTo(a.marketValue));
@@ -57,14 +77,12 @@ class AllocationCard extends ConsumerWidget {
                 ),
               ],
             ),
-            Text('暂无资产配置数据', style: TextStyle(color: context.palette.text3)),
+            Text('暂无资产配置数据', style: TextStyle(color: palette.text3)),
           ],
         ),
       );
     }
     final total = summary.totalAssets;
-    // Aggregate the fine-grained types into the high-level allocation
-    // categories (股票/基金/黄金/债券/现金/其他) for the summary view.
     final byCat = <AssetCategory, double>{
       for (final b in summary.categoryBreakdown) b.category: b.marketValue,
     };
@@ -75,34 +93,171 @@ class AllocationCard extends ConsumerWidget {
       for (final entry in byCat.entries) (cat: entry.key, value: entry.value),
     ]..sort((a, b) => b.value.compareTo(a.value));
 
-    // 偏离以「百分点」表述（42% − 40% = +2pp）。偏离由两个百分比相减
-    // 得出，不涉及具体金额，因此不受「隐藏金额」开关影响——masked 后
-    // 只剩红绿 '--' 反而比数字更暴露结构且无意义。
+    final activeIndex =
+        _selectedIndex != null && _selectedIndex! < catEntries.length
+        ? _selectedIndex
+        : null;
+    final selectedEntry = activeIndex == null ? null : catEntries[activeIndex];
+
     String pp(double dev) {
       final rounded = (dev * 100).round();
-      if (rounded == 0) return '0 pp';
-      return '${rounded > 0 ? '+' : ''}$rounded pp';
+      if (rounded == 0) return '0pp';
+      return '${rounded > 0 ? '+' : ''}${rounded}pp';
     }
 
     final hasPlan = catEntries.any((e) => (plan[e.cat] ?? 0) > 0);
-    // 紧凑金额（表格列内使用，宽列时可读性优先）。
     String amountCompact(double v) =>
         hidden ? Formats.masked() : Formats.amountCompact(v);
 
     return TerminalCard(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // React to actual card inner width rather than screen width so split
-          // panes, tablets, and 4-char labels like 银行理财 never overflow.
           final narrow = constraints.maxWidth < 390;
-          final donutSize = narrow ? 108.0 : 140.0;
-          final colWidths = <int, TableColumnWidth>{
-            0: const IntrinsicColumnWidth(),
-            1: narrow ? const FixedColumnWidth(46) : const FixedColumnWidth(40),
-            2: narrow ? const FixedColumnWidth(34) : const FixedColumnWidth(64),
-            3: narrow ? const FixedColumnWidth(44) : const FixedColumnWidth(34),
-            if (!narrow) 4: const FixedColumnWidth(44),
-          };
+          final donutSize = narrow ? 124.0 : 148.0;
+          final centerRadius = narrow ? 37.0 : 44.0;
+          final baseRadius = narrow ? 16.0 : 18.0;
+          final activeRadius = narrow ? 21.0 : 23.0;
+
+          final donutWidget = SizedBox(
+            width: donutSize,
+            height: donutSize,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // Subtle inner disc gives the donut sphere tactile depth.
+                Container(
+                  width: centerRadius * 1.92,
+                  height: centerRadius * 1.92,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: palette.surface2.withValues(alpha: 0.45),
+                    border: Border.all(color: palette.borderSoft),
+                  ),
+                ),
+                PieChart(
+                  PieChartData(
+                    sectionsSpace: 2.5,
+                    centerSpaceRadius: centerRadius,
+                    startDegreeOffset: -90,
+                    pieTouchData: PieTouchData(
+                      enabled: true,
+                      touchCallback: (event, response) {
+                        if (event is FlTapUpEvent) {
+                          final idx =
+                              response?.touchedSection?.touchedSectionIndex;
+                          if (idx == null ||
+                              idx < 0 ||
+                              idx >= catEntries.length) {
+                            if (_selectedIndex != null) {
+                              setState(() => _selectedIndex = null);
+                            }
+                          } else {
+                            _toggleSelection(idx);
+                          }
+                        }
+                      },
+                    ),
+                    sections: [
+                      for (var i = 0; i < catEntries.length; i++)
+                        PieChartSectionData(
+                          value: catEntries[i].value,
+                          color: activeIndex == null || activeIndex == i
+                              ? catEntries[i].cat.color
+                              : catEntries[i].cat.color.withValues(alpha: 0.28),
+                          radius: activeIndex == i ? activeRadius : baseRadius,
+                          showTitle: false,
+                        ),
+                    ],
+                  ),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                ),
+                IgnorePointer(
+                  child: SizedBox(
+                    width: centerRadius * 1.72,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: selectedEntry == null
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '资产类别',
+                                  style: palette.label(
+                                    size: 11,
+                                    color: palette.text3,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${catEntries.length} 类',
+                                  style: palette.mono(
+                                    size: narrow ? 14 : 16,
+                                    weight: FontWeight.w700,
+                                    color: palette.text1,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  selectedEntry.cat.label,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: selectedEntry.cat.color,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  total == 0
+                                      ? '--'
+                                      : Formats.pct(
+                                          selectedEntry.value / total,
+                                        ),
+                                  style: palette.mono(
+                                    size: narrow ? 13 : 15,
+                                    weight: FontWeight.w700,
+                                    color: palette.text1,
+                                  ),
+                                ),
+                                Text(
+                                  amountCompact(selectedEntry.value),
+                                  style: palette.mono(
+                                    size: 10,
+                                    color: palette.text3,
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+
+          final breakdownWidget = hasPlan
+              ? _buildTargetBreakdown(
+                  palette: palette,
+                  catEntries: catEntries,
+                  plan: plan,
+                  total: total,
+                  narrow: narrow,
+                  activeIndex: activeIndex,
+                  amountCompact: amountCompact,
+                  pp: pp,
+                )
+              : _buildCleanBarBreakdown(
+                  palette: palette,
+                  catEntries: catEntries,
+                  total: total,
+                  activeIndex: activeIndex,
+                  amountCompact: amountCompact,
+                );
+
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -126,239 +281,344 @@ class AllocationCard extends ConsumerWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  SizedBox(
-                    width: donutSize,
-                    height: donutSize,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        PieChart(
-                          PieChartData(
-                            sectionsSpace: 2,
-                            centerSpaceRadius: narrow ? 36 : 44,
-                            startDegreeOffset: -90,
-                            sections: [
-                              for (final e in catEntries)
-                                PieChartSectionData(
-                                  value: e.value,
-                                  color: e.cat.color,
-                                  radius: narrow ? 13 : 14,
-                                  showTitle: false,
-                                ),
-                            ],
-                          ),
-                        ),
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '资产类别',
-                              style: context.palette.label(
-                                size: 11,
-                                color: context.palette.text3,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${catEntries.length} 类',
-                              style: context.palette.mono(
-                                size: narrow ? 13 : 15,
-                                weight: FontWeight.w700,
-                                color: context.palette.text1,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: T.s2),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Table(
-                          defaultVerticalAlignment:
-                              TableCellVerticalAlignment.middle,
-                          columnWidths: colWidths,
-                          children: [
-                            TableRow(
-                              children: [
-                                const Text(''),
-                                Text(
-                                  '实际',
-                                  textAlign: TextAlign.end,
-                                  style: context.palette.label(
-                                    size: 11,
-                                    color: context.palette.text3,
-                                  ),
-                                ),
-                                if (!narrow)
-                                  Text(
-                                    '金额',
-                                    textAlign: TextAlign.end,
-                                    style: context.palette.label(
-                                      size: 11,
-                                      color: context.palette.text3,
-                                    ),
-                                  ),
-                                Text(
-                                  '目标',
-                                  textAlign: TextAlign.end,
-                                  style: context.palette.label(
-                                    size: 11,
-                                    color: context.palette.text3,
-                                  ),
-                                ),
-                                Text(
-                                  '偏离',
-                                  textAlign: TextAlign.end,
-                                  style: context.palette.label(
-                                    size: 11,
-                                    color: context.palette.text3,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            for (final e in catEntries)
-                              TableRow(
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 4,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: BoxDecoration(
-                                            color: e.cat.color,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          e.cat.label,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: context.palette.text1,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 4,
-                                    ),
-                                    child: narrow
-                                        ? Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.end,
-                                            children: [
-                                              Text(
-                                                total == 0
-                                                    ? '--'
-                                                    : Formats.pct0(
-                                                        e.value / total,
-                                                      ),
-                                                style: context.palette.mono(
-                                                  size: 12,
-                                                  color: context.palette.text2,
-                                                ),
-                                              ),
-                                              Text(
-                                                amountCompact(e.value),
-                                                style: context.palette.mono(
-                                                  size: 11,
-                                                  color: context.palette.text3,
-                                                ),
-                                              ),
-                                            ],
-                                          )
-                                        : Text(
-                                            total == 0
-                                                ? '--'
-                                                : Formats.pct0(e.value / total),
-                                            textAlign: TextAlign.end,
-                                            style: context.palette.mono(
-                                              size: 12,
-                                              color: context.palette.text2,
-                                            ),
-                                          ),
-                                  ),
-                                  if (!narrow)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 4,
-                                      ),
-                                      child: Text(
-                                        amountCompact(e.value),
-                                        textAlign: TextAlign.end,
-                                        style: context.palette.mono(
-                                          size: 11,
-                                          color: context.palette.text3,
-                                        ),
-                                      ),
-                                    ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 4,
-                                    ),
-                                    child: Text(
-                                      hasPlan
-                                          ? Formats.pct0(
-                                              (plan[e.cat] ?? 0) / 100,
-                                            )
-                                          : '--',
-                                      textAlign: TextAlign.end,
-                                      style: context.palette.mono(
-                                        size: 12,
-                                        color: context.palette.text2,
-                                      ),
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 4,
-                                    ),
-                                    child: Text(
-                                      hasPlan && total > 0
-                                          ? pp(
-                                              e.value / total -
-                                                  (plan[e.cat] ?? 0) / 100,
-                                            )
-                                          : '',
-                                      textAlign: TextAlign.end,
-                                      style: context.palette.mono(
-                                        size: 11,
-                                        weight: FontWeight.w600,
-                                        color: _devColor(
-                                          context.palette,
-                                          e.value / total -
-                                              (plan[e.cat] ?? 0) / 100,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                  donutWidget,
+                  const SizedBox(width: T.s3),
+                  Expanded(child: breakdownWidget),
                 ],
               ),
             ],
           );
         },
       ),
+    );
+  }
+
+  /// Clean proportion-bar breakdown shown when no target allocation is set.
+  Widget _buildCleanBarBreakdown({
+    required AppPalette palette,
+    required List<({AssetCategory cat, double value})> catEntries,
+    required double total,
+    required int? activeIndex,
+    required String Function(double) amountCompact,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < catEntries.length; i++)
+          Builder(
+            builder: (context) {
+              final e = catEntries[i];
+              final share = total > 0 ? (e.value / total).clamp(0.0, 1.0) : 0.0;
+              final isSelected = activeIndex == i;
+              final dimmed = activeIndex != null && !isSelected;
+              return Padding(
+                padding: EdgeInsets.only(
+                  bottom: i == catEntries.length - 1 ? 0 : 4,
+                ),
+                child: Material(
+                  color: isSelected
+                      ? palette.surface2
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(T.rInput),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(T.rInput),
+                    onTap: () => _toggleSelection(i),
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 160),
+                      opacity: dimmed ? 0.45 : 1.0,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 5,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: e.cat.color,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    e.cat.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: palette.text1,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  total == 0 ? '--' : Formats.pct0(share),
+                                  style: palette.mono(
+                                    size: 12,
+                                    weight: FontWeight.w600,
+                                    color: palette.text1,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  amountCompact(e.value),
+                                  style: palette.mono(
+                                    size: 11,
+                                    color: palette.text3,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(2),
+                              child: SizedBox(
+                                height: 3.5,
+                                child: Stack(
+                                  children: [
+                                    ColoredBox(
+                                      color: palette.surface2,
+                                      child: const SizedBox.expand(),
+                                    ),
+                                    FractionallySizedBox(
+                                      widthFactor: share.clamp(0.02, 1.0),
+                                      child: ColoredBox(
+                                        color: e.cat.color,
+                                        child: const SizedBox.expand(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  /// Target-vs-actual interactive breakdown shown when a target plan exists.
+  Widget _buildTargetBreakdown({
+    required AppPalette palette,
+    required List<({AssetCategory cat, double value})> catEntries,
+    required Map<AssetCategory, double> plan,
+    required double total,
+    required bool narrow,
+    required int? activeIndex,
+    required String Function(double) amountCompact,
+    required String Function(double) pp,
+  }) {
+    final colWidths = <int, TableColumnWidth>{
+      0: const IntrinsicColumnWidth(),
+      1: narrow ? const FixedColumnWidth(46) : const FixedColumnWidth(40),
+      2: narrow ? const FixedColumnWidth(36) : const FixedColumnWidth(64),
+      3: narrow ? const FixedColumnWidth(48) : const FixedColumnWidth(36),
+      if (!narrow) 4: const FixedColumnWidth(48),
+    };
+    return Align(
+      alignment: Alignment.centerRight,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: Table(
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          columnWidths: colWidths,
+          children: [
+            TableRow(
+              children: [
+                const Text(''),
+                Text(
+                  '实际',
+                  textAlign: TextAlign.end,
+                  style: palette.label(size: 11, color: palette.text3),
+                ),
+                if (!narrow)
+                  Text(
+                    '金额',
+                    textAlign: TextAlign.end,
+                    style: palette.label(size: 11, color: palette.text3),
+                  ),
+                Text(
+                  '目标',
+                  textAlign: TextAlign.end,
+                  style: palette.label(size: 11, color: palette.text3),
+                ),
+                Text(
+                  '偏离',
+                  textAlign: TextAlign.end,
+                  style: palette.label(size: 11, color: palette.text3),
+                ),
+              ],
+            ),
+            for (var i = 0; i < catEntries.length; i++)
+              _buildTargetRow(
+                index: i,
+                entry: catEntries[i],
+                targetPct: (plan[catEntries[i].cat] ?? 0) / 100,
+                total: total,
+                narrow: narrow,
+                palette: palette,
+                isSelected: activeIndex == i,
+                dimmed: activeIndex != null && activeIndex != i,
+                amountCompact: amountCompact,
+                pp: pp,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  TableRow _buildTargetRow({
+    required int index,
+    required ({AssetCategory cat, double value}) entry,
+    required double targetPct,
+    required double total,
+    required bool narrow,
+    required AppPalette palette,
+    required bool isSelected,
+    required bool dimmed,
+    required String Function(double) amountCompact,
+    required String Function(double) pp,
+  }) {
+    final actualPct = total > 0 ? entry.value / total : 0.0;
+    final dev = actualPct - targetPct;
+    final devColor = _devColor(palette, dev);
+    final opacity = dimmed ? 0.45 : 1.0;
+
+    Widget wrapTap(Widget child) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _toggleSelection(index),
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 160),
+        opacity: opacity,
+        child: child,
+      ),
+    );
+
+    return TableRow(
+      decoration: isSelected
+          ? BoxDecoration(
+              color: palette.surface2,
+              borderRadius: BorderRadius.circular(T.rInput),
+            )
+          : null,
+      children: [
+        wrapTap(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 3),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: entry.cat.color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  entry.cat.label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                    color: palette.text1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        wrapTap(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: narrow
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        total == 0 ? '--' : Formats.pct0(actualPct),
+                        style: palette.mono(size: 12, color: palette.text1),
+                      ),
+                      Text(
+                        amountCompact(entry.value),
+                        style: palette.mono(size: 11, color: palette.text3),
+                      ),
+                    ],
+                  )
+                : Text(
+                    total == 0 ? '--' : Formats.pct0(actualPct),
+                    textAlign: TextAlign.end,
+                    style: palette.mono(size: 12, color: palette.text1),
+                  ),
+          ),
+        ),
+        if (!narrow)
+          wrapTap(
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Text(
+                amountCompact(entry.value),
+                textAlign: TextAlign.end,
+                style: palette.mono(size: 11, color: palette.text3),
+              ),
+            ),
+          ),
+        wrapTap(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Text(
+              Formats.pct0(targetPct),
+              textAlign: TextAlign.end,
+              style: palette.mono(size: 12, color: palette.text2),
+            ),
+          ),
+        ),
+        wrapTap(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 5, 3, 5),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: devColor == palette.text3
+                      ? palette.surface2
+                      : devColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(T.rInput),
+                ),
+                child: Text(
+                  total > 0 ? pp(dev) : '--',
+                  style: palette.mono(
+                    size: 11,
+                    weight: FontWeight.w600,
+                    color: devColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 

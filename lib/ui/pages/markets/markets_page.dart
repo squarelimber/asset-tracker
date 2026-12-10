@@ -263,6 +263,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
       },
       child: Scaffold(
         appBar: AppBar(
+          automaticallyImplyLeading: false,
           title: const Text('行情'),
           actions: [
             IconButton(

@@ -43,6 +43,13 @@ class ShellPage extends StatelessWidget {
     ),
   ];
 
+  static const _rootTabPaths = {
+    '/portfolio',
+    '/assets',
+    '/markets',
+    '/review',
+  };
+
   static const _secondaryPaths = {
     '/transactions',
     '/alerts',
@@ -57,7 +64,12 @@ class ShellPage extends StatelessWidget {
 
   static void _openDestination(BuildContext context, String path) {
     final router = GoRouter.of(context);
-    if (router.state.uri.path != path) router.push(path);
+    if (router.state.uri.path == path) return;
+    if (_rootTabPaths.contains(path)) {
+      router.go(path);
+    } else {
+      router.push(path);
+    }
   }
 
   static int _tabIndexForPath(String path) {
@@ -79,7 +91,7 @@ class ShellPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final currentPath = GoRouterState.of(context).uri.path;
     final fallback = switch (currentPath) {
-      '/portfolio' => null,
+      _ when _rootTabPaths.contains(currentPath) => null,
       _ when _analysisPaths.contains(currentPath) => '/review',
       _ => '/portfolio',
     };
@@ -135,15 +147,7 @@ class _PhoneShell extends StatelessWidget {
     final router = GoRouter.of(context);
     final path = ShellPage._destinations[index].path;
     if (router.state.uri.path == path) return;
-    const home = '/portfolio';
-    if (path == home) {
-      router.go(home);
-      return;
-    }
-    router.routeInformationProvider.push<void>(
-      path,
-      base: router.configuration.findMatch(Uri.parse(home)),
-    );
+    router.go(path);
   }
 
   @override

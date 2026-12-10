@@ -79,12 +79,14 @@ class PortfolioPage extends ConsumerStatefulWidget {
 
 class _PortfolioPageState extends ConsumerState<PortfolioPage> {
   final _refreshing = ValueNotifier<bool>(false);
-  static const _intradayRefreshInterval = Duration(minutes: 5);
+  static const _liveRefreshInterval = Duration(seconds: 30);
+  static const _intradayChartInterval = Duration(minutes: 2);
   late final Timer _sessionTimer;
   late final AppLifecycleListener _lifecycle;
   late MarketSession _session;
   late String _marketDay;
-  DateTime? _nextIntradayRefresh;
+  DateTime? _nextLiveRefresh;
+  DateTime? _nextIntradayChartRefresh;
   String? _closingSampleDay;
   DateTime? _lastRefreshAt;
   String? _refreshIssue;
@@ -100,16 +102,33 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _nextIntradayRefresh = widget.clock().add(_intradayRefreshInterval);
+      final now = widget.clock();
+      _nextLiveRefresh = now.add(_liveRefreshInterval);
+      _nextIntradayChartRefresh = now.add(_intradayChartInterval);
       // At startup history already shares the quote refresh. When reopening
       // the page after history finished, refresh the snapshot again.
       final rebuildHistory = !ref.read(historySyncProvider).isLoading;
       unawaited(_refreshPrices(showSnack: false, rebuildHistory: rebuildHistory));
     });
     _sessionTimer = Timer.periodic(
-      const Duration(seconds: 15),
+      const Duration(seconds: 10),
       (_) => _updateMarketSession(),
     );
+  }
+
+  bool _hasActiveLiveMarket(DateTime now) {
+    final holdings =
+        ref.read(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
+    final activeHoldings = [
+      for (final h in holdings)
+        if (!h.archived && h.quantity > 0)
+          (
+            source: MarketSource.fromStorage(h.marketSource),
+            symbol: h.symbol,
+            currency: h.currency,
+          ),
+    ];
+    return hasActiveMarketForHoldings(now, activeHoldings);
   }
 
   void _updateMarketSession({bool resumed = false}) {
@@ -124,9 +143,13 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
         _session = session;
         _marketDay = day;
       });
-      _nextIntradayRefresh = null;
+      _nextLiveRefresh = null;
+      _nextIntradayChartRefresh = null;
     }
-    if (resumed) _nextIntradayRefresh = null;
+    if (resumed) {
+      _nextLiveRefresh = null;
+      _nextIntradayChartRefresh = null;
+    }
 
     if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
     if (resumed && session == MarketSession.lunch) {
@@ -137,14 +160,21 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
         time.hour == 15 &&
         time.minute < 5 &&
         _closingSampleDay != day;
-    if ((session != MarketSession.open && !closing) ||
+    final hasActiveMarket =
+        session == MarketSession.open || _hasActiveLiveMarket(now);
+    if ((!hasActiveMarket && !closing) ||
         _refreshing.value ||
-        (_nextIntradayRefresh?.isAfter(now) ?? false)) {
+        (_nextLiveRefresh?.isAfter(now) ?? false)) {
       return;
     }
 
-    _nextIntradayRefresh = now.add(_intradayRefreshInterval);
-    ref.invalidate(portfolioIntradayHistoryProvider(day));
+    _nextLiveRefresh = now.add(_liveRefreshInterval);
+    if (closing ||
+        (session == MarketSession.open &&
+            !(_nextIntradayChartRefresh?.isAfter(now) ?? false))) {
+      _nextIntradayChartRefresh = now.add(_intradayChartInterval);
+      ref.invalidate(portfolioIntradayHistoryProvider(day));
+    }
     unawaited(_refreshPrices(showSnack: false, intradayOnly: true));
   }
 
@@ -295,6 +325,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       },
       child: Scaffold(
         appBar: AppBar(
+          automaticallyImplyLeading: false,
           title: const Text('总览'),
           actions: const [OverviewAppBarActions()],
         ),
@@ -368,8 +399,15 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
                 else ...[
                   if (_lastRefreshAt case final time?)
                     Text(
-                      '行情更新于 ${Formats.dateTime(time)}',
+                      '行情更新于 ${_formatLiveTime(time)}',
                       style: context.palette.label(color: context.palette.text3),
+                    ),
+                  if (_hasActiveLiveMarket(widget.clock()))
+                    Text(
+                      '· 30s 实时',
+                      style: context.palette.label(
+                        color: context.palette.accent,
+                      ),
                     ),
                   if (_refreshIssue case final issue?)
                     Text(issue, style: context.palette.label()),
@@ -519,6 +557,13 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       await openHoldingDetails(context, selected);
     }
   }
+  static String _formatLiveTime(DateTime t) {
+    final local = t.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    final ss = local.second.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss';
+  }
 }
 
 class _KpiRow extends ConsumerWidget {
@@ -529,16 +574,18 @@ class _KpiRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hidden = ref.watch(hideAmountsProvider);
-    final todayEarning = ref.watch(todayEarningProvider);
+    final todayEarning = ref.watch(liveTodayEarningProvider);
     return AssetOverviewCard(
       totalAssets: summary.totalAssets,
       totalLiabilities: summary.totalLiabilities,
       netWorth: summary.netWorth,
       todayProfit: todayEarning?.profit,
       todayPct: todayEarning?.pct,
-      todayLabel: '今日快照收益',
+      todayLabel: todayEarning?.live == true ? '今日实时收益' : '今日快照收益',
       todaySource: todayEarning == null
           ? '缺少可比较的快照'
+          : todayEarning.live
+          ? '实时更新 ${_PortfolioPageState._formatLiveTime(todayEarning.updatedAt)}'
           : '快照更新 ${Formats.dateTime(todayEarning.updatedAt.toLocal())}',
       onOpenEarnings: () => context.push(
         '/earnings-calendar?date=${Formats.date(DateTime.now())}',

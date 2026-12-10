@@ -180,8 +180,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/assets');
+    // Primary tabs are peer roots: once back at /assets, history is exhausted.
+    expect(router.canPop(), isFalse);
     await altLeft();
-    expect(router.state.uri.path, '/portfolio');
+    expect(router.state.uri.path, '/assets');
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
   for (final size in [const Size(360, 640), const Size(1100, 600)]) {

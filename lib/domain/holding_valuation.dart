@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../core/enums.dart';
+import '../core/symbols.dart';
 import '../data/database.dart';
 
 /// The holding values used to produce a snapshot, not a later revaluation.
@@ -134,4 +135,36 @@ List<DayHoldingValue>? snapshotHoldingValues(SnapshotRow snapshot) {
   } catch (_) {
     return null;
   }
+}
+
+/// Computes the pure live market-price and FX valuation delta relative to
+/// [todaySnapshot]'s per-holding values.
+///
+/// Only non-liability, share-based, market-quoted holdings present in both the
+/// snapshot and [holdings] are summed so cash deposits, manual updates, and
+/// liabilities never fabricate false live P&L.
+double liveTodayPriceDelta({
+  required SnapshotRow todaySnapshot,
+  required List<HoldingRow> holdings,
+  required Map<String, double> cnyRates,
+}) {
+  final snapValues = snapshotHoldingValues(todaySnapshot);
+  if (snapValues == null) return 0;
+  final byId = {for (final v in snapValues) v.holdingId: v};
+  var delta = 0.0;
+  for (final h in holdings) {
+    if (h.archived || h.quantity <= 0 || h.latestPrice <= 0) continue;
+    final type = AssetType.fromStorage(h.assetType);
+    if (type == AssetType.liability || type.isAmountBased) continue;
+    final source = MarketSource.fromStorage(h.marketSource);
+    if (source == MarketSource.manual) continue;
+    final snap = byId[h.id];
+    if (snap == null || snap.liability || snap.value <= 0) continue;
+    final rate = valueRateOfOrNull(h, cnyRates);
+    if (rate == null) continue;
+    final liveValue = h.quantity * h.latestPrice * rate;
+    if (!liveValue.isFinite) continue;
+    delta += liveValue - snap.value;
+  }
+  return delta;
 }

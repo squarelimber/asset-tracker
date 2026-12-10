@@ -136,7 +136,7 @@ void main() {
     expect(router.state.uri.path, '/portfolio');
   });
 
-  testWidgets('phone back skips sibling tabs and preserves the detail origin', (
+  testWidgets('all 4 primary tabs are peer roots with no back arrow and exit directly', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 850);
@@ -148,18 +148,41 @@ void main() {
         ShellRoute(
           builder: (context, state, child) => ShellPage(child: child),
           routes: [
-            GoRoute(path: '/portfolio', builder: (_, _) => const Scaffold()),
+            GoRoute(
+              path: '/portfolio',
+              builder: (_, _) => Scaffold(
+                appBar: AppBar(
+                  automaticallyImplyLeading: false,
+                  title: const Text('总览'),
+                ),
+              ),
+            ),
             GoRoute(
               path: '/markets',
               builder: (_, _) => Scaffold(
-                appBar: AppBar(title: const Text('行情列表')),
+                appBar: AppBar(
+                  automaticallyImplyLeading: false,
+                  title: const Text('行情列表'),
+                ),
                 body: const TextField(),
+              ),
+            ),
+            GoRoute(
+              path: '/review',
+              builder: (_, _) => Scaffold(
+                appBar: AppBar(
+                  automaticallyImplyLeading: false,
+                  title: const Text('复盘'),
+                ),
               ),
             ),
             GoRoute(
               path: '/assets',
               builder: (context, _) => Scaffold(
-                appBar: AppBar(title: const Text('资产列表')),
+                appBar: AppBar(
+                  automaticallyImplyLeading: false,
+                  title: const Text('资产列表'),
+                ),
                 body: Column(
                   children: [
                     const TextField(),
@@ -186,49 +209,46 @@ void main() {
     await tester.pumpWidget(app(router));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('行情').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('资产').first);
-    await tester.pumpAndSettle();
+    // Switching between any of the 4 peer tabs must not push history or show a back arrow.
+    for (final (label, expectedPath) in [
+      ('行情', '/markets'),
+      ('复盘', '/review'),
+      ('资产', '/assets'),
+    ]) {
+      await tester.tap(find.text(label).first);
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, expectedPath);
+      expect(router.canPop(), isFalse);
+      expect(shellCanPop(tester), isTrue);
+      expect(find.byType(BackButton), findsNothing);
+    }
+
+    // Detail page pushed from /assets still pops back to /assets with state preserved.
     await tester.enterText(find.byType(TextField), '银行');
-    await tester.tap(find.text('资产').first);
-    await tester.pumpAndSettle();
     await tester.tap(find.text('资产七'));
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/assets/7');
+    expect(router.canPop(), isTrue);
 
-    Future<void> back() async {
-      if (Theme.of(tester.element(find.byTooltip('记一笔'))).platform ==
-          TargetPlatform.iOS) {
-        await tester.dragFrom(const Offset(1, 300), const Offset(320, 0));
-      } else {
-        await tester.binding.handlePopRoute();
-      }
-      await tester.pumpAndSettle();
-    }
-
-    await back();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(router.state.uri.path, '/assets');
     expect(
       tester.widget<EditableText>(find.byType(EditableText)).controller.text,
       '银行',
     );
-    await back();
-    expect(router.state.uri.path, '/portfolio');
+    // Once back on /assets, it is a peer root again (back exits to home screen).
     expect(router.canPop(), isFalse);
+    expect(shellCanPop(tester), isTrue);
 
-    router.go('/assets/7');
-    await tester.pumpAndSettle();
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(router.state.uri.path, '/assets');
+    // Switching from a detail page to another primary tab resets to that peer root.
     await tester.tap(find.text('资产七'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('行情').first);
     await tester.pumpAndSettle();
-    await back();
-    expect(router.state.uri.path, '/portfolio');
+    expect(router.state.uri.path, '/markets');
     expect(router.canPop(), isFalse);
+    expect(shellCanPop(tester), isTrue);
   }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 }
 

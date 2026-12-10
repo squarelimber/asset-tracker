@@ -41,6 +41,7 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
     final pad = Responsive.isPhone(context) ? T.s3 : T.s4;
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         title: const Text('复盘'),
         actions: [
           Tooltip(
