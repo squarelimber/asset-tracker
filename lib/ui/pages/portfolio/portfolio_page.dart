@@ -258,19 +258,35 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(
-          content: Text(result.message ?? '历史净值已是最新'),
-          action: result.historyUnavailable
-              ? SnackBarAction(
-                  label: '重试',
-                  onPressed: () {
-                    if (mounted) ref.invalidate(historySyncProvider);
-                  },
-                )
-              : null,
-        ));
+        final messenger = ScaffoldMessenger.of(context);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 5),
+              showCloseIcon: true,
+              dismissDirection: DismissDirection.down,
+              content: Row(
+                children: [
+                  Expanded(
+                    child: Text(result.message ?? '历史净值已是最新'),
+                  ),
+                  if (result.historyUnavailable)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: () {
+                        messenger.hideCurrentSnackBar();
+                        if (mounted) ref.invalidate(historySyncProvider);
+                      },
+                      child: const Text('重试'),
+                    ),
+                ],
+              ),
+            ),
+          );
       });
     });
     return KeyShortcuts(

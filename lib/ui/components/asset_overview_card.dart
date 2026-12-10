@@ -56,7 +56,7 @@ class _AssetOverviewCardState extends State<AssetOverviewCard>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 10),
+      duration: const Duration(seconds: 8),
     );
     if (_allowLiveAnimation) {
       _controller.repeat();
@@ -109,40 +109,45 @@ class _AssetOverviewCardState extends State<AssetOverviewCard>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
+        // Smooth ease-in-out metallic glint sweep during the first 62% of the
+        // cycle, followed by a calm resting pause so it feels machined & luxe.
         final phase = _controller.value;
-        final wave = math.sin(phase * 2 * math.pi);
-        final sweepX = -1.6 + phase * 3.8;
+        final sweepProgress = phase < 0.62
+            ? Curves.easeInOutCubic.transform(phase / 0.62)
+            : 1.0;
+        final isSweeping = phase < 0.62;
+        final breathe = 0.5 + 0.5 * math.sin(phase * 2 * math.pi);
         return Container(
           constraints: const BoxConstraints(minHeight: 214),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: palette.cardBorder),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: palette.cardBorder, width: 1),
             gradient: LinearGradient(
-              begin: Alignment(-1.0 + 0.25 * wave, -1.0),
-              end: Alignment(1.0, 1.0 - 0.25 * wave),
+              begin: const Alignment(-1.0, -0.9),
+              end: const Alignment(1.0, 1.0),
               colors: [palette.cardBg1, palette.cardBg2, palette.cardBg3],
-              stops: [0.0, 0.48 + 0.08 * wave, 1.0],
+              stops: const [0.0, 0.46, 1.0],
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.24),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
+                color: Colors.black.withValues(alpha: 0.28),
+                blurRadius: 20,
+                offset: const Offset(0, 10),
               ),
             ],
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(11),
             child: Stack(
               children: [
                 Positioned.fill(
                   child: IgnorePointer(
                     child: CustomPaint(
                       painter: _BankCardAuraPainter(
-                        glow1: palette.cardGlow1,
-                        glow2: palette.cardGlow2,
-                        sweepX: sweepX,
-                        wave: wave,
+                        accent: palette.cardAccent,
+                        sweepProgress: sweepProgress,
+                        isSweeping: isSweeping,
+                        breathe: breathe,
                       ),
                     ),
                   ),
@@ -379,68 +384,92 @@ class _MicroChip extends StatelessWidget {
 
 class _BankCardAuraPainter extends CustomPainter {
   const _BankCardAuraPainter({
-    required this.glow1,
-    required this.glow2,
-    required this.sweepX,
-    required this.wave,
+    required this.accent,
+    required this.sweepProgress,
+    required this.isSweeping,
+    required this.breathe,
   });
 
-  final Color glow1;
-  final Color glow2;
-  final double sweepX;
-  final double wave;
+  final Color accent;
+  final double sweepProgress;
+  final bool isSweeping;
+  final double breathe;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    // Top-right warm metallic breathing glow
-    final g1Center = Offset(
-      size.width * (0.84 - 0.04 * wave),
-      size.height * (0.18 + 0.04 * wave),
-    );
-    final g1Paint = Paint()
-      ..shader = RadialGradient(
-        colors: [glow1, glow1.withValues(alpha: 0)],
-      ).createShader(Rect.fromCircle(center: g1Center, radius: size.width * 0.55));
-    canvas.drawRect(rect, g1Paint);
 
-    // Bottom-left secondary sheen glow
-    final g2Center = Offset(
-      size.width * (0.14 + 0.03 * wave),
-      size.height * 0.92,
-    );
-    final g2Paint = Paint()
+    // 1. Subtle brushed-metal top-right ambient sheen (soft, wide, never blobby).
+    final cornerCenter = Offset(size.width * 0.88, size.height * 0.08);
+    final cornerPaint = Paint()
       ..shader = RadialGradient(
-        colors: [glow2, glow2.withValues(alpha: 0)],
-      ).createShader(Rect.fromCircle(center: g2Center, radius: size.width * 0.5));
-    canvas.drawRect(rect, g2Paint);
+        colors: [
+          accent.withValues(alpha: 0.14 + 0.04 * breathe),
+          accent.withValues(alpha: 0.04),
+          accent.withValues(alpha: 0.0),
+        ],
+        stops: const [0.0, 0.45, 1.0],
+      ).createShader(
+        Rect.fromCircle(center: cornerCenter, radius: size.width * 0.68),
+      );
+    canvas.drawRect(rect, cornerPaint);
 
-    // Subtle specular diagonal sheen band
-    if (sweepX > -0.6 && sweepX < 1.6) {
-      final bandWidth = size.width * 0.42;
-      final cx = size.width * sweepX;
-      final path = Path()
-        ..moveTo(cx - bandWidth * 0.5, 0)
-        ..lineTo(cx + bandWidth * 0.5, 0)
-        ..lineTo(cx + bandWidth * 0.15, size.height)
-        ..lineTo(cx - bandWidth * 0.85, size.height)
-        ..close();
+    // 2. Micro brushed-metal diagonal sheen texture (ultra-fine horizontal/angled grain).
+    final grainPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.022)
+      ..strokeWidth = 0.7;
+    const step = 6.0;
+    for (var y = 0.0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y - 14), grainPaint);
+    }
+
+    // 3. Seamless tilted specular metallic glint sweeping smoothly across the full rect
+    //    (zero hard polygon edges: gradient itself runs perpendicular to the tilted beam).
+    if (isSweeping) {
+      // Sweep center travels from -1.4 to +2.4 in normalized alignment space.
+      final offset = -1.4 + sweepProgress * 3.8;
+      // Soft edge fade near start/end so appearance & exit are silky smooth.
+      final envelope = math.sin(sweepProgress * math.pi).clamp(0.0, 1.0);
       final sheenPaint = Paint()
         ..shader = LinearGradient(
+          begin: Alignment(offset - 0.65, -1.0),
+          end: Alignment(offset + 0.65, 0.65),
           colors: [
-            Colors.white.withValues(alpha: 0),
-            Colors.white.withValues(alpha: 0.09),
-            Colors.white.withValues(alpha: 0),
+            Colors.white.withValues(alpha: 0.0),
+            accent.withValues(alpha: 0.06 * envelope),
+            Colors.white.withValues(alpha: 0.16 * envelope),
+            accent.withValues(alpha: 0.07 * envelope),
+            Colors.white.withValues(alpha: 0.0),
           ],
-        ).createShader(Rect.fromLTWH(cx - bandWidth, 0, bandWidth * 1.8, size.height));
-      canvas.drawPath(path, sheenPaint);
+          stops: const [0.0, 0.36, 0.50, 0.64, 1.0],
+        ).createShader(rect);
+      canvas.drawRect(rect, sheenPaint);
     }
+
+    // 4. Machined metallic top-left specular bevel rim.
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Colors.white.withValues(alpha: 0.24),
+          accent.withValues(alpha: 0.10),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+        stops: const [0.0, 0.38, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect.deflate(0.5), const Radius.circular(11)),
+      rimPaint,
+    );
   }
 
   @override
   bool shouldRepaint(covariant _BankCardAuraPainter old) =>
-      old.glow1 != glow1 ||
-      old.glow2 != glow2 ||
-      (old.sweepX - sweepX).abs() > 0.005 ||
-      (old.wave - wave).abs() > 0.005;
+      old.accent != accent ||
+      old.isSweeping != isSweeping ||
+      (old.sweepProgress - sweepProgress).abs() > 0.004 ||
+      (old.breathe - breathe).abs() > 0.01;
 }
