@@ -9,7 +9,6 @@ import '../ui/pages/alerts/alerts_page.dart';
 import '../ui/pages/assets/assets_page.dart';
 import '../ui/pages/calendar/earnings_calendar_page.dart';
 import '../ui/pages/calendar/product_earnings_calendar_page.dart';
-import '../ui/pages/holdings/holdings_page.dart';
 import '../ui/pages/holdings/holding_kline_page.dart';
 import '../ui/pages/markets/markets_page.dart';
 import '../ui/pages/markets/kline_page.dart';
@@ -56,8 +55,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/holdings',
-            builder: (context, state) =>
-                HoldingsPage(initialQuery: state.extra as String?),
+            builder: (context, state) => AssetsPage(
+              initialTab: 0,
+              initialQuery: state.extra as String?,
+            ),
             routes: [
               GoRoute(
                 path: 'product',

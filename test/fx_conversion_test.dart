@@ -8,7 +8,7 @@ import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/holding_details.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/services/csv_export.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_page.dart';
+import 'package:asset_tracker/domain/holding_today_profit.dart';
 
 /// Regression tests for the 2026-09-17 FX-conversion bug: a USD bank-wealth
 /// product quoted by its *product* code was treated as rate-linked (unit

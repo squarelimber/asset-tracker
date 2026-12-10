@@ -18,7 +18,7 @@ import '../../components/transaction_presentation.dart';
 import '../../components/transaction_tile.dart';
 import '../../tokens.dart';
 import 'holding_dialogs.dart';
-import 'holdings_page.dart';
+import '../../../domain/holding_today_profit.dart';
 
 class HoldingDetailSheet extends ConsumerWidget {
   const HoldingDetailSheet({

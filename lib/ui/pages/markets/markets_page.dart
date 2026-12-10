@@ -24,6 +24,7 @@ import '../../components/terminal_card.dart';
 import '../../components/terminal_choice.dart';
 import '../../tokens.dart';
 import '../assets/instrument_detail_page.dart';
+import 'markets_widgets.dart';
 import 'watchlist_store.dart';
 
 /// In-memory TTL cache so revisiting the page (or re-entering the provider)
@@ -88,91 +89,6 @@ bool _sessionOpen(String group) {
 
 enum _MarketsTab { watchlist, global }
 
-enum _ChangePillMode { pct, amount, costDistance }
-
-extension _ChangePillModeLabel on _ChangePillMode {
-  String get label => switch (this) {
-    _ChangePillMode.pct => '今日涨跌%',
-    _ChangePillMode.amount => '今日涨跌额',
-    _ChangePillMode.costDistance => '距成本价%',
-  };
-
-  _ChangePillMode get next => switch (this) {
-    _ChangePillMode.pct => _ChangePillMode.amount,
-    _ChangePillMode.amount => _ChangePillMode.costDistance,
-    _ChangePillMode.costDistance => _ChangePillMode.pct,
-  };
-}
-
-class _HeldMarketEntry {
-  const _HeldMarketEntry({
-    required this.instrumentKey,
-    required this.name,
-    required this.symbol,
-    required this.klineSymbol,
-    required this.badge,
-    required this.currency,
-    required this.price,
-    required this.change,
-    required this.changePct,
-    required this.unitCost,
-    required this.holdings,
-  });
-
-  final String instrumentKey;
-  final String name;
-  final String symbol;
-  final String? klineSymbol;
-  final String badge;
-  final String currency;
-  final double price;
-  final double? change;
-  final double? changePct;
-  final double? unitCost;
-  final List<HoldingRow> holdings;
-
-  double? get costDistancePct =>
-      (unitCost != null && unitCost! > 0 && price > 0)
-      ? (price - unitCost!) / unitCost!
-      : null;
-}
-
-class _SelectedMarketTarget {
-  const _SelectedMarketTarget({
-    required this.id,
-    required this.title,
-    required this.subtitle,
-    required this.badge,
-    required this.price,
-    this.currency,
-    this.change,
-    this.changePct,
-    this.unitCost,
-    this.unit,
-    this.fxSymbol,
-    this.klineSymbol,
-    this.heldInstrumentKey,
-    this.heldRows,
-    this.watchlistItem,
-  });
-
-  final String id;
-  final String title;
-  final String subtitle;
-  final String badge;
-  final double price;
-  final String? currency;
-  final double? change;
-  final double? changePct;
-  final double? unitCost;
-  final String? unit;
-  final String? fxSymbol;
-  final String? klineSymbol;
-  final String? heldInstrumentKey;
-  final List<HoldingRow>? heldRows;
-  final WatchlistItem? watchlistItem;
-}
-
 bool _isExchangeTradedHolding(HoldingRow h) {
   final type = AssetType.fromStorage(h.assetType);
   final source = MarketSource.fromStorage(h.marketSource);
@@ -214,8 +130,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
   final _refreshing = ValueNotifier<bool>(false);
   _MarketsTab _activeTab = _MarketsTab.watchlist;
   String _selectedGroup = '全部';
-  _ChangePillMode _pillMode = _ChangePillMode.pct;
-  _SelectedMarketTarget? _selectedTarget;
+  ChangePillMode _pillMode = ChangePillMode.pct;
+  SelectedMarketTarget? _selectedTarget;
   late final Timer _sessionTimer;
 
   static const _groupNames = ['A股', '亚太', '美股', '商品', '汇率'];
@@ -241,12 +157,12 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     super.dispose();
   }
 
-  List<_HeldMarketEntry> _buildHeldEntries(
+  List<HeldMarketEntry> _buildHeldEntries(
     Map<String, List<HoldingRow>> groups,
     Map<String, PriceCacheRow> priceCache,
     Map<int, double> tradeCosts,
   ) {
-    final entries = <_HeldMarketEntry>[];
+    final entries = <HeldMarketEntry>[];
     for (final entry in groups.entries) {
       final active = entry.value.where((h) => h.quantity > 0).toList();
       if (active.isEmpty) continue;
@@ -273,7 +189,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           : type.label;
 
       entries.add(
-        _HeldMarketEntry(
+        HeldMarketEntry(
           instrumentKey: entry.key,
           name: first.name,
           symbol: sym,
@@ -416,7 +332,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                     ),
                     const SizedBox(width: T.s4),
                     Expanded(
-                      child: _DesktopQuoteDetailPane(
+                      child: DesktopQuoteDetailPane(
                         target: selected,
                         watchlist: watchlist,
                         onOpenKline: (symbol, name) => context.push(
@@ -435,7 +351,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                             ),
                           );
                         },
-                        onToggleWatchlist: (item) => _toggleWatchlist(item),
+                        onToggleWatchlist: _toggleWatchlist,
                       ),
                     ),
                   ],
@@ -461,8 +377,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     );
   }
 
-  _SelectedMarketTarget? _defaultDesktopTarget(
-    List<_HeldMarketEntry> held,
+  SelectedMarketTarget? _defaultDesktopTarget(
+    List<HeldMarketEntry> held,
     List<WatchlistItem> watchlist,
     Map<String, MarketQuote> watchQuotes,
     List<GlobalQuote> macro,
@@ -480,7 +396,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     BuildContext context, {
     required AsyncValue<List<GlobalQuote>> quotesAsync,
     required List<GlobalQuote> macroItems,
-    required List<_HeldMarketEntry> heldEntries,
+    required List<HeldMarketEntry> heldEntries,
     required List<WatchlistItem> watchlist,
     required Map<String, MarketQuote> watchQuotes,
     required bool compactMacro,
@@ -491,7 +407,6 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
-        // Top search trigger bar
         InkWell(
           borderRadius: BorderRadius.circular(T.rCard),
           onTap: () => context.push('/markets/search'),
@@ -514,19 +429,14 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                     style: TextStyle(fontSize: 13, color: p.text3),
                   ),
                 ),
-                Text(
-                  'K 线',
-                  style: p.label(size: 11, color: p.accent),
-                ),
+                Text('K 线', style: p.label(size: 11, color: p.accent)),
               ],
             ),
           ),
         ),
         const SizedBox(height: T.s3),
-
-        // Pinned 4-card core macro barometer (always visible on both tabs)
         if (macroItems.isNotEmpty) ...[
-          _MacroBarometerStrip(
+          MacroBarometerStrip(
             items: macroItems,
             twoByTwo: compactMacro,
             selectedId: selectedId,
@@ -534,31 +444,23 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           ),
           const SizedBox(height: T.s3),
         ],
-
-        // Segmented switch: 自选与持仓 | 全球大盘
-        Row(
-          children: [
-            Expanded(
-              child: TerminalChoice(
-                label: '自选与持仓',
-                selected: _activeTab == _MarketsTab.watchlist,
-                onPressed: () =>
-                    setState(() => _activeTab = _MarketsTab.watchlist),
-              ),
+        // Unified SegmentedButton matching Assets & Review tabs
+        SegmentedButton<_MarketsTab>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment<_MarketsTab>(
+              value: _MarketsTab.watchlist,
+              label: Text('自选与持仓'),
             ),
-            const SizedBox(width: T.s2),
-            Expanded(
-              child: TerminalChoice(
-                label: '全球大盘',
-                selected: _activeTab == _MarketsTab.global,
-                onPressed: () =>
-                    setState(() => _activeTab = _MarketsTab.global),
-              ),
+            ButtonSegment<_MarketsTab>(
+              value: _MarketsTab.global,
+              label: Text('全球大盘'),
             ),
           ],
+          selected: {_activeTab},
+          onSelectionChanged: (s) => setState(() => _activeTab = s.first),
         ),
         const SizedBox(height: T.s3),
-
         if (_activeTab == _MarketsTab.watchlist)
           ..._buildWatchlistAndHeldSection(
             context,
@@ -572,14 +474,12 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           ..._buildGlobalMarketsSection(
             context,
             quotesAsync: quotesAsync,
-            selectedId: selectedId,
             isDesktop: isDesktop,
           ),
-
         const SizedBox(height: T.s2),
         Text(
           '数据来自${kIsWeb ? '腾讯' : '新浪'}财经公开接口，仅供参考。',
-          style: p.label(),
+          style: p.label(size: 11),
         ),
         const SizedBox(height: T.s4),
       ],
@@ -588,7 +488,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
 
   List<Widget> _buildWatchlistAndHeldSection(
     BuildContext context, {
-    required List<_HeldMarketEntry> heldEntries,
+    required List<HeldMarketEntry> heldEntries,
     required List<WatchlistItem> watchlist,
     required Map<String, MarketQuote> watchQuotes,
     required String? selectedId,
@@ -596,7 +496,6 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
   }) {
     final p = context.palette;
     return [
-      // Section A: Exchange-traded held instruments (privacy-safe, no stars)
       Row(
         children: [
           Expanded(
@@ -645,7 +544,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           child: Column(
             children: [
               for (var i = 0; i < heldEntries.length; i++)
-                _HeldQuoteRow(
+                HeldQuoteRow(
                   entry: heldEntries[i],
                   pillMode: _pillMode,
                   selected: selectedId == 'held:${heldEntries[i].instrumentKey}',
@@ -656,10 +555,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
             ],
           ),
         ),
-
       const SizedBox(height: T.s3),
-
-      // Section B: Watchlist (non-held, clean rows, no yellow stars)
       Row(
         children: [
           Expanded(
@@ -710,7 +606,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           child: Column(
             children: [
               for (var i = 0; i < watchlist.length; i++)
-                _WatchlistQuoteRow(
+                WatchlistQuoteRow(
                   item: watchlist[i],
                   quote: watchQuotes[watchlist[i].symbol.toLowerCase()],
                   pillMode: _pillMode,
@@ -734,7 +630,6 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
   List<Widget> _buildGlobalMarketsSection(
     BuildContext context, {
     required AsyncValue<List<GlobalQuote>> quotesAsync,
-    required String? selectedId,
     required bool isDesktop,
   }) {
     return quotesAsync.when(
@@ -803,7 +698,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                 group: name,
                 rows: rows,
                 onQuoteTap: (row) {
-                  final match = list.where((q) => q.code == row.code).firstOrNull;
+                  final match =
+                      list.where((q) => q.code == row.code).firstOrNull;
                   if (match != null) {
                     _onGlobalTap(match, isDesktop: isDesktop);
                   } else {
@@ -830,8 +726,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     );
   }
 
-  _SelectedMarketTarget _targetFromHeld(_HeldMarketEntry e) =>
-      _SelectedMarketTarget(
+  SelectedMarketTarget _targetFromHeld(HeldMarketEntry e) =>
+      SelectedMarketTarget(
         id: 'held:${e.instrumentKey}',
         title: e.name,
         subtitle: e.symbol,
@@ -846,10 +742,10 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
         heldRows: e.holdings,
       );
 
-  _SelectedMarketTarget _targetFromWatch(
+  SelectedMarketTarget _targetFromWatch(
     WatchlistItem item,
     MarketQuote? quote,
-  ) => _SelectedMarketTarget(
+  ) => SelectedMarketTarget(
     id: 'watch:${item.symbol.toLowerCase()}',
     title: item.name,
     subtitle: item.symbol.toUpperCase(),
@@ -862,8 +758,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     watchlistItem: item,
   );
 
-  _SelectedMarketTarget _targetFromGlobal(GlobalQuote q) =>
-      _SelectedMarketTarget(
+  SelectedMarketTarget _targetFromGlobal(GlobalQuote q) =>
+      SelectedMarketTarget(
         id: 'global:${q.code}',
         title: q.name,
         subtitle: q.code,
@@ -876,7 +772,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
         klineSymbol: _supportsKlineCode(q.code) ? q.code : null,
       );
 
-  void _onHeldTap(_HeldMarketEntry entry, {required bool isDesktop}) {
+  void _onHeldTap(HeldMarketEntry entry, {required bool isDesktop}) {
     if (isDesktop) {
       setState(() => _selectedTarget = _targetFromHeld(entry));
       return;
@@ -922,10 +818,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     }
     if (const {'sh000001', 'sz399001', 'sz399006'}.contains(q.code)) {
       context.push(
-        Uri(
-          path: '/markets/kline',
-          queryParameters: {'symbol': q.code},
-        ).toString(),
+        Uri(path: '/markets/kline', queryParameters: {'symbol': q.code})
+            .toString(),
       );
       return;
     }
@@ -1044,635 +938,6 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _MacroBarometerStrip extends StatelessWidget {
-  const _MacroBarometerStrip({
-    required this.items,
-    required this.twoByTwo,
-    required this.selectedId,
-    required this.onTap,
-  });
-
-  final List<GlobalQuote> items;
-  final bool twoByTwo;
-  final String? selectedId;
-  final void Function(GlobalQuote) onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget buildCard(GlobalQuote q) {
-      final p = context.palette;
-      final active = selectedId == 'global:${q.code}';
-      final changeColor = p.changeColor(q.changePct);
-      return InkWell(
-        borderRadius: BorderRadius.circular(T.rCard),
-        onTap: () => onTap(q),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          decoration: BoxDecoration(
-            color: active ? p.surface2 : p.surface,
-            borderRadius: BorderRadius.circular(T.rCard),
-            border: Border.all(
-              color: active ? p.accent : p.border,
-              width: active ? 1.2 : 1,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      q.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: p.text2,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  q.fxSymbol != null
-                      ? q.price.toStringAsFixed(4)
-                      : Formats.num(q.price),
-                  style: p.mono(
-                    size: 15,
-                    weight: FontWeight.w700,
-                    color: p.text1,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '${q.changePct >= 0 ? '+' : ''}${Formats.pct(q.changePct)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: p.mono(
-                  size: 11,
-                  weight: FontWeight.w600,
-                  color: changeColor,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (!twoByTwo) {
-      return Row(
-        children: [
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(width: T.s2),
-            Expanded(child: buildCard(items[i])),
-          ],
-        ],
-      );
-    }
-
-    final firstRow = items.take(2).toList();
-    final secondRow = items.skip(2).take(2).toList();
-    return Column(
-      children: [
-        Row(
-          children: [
-            for (var i = 0; i < firstRow.length; i++) ...[
-              if (i > 0) const SizedBox(width: T.s2),
-              Expanded(child: buildCard(firstRow[i])),
-            ],
-            if (firstRow.length == 1) const Expanded(child: SizedBox()),
-          ],
-        ),
-        if (secondRow.isNotEmpty) ...[
-          const SizedBox(height: T.s2),
-          Row(
-            children: [
-              for (var i = 0; i < secondRow.length; i++) ...[
-                if (i > 0) const SizedBox(width: T.s2),
-                Expanded(child: buildCard(secondRow[i])),
-              ],
-              if (secondRow.length == 1) const Expanded(child: SizedBox()),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _HeldQuoteRow extends StatelessWidget {
-  const _HeldQuoteRow({
-    required this.entry,
-    required this.pillMode,
-    required this.selected,
-    required this.showTopBorder,
-    required this.onTap,
-    required this.onPillTap,
-  });
-
-  final _HeldMarketEntry entry;
-  final _ChangePillMode pillMode;
-  final bool selected;
-  final bool showTopBorder;
-  final VoidCallback onTap;
-  final VoidCallback onPillTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final (pillText, pillVal) = switch (pillMode) {
-      _ChangePillMode.pct => (
-        entry.changePct == null
-            ? '--'
-            : '${entry.changePct! >= 0 ? '+' : ''}${Formats.pct(entry.changePct!)}',
-        entry.changePct,
-      ),
-      _ChangePillMode.amount => (
-        entry.change == null
-            ? '--'
-            : '${entry.change! >= 0 ? '+' : ''}${Formats.smartNum(entry.change!)}',
-        entry.change,
-      ),
-      _ChangePillMode.costDistance => (
-        entry.costDistancePct == null
-            ? '--'
-            : '${entry.costDistancePct! >= 0 ? '+' : ''}${Formats.pct(entry.costDistancePct!)}',
-        entry.costDistancePct,
-      ),
-    };
-    final pillColor = pillVal == null ? p.text3 : p.changeColor(pillVal);
-
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? p.surface2 : null,
-          border: showTopBorder
-              ? Border(top: BorderSide(color: p.borderSoft))
-              : null,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: p.text1,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          entry.symbol,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: p.mono(size: 11, color: p.text3),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.surface2,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                        child: Text(
-                          entry.badge,
-                          style: p.label(size: 10, color: p.text2),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: T.s2),
-            SizedBox(
-              width: 78,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  entry.price > 0 ? Formats.smartNum(entry.price) : '--',
-                  style: p.mono(
-                    size: 13.5,
-                    weight: FontWeight.w600,
-                    color: p.text1,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: T.s2),
-            InkWell(
-              borderRadius: BorderRadius.circular(T.rInput),
-              onTap: onPillTap,
-              child: Container(
-                width: 78,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                decoration: BoxDecoration(
-                  color: pillColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(T.rInput),
-                  border: Border.all(color: pillColor.withValues(alpha: 0.35)),
-                ),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    pillText,
-                    style: p.mono(
-                      size: 11.5,
-                      weight: FontWeight.w600,
-                      color: pillColor,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _WatchlistQuoteRow extends StatelessWidget {
-  const _WatchlistQuoteRow({
-    required this.item,
-    required this.quote,
-    required this.pillMode,
-    required this.selected,
-    required this.showTopBorder,
-    required this.onTap,
-    required this.onPillTap,
-    required this.onRemove,
-  });
-
-  final WatchlistItem item;
-  final MarketQuote? quote;
-  final _ChangePillMode pillMode;
-  final bool selected;
-  final bool showTopBorder;
-  final VoidCallback onTap;
-  final VoidCallback onPillTap;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final showAmt = pillMode == _ChangePillMode.amount;
-    final pillVal = showAmt ? quote?.change : quote?.changePct;
-    final pillText = pillVal == null
-        ? '--'
-        : showAmt
-        ? '${pillVal >= 0 ? '+' : ''}${Formats.smartNum(pillVal)}'
-        : '${pillVal >= 0 ? '+' : ''}${Formats.pct(pillVal)}';
-    final pillColor = pillVal == null ? p.text3 : p.changeColor(pillVal);
-
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? p.surface2 : null,
-          border: showTopBorder
-              ? Border(top: BorderSide(color: p.borderSoft))
-              : null,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: p.text1,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    item.symbol.toUpperCase(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: p.mono(size: 11, color: p.text3),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: T.s2),
-            SizedBox(
-              width: 72,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  quote != null && quote!.price > 0
-                      ? Formats.smartNum(quote!.price)
-                      : '--',
-                  style: p.mono(
-                    size: 13.5,
-                    weight: FontWeight.w600,
-                    color: p.text1,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: T.s2),
-            InkWell(
-              borderRadius: BorderRadius.circular(T.rInput),
-              onTap: onPillTap,
-              child: Container(
-                width: 72,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                decoration: BoxDecoration(
-                  color: pillColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(T.rInput),
-                  border: Border.all(color: pillColor.withValues(alpha: 0.35)),
-                ),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    pillText,
-                    style: p.mono(
-                      size: 11.5,
-                      weight: FontWeight.w600,
-                      color: pillColor,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: '移出自选',
-              icon: Icon(Icons.close, size: 16, color: p.text3),
-              onPressed: onRemove,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DesktopQuoteDetailPane extends StatelessWidget {
-  const _DesktopQuoteDetailPane({
-    required this.target,
-    required this.watchlist,
-    required this.onOpenKline,
-    required this.onOpenInstrument,
-    required this.onToggleWatchlist,
-  });
-
-  final _SelectedMarketTarget? target;
-  final List<WatchlistItem> watchlist;
-  final void Function(String symbol, String? name) onOpenKline;
-  final void Function(String key, String title) onOpenInstrument;
-  final void Function(WatchlistItem item) onToggleWatchlist;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final t = target;
-    if (t == null) {
-      return TerminalCard(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: T.s5),
-          child: Center(
-            child: Text('点击左侧任意标的查看行情详情与 K 线', style: p.label(size: 13)),
-          ),
-        ),
-      );
-    }
-
-    final costDist =
-        (t.unitCost != null && t.unitCost! > 0 && t.price > 0)
-        ? (t.price - t.unitCost!) / t.unitCost!
-        : null;
-    final inWatchlist =
-        t.watchlistItem != null &&
-        watchlist.any(
-          (e) =>
-              e.symbol.toLowerCase() ==
-              t.watchlistItem!.symbol.toLowerCase(),
-        );
-
-    return ListView(
-      children: [
-        TerminalCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                t.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  color: p.text1,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: T.s2),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.surface2,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                t.badge,
-                                style: p.label(size: 11, color: p.text2),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          t.subtitle,
-                          style: p.mono(size: 12, color: p.text3),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (t.watchlistItem != null)
-                    OutlinedButton.icon(
-                      onPressed: () => onToggleWatchlist(t.watchlistItem!),
-                      icon: Icon(
-                        inWatchlist
-                            ? Icons.check_circle_outline
-                            : Icons.add_circle_outline,
-                        size: 16,
-                      ),
-                      label: Text(inWatchlist ? '已关注' : '加自选'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: T.s4),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    t.price > 0
-                        ? (t.fxSymbol != null
-                              ? t.price.toStringAsFixed(4)
-                              : Formats.smartNum(t.price))
-                        : '--',
-                    style: p.mono(
-                      size: 30,
-                      weight: FontWeight.w700,
-                      color: p.text1,
-                    ),
-                  ),
-                  if (t.unit != null && t.unit != 'point') ...[
-                    const SizedBox(width: T.s2),
-                    Text(t.unit!, style: p.label(size: 12)),
-                  ],
-                  if (t.currency != null && t.fxSymbol == null) ...[
-                    const SizedBox(width: T.s2),
-                    Text(
-                      t.currency!,
-                      style: p.mono(size: 12, color: p.text3),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: T.s2),
-              if (t.changePct != null)
-                DeltaText(
-                  value: t.changePct!,
-                  text:
-                      '今日 ${t.changePct! >= 0 ? '+' : ''}${Formats.pct(t.changePct!)}'
-                      '${t.change != null ? '  (${t.change! >= 0 ? '+' : ''}${Formats.smartNum(t.change!)})' : ''}',
-                ),
-              if (t.fxSymbol != null) ...[
-                const SizedBox(height: T.s2),
-                Text(
-                  '1 ${t.fxSymbol} = ${t.price.toStringAsFixed(4)} CNY',
-                  style: p.mono(size: 13, color: p.text2),
-                ),
-              ],
-              if (t.unitCost != null && t.unitCost! > 0) ...[
-                const SizedBox(height: T.s3),
-                Container(
-                  padding: const EdgeInsets.all(T.s3),
-                  decoration: BoxDecoration(
-                    color: p.surface2,
-                    borderRadius: BorderRadius.circular(T.rCard),
-                    border: Border.all(color: p.borderSoft),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('持仓交易均价', style: p.label(size: 11)),
-                            const SizedBox(height: 2),
-                            Text(
-                              Formats.smartNum(t.unitCost!),
-                              style: p.mono(
-                                size: 15,
-                                weight: FontWeight.w600,
-                                color: p.text1,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text('现价距成本', style: p.label(size: 11)),
-                            const SizedBox(height: 2),
-                            Text(
-                              costDist == null
-                                  ? '--'
-                                  : '${costDist >= 0 ? '+' : ''}${Formats.pct(costDist)}',
-                              style: p.mono(
-                                size: 15,
-                                weight: FontWeight.w700,
-                                color: costDist == null
-                                    ? p.text3
-                                    : p.changeColor(costDist),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: T.s4),
-              Wrap(
-                spacing: T.s2,
-                runSpacing: T.s2,
-                children: [
-                  if (t.klineSymbol != null)
-                    FilledButton.icon(
-                      onPressed: () => onOpenKline(t.klineSymbol!, t.title),
-                      icon: const Icon(Icons.candlestick_chart_outlined, size: 17),
-                      label: const Text('查看日 / 周 / 月 K 线'),
-                    ),
-                  if (t.heldInstrumentKey != null)
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          onOpenInstrument(t.heldInstrumentKey!, t.title),
-                      icon: const Icon(Icons.pie_chart_outline, size: 17),
-                      label: const Text('查看跨账户持仓详情'),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

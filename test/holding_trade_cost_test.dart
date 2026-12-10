@@ -7,7 +7,7 @@ import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/domain/transaction_service.dart';
 import 'package:asset_tracker/ui/pages/accounts/account_detail_page.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_detail_sheet.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_table.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:drift/drift.dart' hide Column;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -286,7 +286,7 @@ void main() {
   });
 
   testWidgets(
-    'HoldingsTable, HoldingDetailSheet, and AccountDetailPage display single-product trade cost and profit',
+    'AssetsPage, HoldingDetailSheet, and AccountDetailPage display single-product trade cost and profit',
     (tester) async {
       final db = AppDatabase(NativeDatabase.memory());
       final dao = AssetDao(db);
@@ -344,24 +344,26 @@ void main() {
             databaseProvider.overrideWithValue(db),
             hideAmountsProvider.overrideWith((ref) => false),
           ],
+          child: const MaterialApp(home: AssetsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Trade cost price (8.55) and true profit (-550.00) shown, not 7.695 / +305.00.
+      expect(find.textContaining('8.55'), findsWidgets);
+      expect(find.textContaining('-550.00'), findsWidgets);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('holding-detail-sheet-scope'),
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            hideAmountsProvider.overrideWith((ref) => false),
+          ],
           child: MaterialApp(
             home: Scaffold(
-              body: Column(
-                children: [
-                  SizedBox(
-                    height: 120,
-                    child: HoldingsTable(
-                      section: HoldingSection.assets,
-                      rows: [etf],
-                      onHoldingTap: (_) {},
-                    ),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: HoldingDetailSheet(holding: etf),
-                    ),
-                  ),
-                ],
+              body: SingleChildScrollView(
+                child: HoldingDetailSheet(holding: etf),
               ),
             ),
           ),
@@ -369,9 +371,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Trade cost price (8.55) and true profit (¥-550.00) shown, not 7.695 / +¥305.00.
-      expect(find.text('8.55'), findsAtLeastNWidgets(2));
-      expect(find.textContaining('¥-550.00'), findsOneWidget);
+      expect(find.text('8.55'), findsWidgets);
       // Detail sheet also discloses the portfolio-conserved transferred cost.
       expect(find.text('组合结转成本'), findsOneWidget);
       expect(find.text('7.695'), findsOneWidget);

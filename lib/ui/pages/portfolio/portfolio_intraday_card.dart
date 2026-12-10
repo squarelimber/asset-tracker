@@ -67,9 +67,9 @@ class PortfolioIntradayTrend extends ConsumerWidget {
         : palette.changeColor(latestProfit);
     final isLive = session == MarketSession.open;
     final statusLabel = switch (session) {
-      MarketSession.open => '交易中',
-      MarketSession.lunch => '午休',
-      MarketSession.closed => '已收盘',
+      MarketSession.open => '盘中实时',
+      MarketSession.lunch => '午间休市',
+      MarketSession.closed => '收盘走势',
       _ => '盘中估算',
     };
 
@@ -82,9 +82,13 @@ class PortfolioIntradayTrend extends ConsumerWidget {
           // Compact single-line header: title + status on left, latest P&L on right
           Row(
             children: [
-              const Text(
+              Text(
                 '今日盈亏走势',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: palette.text1,
+                ),
               ),
               const SizedBox(width: 6),
               Container(
@@ -111,7 +115,7 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                     Text(
                       statusLabel,
                       style: palette.label(
-                        size: 10,
+                        size: 11,
                         color: isLive ? palette.accent : palette.text3,
                       ),
                     ),
@@ -146,14 +150,14 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                       '高 ${_compactSigned(highProfit)} · 低 ${_compactSigned(lowProfit)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: palette.mono(size: 10.5, color: palette.text3),
+                      style: palette.mono(size: 11, color: palette.text3),
                     ),
                   )
                 else
                   const Spacer(),
                 Text(
                   '截至 ${minuteLabel(points.last.minute)}',
-                  style: palette.mono(size: 10.5, color: palette.text3),
+                  style: palette.mono(size: 11, color: palette.text3),
                 ),
               ],
             ),
@@ -214,7 +218,7 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                   : '基于本机净值点估算（已扣除外部资金进出）',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: palette.label(size: 10, color: palette.text3),
+              style: palette.label(size: 11, color: palette.text3),
             ),
           ],
         ],

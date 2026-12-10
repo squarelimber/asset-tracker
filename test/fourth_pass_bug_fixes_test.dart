@@ -31,7 +31,7 @@ import 'package:asset_tracker/ui/components/rebuild_history_dialog.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_detail_sheet.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_dialogs.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_identity_fields.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_page.dart';
+import 'package:asset_tracker/domain/holding_today_profit.dart';
 import 'package:asset_tracker/ui/pages/holdings/invested_profit_field.dart';
 import 'package:asset_tracker/ui/pages/holdings/purchase_date_field.dart';
 

@@ -145,9 +145,38 @@ class AppTheme {
                 ? palette.text3.withValues(alpha: 0.55)
                 : palette.text1,
           ),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+          ),
           overlayColor: controlOverlay,
           shape: const WidgetStatePropertyAll(controlShape),
           side: focusBorder,
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? palette.surface2
+                : palette.surface,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? palette.accent
+                : palette.text2,
+          ),
+          textStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              fontSize: 13,
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w600
+                  : FontWeight.w500,
+            ),
+          ),
+          side: WidgetStatePropertyAll(BorderSide(color: palette.border)),
+          shape: const WidgetStatePropertyAll(controlShape),
+          overlayColor: controlOverlay,
+          visualDensity: VisualDensity.compact,
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -220,6 +249,7 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         backgroundColor: palette.surface2,
         contentTextStyle: TextStyle(color: palette.text1, fontSize: 13),
+        closeIconColor: palette.text2,
         behavior: SnackBarBehavior.floating,
       ),
       dialogTheme: DialogThemeData(

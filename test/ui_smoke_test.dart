@@ -21,7 +21,6 @@ import 'package:asset_tracker/ui/pages/alerts/alerts_page.dart';
 import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:asset_tracker/ui/pages/calendar/earnings_calendar_page.dart';
 import 'package:asset_tracker/ui/pages/calendar/product_earnings_calendar_page.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_page.dart';
 import 'package:asset_tracker/ui/pages/markets/markets_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
 import 'package:asset_tracker/ui/pages/review/review_page.dart';
@@ -283,7 +282,6 @@ void main() {
       _smokePage('PortfolioPage', () => const PortfolioPage(), size: size);
       _smokePage('AssetsPage', () => const AssetsPage(), size: size);
       _smokePage('ReviewPage', () => const ReviewPage(), size: size);
-      _smokePage('HoldingsPage', () => const HoldingsPage(), size: size);
       _smokePage('AccountsPage', () => const AccountsPage(), size: size);
       _smokePage('StatsPage', () => const StatsPage(), size: size);
       _smokePage(
@@ -312,8 +310,6 @@ void main() {
     _smokePage('AssetsPage', () => const AssetsPage(),
         size: phone, preset: AppColorPreset.porcelainIris);
     _smokePage('ReviewPage', () => const ReviewPage(),
-        size: phone, preset: AppColorPreset.porcelainIris);
-    _smokePage('HoldingsPage', () => const HoldingsPage(),
         size: phone, preset: AppColorPreset.porcelainIris);
     _smokePage('StatsPage', () => const StatsPage(),
         size: phone, preset: AppColorPreset.porcelainIris);

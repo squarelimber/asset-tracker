@@ -16,7 +16,7 @@ import 'package:asset_tracker/ui/pages/calendar/product_earnings_calendar_page.d
 import 'package:asset_tracker/ui/pages/settings/settings_page.dart';
 import 'package:asset_tracker/ui/pages/stats/stats_page.dart';
 import 'package:asset_tracker/ui/pages/transactions/transactions_page.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_page.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -174,14 +174,17 @@ void main() {
     final overrides = <Override>[
       holdingsProvider.overrideWith((ref) => Stream.value([a, b, c])),
     ];
-    await pumpPage(tester, const HoldingsPage(), const Size(360, 640), overrides: overrides);
+    await pumpPage(tester, const AssetsPage(), const Size(360, 640), overrides: overrides);
     expectNoOverflow(tester);
-    await pumpPage(tester, const HoldingsPage(), const Size(1280, 800), overrides: overrides);
+    await pumpPage(tester, const AssetsPage(), const Size(1280, 800), overrides: overrides);
     expectNoOverflow(tester);
   });
 
-  testWidgets('holdings phone: search box lives in the body, not the toolbar', (tester) async {
-    final a = HoldingRow(costRecorded: false, 
+  testWidgets('assets phone & desktop: switches across 标的, 账户, 流水 without overflow', (
+    tester,
+  ) async {
+    final a = HoldingRow(
+      costRecorded: false,
       id: 1,
       accountId: 1,
       name: '某股票',
@@ -198,68 +201,18 @@ void main() {
     );
     final overrides = <Override>[
       holdingsProvider.overrideWith((ref) => Stream.value([a])),
+      accountsProvider.overrideWith((ref) => Stream.value(<AccountRow>[])),
+      transactionsProvider.overrideWith((ref) => Stream.value(<TransactionRow>[])),
     ];
-    await pumpPage(tester, const HoldingsPage(), const Size(360, 640), overrides: overrides);
+    await pumpPage(tester, const AssetsPage(), const Size(360, 640), overrides: overrides);
     expectNoOverflow(tester);
-    // The toolbar keeps the plain title; the search box sits in the body
-    // below it and spans the content width (no longer squeezed out).
-    expect(find.text('持仓'), findsOneWidget);
-    expect(find.text('搜索名称/代码/类型'), findsOneWidget);
-    final searchRect = tester.getRect(find.byType(TextField));
-    expect(searchRect.width, greaterThanOrEqualTo(280));
-    // Filter and sort moved into the body as well.
-    expect(find.text('筛选'), findsOneWidget);
-    expect(find.text('排序'), findsOneWidget);
-  });
-
-  testWidgets('desktop holdings can sort, filter and open liability actions', (tester) async {
-    final low = HoldingRow(
-      id: 1,
-      accountId: 1,
-      name: '信用卡',
-      assetType: 'liability',
-      marketSource: 'manual',
-      quantity: 300,
-      costPrice: 0,
-      latestPrice: 0,
-      currency: 'CNY',
-      archived: false,
-      costRecorded: false,
-      createdAt: DateTime(2026, 1, 1),
-      updatedAt: DateTime(2026, 1, 1),
-    );
-    final high = low.copyWith(id: 2, name: '房贷', quantity: 12000);
-    await pumpPage(
-      tester,
-      const HoldingsPage(),
-      const Size(1100, 720),
-      overrides: [holdingsProvider.overrideWith((_) => Stream.value([low, high]))],
-    );
-    expect(find.text('暂无资产'), findsOneWidget);
-    await tester.tap(find.text('负债'));
+    expect(find.text('资产'), findsOneWidget);
+    expect(find.text('某股票'), findsOneWidget);
+    await tester.tap(find.text('账户'));
     await tester.pumpAndSettle();
-    final lowRow = find.text('信用卡');
-    final highRow = find.text('房贷');
-    expect(tester.getTopLeft(highRow).dy, lessThan(tester.getTopLeft(lowRow).dy));
-
-    await tester.tap(find.text('余额'));
+    expectNoOverflow(tester);
+    await tester.tap(find.text('流水'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('余额'));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(lowRow).dy, lessThan(tester.getTopLeft(highRow).dy));
-
-    await tester.enterText(find.byType(TextField), '无匹配产品');
-    await tester.pumpAndSettle();
-    expect(find.text('没有符合条件的持仓'), findsOneWidget);
-    await tester.tap(find.text('清除筛选'));
-    await tester.pumpAndSettle();
-    expect(lowRow, findsOneWidget);
-
-    await tester.tap(find.byTooltip('更多操作').first);
-    await tester.pumpAndSettle();
-    expect(find.text('编辑'), findsOneWidget);
-    expect(find.text('归档'), findsOneWidget);
-    expect(find.text('删除'), findsOneWidget);
     expectNoOverflow(tester);
   });
 

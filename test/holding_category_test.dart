@@ -15,7 +15,7 @@ import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/domain/rule_engine.dart';
 import 'package:asset_tracker/services/backup_service.dart';
 import 'package:asset_tracker/sync/sync_format.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_page.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 
 /// Regression: a holding's *product* type and its *allocation category* are
 /// independent.
@@ -291,11 +291,11 @@ void main() {
 
       await tester.pumpWidget(ProviderScope(
         overrides: [databaseProvider.overrideWithValue(db)],
-        child: const MaterialApp(home: HoldingsPage()),
+        child: const MaterialApp(home: AssetsPage()),
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('添加持仓'));
+      await tester.tap(find.byTooltip('新增持仓'));
       await tester.pumpAndSettle();
 
       // Pick the 商品 exposure first...

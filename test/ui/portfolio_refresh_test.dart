@@ -66,7 +66,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('desktop overview exposes a clickable refresh button', (
+  testWidgets('desktop overview keeps clean app bar and refreshes via R shortcut', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -99,8 +99,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('刷新行情'), findsOneWidget);
-    await tester.tap(find.text('刷新行情'));
+    expect(find.text('刷新行情'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
     await tester.pump();
     expect(market.requests, hasLength(2));
     market.requests.last.complete(

@@ -324,7 +324,7 @@ class _BalanceCalibrationSheetState
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: palette.label(
-                                    size: 10.5,
+                                    size: 11,
                                     color: palette.text3,
                                   ),
                                 ),
@@ -386,7 +386,7 @@ class _BalanceCalibrationSheetState
                       children: [
                         Text(
                           '预计净资产变动 (CNY)',
-                          style: palette.label(size: 10, color: palette.text3),
+                          style: palette.label(size: 11, color: palette.text3),
                         ),
                         const SizedBox(height: 2),
                         Text(

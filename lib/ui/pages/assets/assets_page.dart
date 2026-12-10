@@ -7,6 +7,7 @@ import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../data/database.dart';
+import '../../../domain/holding_category.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
 import '../../components/terminal_card.dart';
@@ -22,9 +23,10 @@ import 'instrument_detail_page.dart';
 /// - Tab 1: Accounts view with net worth breakdown & Solution A batch calibration
 /// - Tab 2: Embedded full Transactions ledger with filters, search, CSV export & undo
 class AssetsPage extends ConsumerStatefulWidget {
-  const AssetsPage({super.key, this.initialTab = 0});
+  const AssetsPage({super.key, this.initialTab = 0, this.initialQuery});
 
   final int initialTab;
+  final String? initialQuery;
 
   @override
   ConsumerState<AssetsPage> createState() => _AssetsPageState();
@@ -33,6 +35,16 @@ class AssetsPage extends ConsumerStatefulWidget {
 class _AssetsPageState extends ConsumerState<AssetsPage> {
   late int _tab = widget.initialTab.clamp(0, 2);
   bool _showClosed = false;
+  late final TextEditingController _searchCtrl = TextEditingController(
+    text: widget.initialQuery ?? '',
+  );
+  late String _query = (widget.initialQuery ?? '').trim();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -153,6 +165,22 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       );
     }
 
+    final kw = _query.toLowerCase();
+    bool matchesQuery(List<HoldingRow> rows) {
+      if (kw.isEmpty) return true;
+      for (final h in rows) {
+        final type = AssetType.fromStorage(h.assetType);
+        final cat = effectiveCategoryOf(h);
+        if (h.name.toLowerCase().contains(kw) ||
+            (h.symbol ?? '').toLowerCase().contains(kw) ||
+            type.label.toLowerCase().contains(kw) ||
+            cat.label.toLowerCase().contains(kw)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     final activeEntries =
         <({String key, List<HoldingRow> items, double valCny, double pnlCny, double costCny})>[];
     final closedEntries =
@@ -160,6 +188,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
 
     for (final entry in groups.entries) {
       final list = entry.value;
+      if (!matchesQuery(list)) continue;
       final first = list.first;
       final type = AssetType.fromStorage(first.assetType);
       final isAmount = type.isAmountBased;
@@ -200,7 +229,40 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     activeEntries.sort((a, b) => b.valCny.compareTo(a.valCny));
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        TextField(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v.trim()),
+          style: TextStyle(fontSize: 13, color: palette.text1),
+          decoration: InputDecoration(
+            hintText: '搜索名称 / 代码 / 类型',
+            prefixIcon: const Icon(Icons.search, size: 18),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: '清除搜索',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      setState(() => _query = '');
+                    },
+                  ),
+          ),
+        ),
+        const SizedBox(height: T.s3),
+        if (activeEntries.isEmpty && closedEntries.isEmpty && _query.isNotEmpty)
+          TerminalCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: T.s4),
+              child: Center(
+                child: Text(
+                  '没有匹配的持仓标的',
+                  style: TextStyle(fontSize: 13, color: palette.text3),
+                ),
+              ),
+            ),
+          ),
         if (activeEntries.isNotEmpty)
           TerminalCard(
             padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: T.s1),
@@ -466,7 +528,7 @@ class _InstrumentGroupTile extends StatelessWidget {
                 if (isDebt)
                   Text(
                     '信用负债',
-                    style: palette.label(size: 10, color: palette.down),
+                    style: palette.label(size: 11, color: palette.text3),
                   )
                 else
                   Text(
@@ -539,7 +601,7 @@ class _AccountRowTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: palette.text1,
                     ),
@@ -562,7 +624,7 @@ class _AccountRowTile extends StatelessWidget {
                 Text(
                   hidden ? Formats.masked() : Formats.money(net, 'CNY'),
                   style: palette.mono(
-                    size: 13.5,
+                    size: 13,
                     weight: FontWeight.w600,
                     color: palette.text1,
                   ),
@@ -571,7 +633,7 @@ class _AccountRowTile extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     '总资产 ${hidden ? '****' : Formats.money(assets, 'CNY')}',
-                    style: palette.mono(size: 10.5, color: palette.text3),
+                    style: palette.mono(size: 11, color: palette.text3),
                   ),
                 ],
               ],

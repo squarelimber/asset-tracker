@@ -10,7 +10,7 @@ import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/transaction_service.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_dialogs.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_page.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 
 class _PendingCreation implements TransactionService {
   final result = Completer<int>();
@@ -82,11 +82,11 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db)],
-      child: const MaterialApp(home: HoldingsPage()),
+      child: const MaterialApp(home: AssetsPage()),
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('添加持仓'));
+    await tester.tap(find.byTooltip('新增持仓'));
     await tester.pumpAndSettle();
 
     expect(find.byType(TextField), findsNWidgets(4));
@@ -131,10 +131,10 @@ void main() {
         databaseProvider.overrideWithValue(db),
         cnyRatesProvider.overrideWith((ref) async => {'USD': 7.0}),
       ],
-      child: const MaterialApp(home: HoldingsPage()),
+      child: const MaterialApp(home: AssetsPage()),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('添加持仓'));
+    await tester.tap(find.byTooltip('新增持仓'));
     await tester.pumpAndSettle();
 
     Finder field(String label) => find.byWidgetPredicate(
@@ -192,11 +192,11 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db)],
-      child: const MaterialApp(home: HoldingsPage()),
+      child: const MaterialApp(home: AssetsPage()),
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('添加持仓'));
+    await tester.tap(find.byTooltip('新增持仓'));
     await tester.pumpAndSettle();
 
     // Switch the asset type to 负债 (special picker chip next to the

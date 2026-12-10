@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
-import 'package:asset_tracker/ui/pages/holdings/holdings_page.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 
 /// Regression: tapping an asset-type slice in the allocation card (e.g.
 /// "场外基金") opens the holdings page with the label as search query; the
@@ -44,7 +44,7 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db)],
-      child: MaterialApp(home: HoldingsPage(initialQuery: '场外基金')),
+      child: MaterialApp(home: AssetsPage(initialQuery: '场外基金')),
     ));
     await tester.pumpAndSettle();
 
@@ -91,7 +91,7 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db)],
-      child: MaterialApp(home: HoldingsPage(initialQuery: '600519')),
+      child: MaterialApp(home: AssetsPage(initialQuery: '600519')),
     ));
     await tester.pumpAndSettle();
 
