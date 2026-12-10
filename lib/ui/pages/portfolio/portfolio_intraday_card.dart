@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -26,18 +28,24 @@ class PortfolioIntradayCard extends StatelessWidget {
     if (!session.showsIntradayTrend) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: T.s3),
-      child: PortfolioIntradayTrend(day: day),
+      child: PortfolioIntradayTrend(day: day, session: session),
     );
   }
 }
 
 class PortfolioIntradayTrend extends ConsumerWidget {
-  const PortfolioIntradayTrend({super.key, required this.day});
+  const PortfolioIntradayTrend({
+    super.key,
+    required this.day,
+    this.session,
+  });
 
   final String day;
+  final MarketSession? session;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final palette = context.palette;
     final history = ref.watch(portfolioIntradayHistoryProvider(day));
     final samples = ref.watch(portfolioIntradayProvider(day));
     final rebuilt = history.valueOrNull;
@@ -46,24 +54,110 @@ class PortfolioIntradayTrend extends ConsumerWidget {
         ? rebuilt.points
         : samples.valueOrNull ?? const [];
     final hidden = ref.watch(hideAmountsProvider);
+
+    final latestProfit = points.isEmpty ? null : points.last.profit;
+    final highProfit = points.isEmpty
+        ? null
+        : points.map((p) => p.profit).reduce(math.max);
+    final lowProfit = points.isEmpty
+        ? null
+        : points.map((p) => p.profit).reduce(math.min);
+    final lineColor = latestProfit == null || latestProfit == 0
+        ? palette.accent
+        : palette.changeColor(latestProfit);
+    final isLive = session == MarketSession.open;
+    final statusLabel = switch (session) {
+      MarketSession.open => '交易中',
+      MarketSession.lunch => '午休',
+      MarketSession.closed => '已收盘',
+      _ => '盘中估算',
+    };
+
     return TerminalCard(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       margin: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: T.s2,
-            runSpacing: T.s1,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          // Compact single-line header: title + status on left, latest P&L on right
+          Row(
             children: [
               const Text(
                 '今日盈亏走势',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
-              Text('盘中估算', style: context.palette.label(color: context.palette.text3)),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isLive
+                      ? palette.accent.withValues(alpha: 0.14)
+                      : palette.surface2,
+                  borderRadius: BorderRadius.circular(T.rInput),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isLive)
+                      Container(
+                        width: 5,
+                        height: 5,
+                        margin: const EdgeInsets.only(right: 4),
+                        decoration: BoxDecoration(
+                          color: palette.accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    Text(
+                      statusLabel,
+                      style: palette.label(
+                        size: 10,
+                        color: isLive ? palette.accent : palette.text3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              if (latestProfit != null)
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    hidden ? Formats.masked() : _signedMoney(latestProfit),
+                    style: palette.mono(
+                      size: 16,
+                      weight: FontWeight.w700,
+                      color: hidden
+                          ? palette.text2
+                          : palette.changeColor(latestProfit),
+                    ),
+                  ),
+                ),
             ],
           ),
+          if (points.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                if (!hidden && highProfit != null && lowProfit != null)
+                  Expanded(
+                    child: Text(
+                      '高 ${_compactSigned(highProfit)} · 低 ${_compactSigned(lowProfit)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: palette.mono(size: 10.5, color: palette.text3),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                Text(
+                  '截至 ${minuteLabel(points.last.minute)}',
+                  style: palette.mono(size: 10.5, color: palette.text3),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: T.s2),
           if (points.isEmpty)
             if (history.isLoading || samples.isLoading)
@@ -79,7 +173,7 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                       history.hasError || samples.hasError
                           ? '今日分时加载失败'
                           : '暂无可用的今日分时行情',
-                      style: context.palette.label(),
+                      style: palette.label(),
                     ),
                   ),
                   TextButton(
@@ -91,49 +185,37 @@ class PortfolioIntradayTrend extends ConsumerWidget {
                   ),
                 ],
               )
+          else if (hidden)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: T.s4),
+              child: Center(
+                child: Text('金额已隐藏', style: palette.label()),
+              ),
+            )
           else ...[
-            Wrap(
-              spacing: T.s3,
-              runSpacing: T.s1,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  hidden ? Formats.masked() : _signedMoney(points.last.profit),
-                  style: context.palette.mono(
-                    size: 22,
-                    weight: FontWeight.w700,
-                    color: hidden ? context.palette.text2 : context.palette.changeColor(points.last.profit),
-                  ),
-                ),
-                Text(
-                  '截至 ${minuteLabel(points.last.minute)} · $day',
-                  style: context.palette.label(),
-                ),
+            IntradayLineChart(
+              points: [
+                for (final p in points) (minute: p.minute, value: p.profit),
               ],
+              formatValue: _signedMoney,
+              formatAxisValue: (v) =>
+                  '${v < 0 ? '-' : ''}¥${Formats.num(v.abs())}',
+              color: lineColor,
+              gridAtBounds: true,
+              showAreaFill: true,
+              showZeroBaseline: true,
+              highlightLastPoint: true,
+              height: Responsive.isPhone(context) ? 148 : 156,
             ),
-            const SizedBox(height: T.s2),
-            if (hidden)
-              Text('金额已隐藏', style: context.palette.label())
-            else ...[
-              IntradayLineChart(
-                points: [
-                  for (final p in points) (minute: p.minute, value: p.profit),
-                ],
-                formatValue: _signedMoney,
-                formatAxisValue: (v) =>
-                    '${v < 0 ? '-' : ''}¥${Formats.num(v.abs())}',
-                color: context.palette.dataColor(const Color(0xFF8EADCA)),
-                gridAtBounds: true,
-                height: Responsive.isPhone(context) ? 150 : 210,
-              ),
-              const SizedBox(height: T.s2),
-              Text(
-                hasHistory
-                    ? '按 A 股时段重算，分时行情覆盖 ${rebuilt.covered}/${rebuilt.eligible} 项份额型持仓。其余资产及汇率按固定值估算。'
-                    : '根据本机记录的净值点计算，已扣除外部资金进出。',
-                style: context.palette.label(),
-              ),
-            ],
+            const SizedBox(height: 6),
+            Text(
+              hasHistory
+                  ? '覆盖 ${rebuilt.covered}/${rebuilt.eligible} 项场内标的 · A股盘中估算'
+                  : '基于本机净值点估算（已扣除外部资金进出）',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: palette.label(size: 10, color: palette.text3),
+            ),
           ],
         ],
       ),
@@ -143,5 +225,10 @@ class PortfolioIntradayTrend extends ConsumerWidget {
   static String _signedMoney(double value) {
     if (value == 0) return Formats.money(0);
     return '${value > 0 ? '+' : '-'}${Formats.money(value.abs())}';
+  }
+
+  static String _compactSigned(double value) {
+    if (value == 0) return '¥0';
+    return '${value > 0 ? '+' : '-'}¥${Formats.num(value.abs())}';
   }
 }

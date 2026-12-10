@@ -29,10 +29,12 @@ class TransactionsPage extends ConsumerStatefulWidget {
     super.key,
     this.initialDate,
     this.initialTransactionId,
+    this.embedded = false,
   });
 
   final String? initialDate;
   final int? initialTransactionId;
+  final bool embedded;
 
   @override
   ConsumerState<TransactionsPage> createState() => _TransactionsPageState();
@@ -296,93 +298,99 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     final isPhone = Responsive.isPhone(context);
     final hideAmounts = ref.watch(hideAmountsProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: const SecondaryPageBackButton(),
-        title: const Text('交易流水'),
-        actions: [
-          IconButton(
-            tooltip: hideAmounts ? '显示金额' : '隐藏金额',
-            isSelected: hideAmounts,
-            icon: const Icon(Icons.visibility_outlined, size: 18),
-            selectedIcon: const Icon(Icons.visibility_off_outlined, size: 18),
-            onPressed: () =>
-                ref.read(hideAmountsProvider.notifier).state = !hideAmounts,
-          ),
-          IconButton(
-            tooltip: _exporting ? '正在导出' : '导出 CSV（当前筛选）',
-            icon: _exporting
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.file_download_outlined),
-            onPressed: exportAction,
-          ),
-        ],
+    final body = txns.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: T.s5),
+        child: Center(child: CircularProgressIndicator()),
       ),
-      body: txns.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => ErrorState(
-          message: '流水加载失败，请重试',
-          onRetry: () => ref.invalidate(transactionsProvider),
-        ),
-        data: (all) {
-          const calculator = TradeStatsCalculator();
-          final stats = calculator.compute(
-            filtered,
-            const [],
-            cnyRates: rates,
-            requireFxRates: true,
-          );
-          return SingleChildScrollView(
-            child: ResponsiveShell(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      error: (e, _) => ErrorState(
+        message: '流水加载失败，请重试',
+        onRetry: () => ref.invalidate(transactionsProvider),
+      ),
+      data: (all) {
+        const calculator = TradeStatsCalculator();
+        final stats = calculator.compute(
+          filtered,
+          const [],
+          cnyRates: rates,
+          requireFxRates: true,
+        );
+        final column = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.embedded) ...[
+              Row(
                 children: [
-                  SizedBox(
-                    height: 40,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        for (final opt in <(TransactionType?, String)>[
-                          (null, '全部'),
-                          (null, '还款'),
-                          for (final t in TransactionType.values) (t, t.label),
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(opt.$2),
-                              selected: _typeSelected(opt),
-                              onSelected: (_) => setState(() {
-                                _repaymentsOnly = opt.$2 == '还款';
-                                _typeFilter = opt.$1;
-                              }),
-                              showCheckmark: false,
-                              selectedColor: context.palette.surface2,
-                              backgroundColor: context.palette.surface,
-                              side: BorderSide(
-                                color: _typeSelected(opt) ? context.palette.accent : context.palette.border,
-                              ),
-                              labelStyle: TextStyle(
-                                fontSize: 12,
-                                color: _typeSelected(opt) ? context.palette.text1 : context.palette.text2,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                            ),
-                          ),
-                      ],
+                  Expanded(
+                    child: Text(
+                      '共 ${filtered.length} 条流水',
+                      style: context.palette.label(size: 11),
                     ),
                   ),
-                  const SizedBox(height: T.s3),
-                  if (isPhone) ...[
-                    _searchField(),
-                    const SizedBox(height: T.s3),
-                  ],
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: exportAction,
+                    icon: _exporting
+                        ? const SizedBox.square(
+                            dimension: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.file_download_outlined, size: 16),
+                    label: Text(_exporting ? '导出中…' : '导出 CSV'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: T.s1),
+            ],
+            SizedBox(
+              height: 40,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final opt in <(TransactionType?, String)>[
+                    (null, '全部'),
+                    (null, '还款'),
+                    for (final t in TransactionType.values) (t, t.label),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(opt.$2),
+                        selected: _typeSelected(opt),
+                        onSelected: (_) => setState(() {
+                          _repaymentsOnly = opt.$2 == '还款';
+                          _typeFilter = opt.$1;
+                        }),
+                        showCheckmark: false,
+                        selectedColor: context.palette.surface2,
+                        backgroundColor: context.palette.surface,
+                        side: BorderSide(
+                          color: _typeSelected(opt)
+                              ? context.palette.accent
+                              : context.palette.border,
+                        ),
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          color: _typeSelected(opt)
+                              ? context.palette.text1
+                              : context.palette.text2,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: T.s3),
+            if (isPhone) ...[
+              _searchField(),
+              const SizedBox(height: T.s3),
+            ],
                   Row(
                     children: [
                       Flexible(
@@ -484,11 +492,40 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                         _transactionRow(t, holdingsById, accountName),
                     ],
                 ],
-              ),
-            ),
-          );
-        },
+              );
+        if (widget.embedded) return column;
+        return SingleChildScrollView(child: ResponsiveShell(child: column));
+      },
+    );
+
+    if (widget.embedded) return body;
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: const SecondaryPageBackButton(),
+        title: const Text('交易流水'),
+        actions: [
+          IconButton(
+            tooltip: hideAmounts ? '显示金额' : '隐藏金额',
+            isSelected: hideAmounts,
+            icon: const Icon(Icons.visibility_outlined, size: 18),
+            selectedIcon: const Icon(Icons.visibility_off_outlined, size: 18),
+            onPressed: () =>
+                ref.read(hideAmountsProvider.notifier).state = !hideAmounts,
+          ),
+          IconButton(
+            tooltip: _exporting ? '正在导出' : '导出 CSV（当前筛选）',
+            icon: _exporting
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.file_download_outlined),
+            onPressed: exportAction,
+          ),
+        ],
       ),
+      body: body,
     );
   }
 

@@ -11,10 +11,10 @@ import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
 import '../../../domain/performance_metrics.dart';
 import '../../../domain/target_allocation.dart';
-import '../../components/overview_app_bar_actions.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
+import '../portfolio/portfolio_analysis_page.dart';
 import '../portfolio/portfolio_page.dart' show summaryProvider;
 import '../portfolio/portfolio_widgets.dart' show NetWorthChart;
 import '../stats/risk_metrics_card.dart';
@@ -22,7 +22,7 @@ import '../stats/risk_metrics_card.dart';
 /// Unified Review hub ("复盘") combining:
 /// - Tab 0: 收益与绩效 (Long-term Net Worth / TWR trend + M2 Performance metrics + Earnings Calendar links)
 /// - Tab 1: 账户健康度 (Concentration, target allocation deviation, debt leverage, cash buffer + alerts)
-/// - Tab 2: AI 投顾 (Links directly into PortfolioAnalysisPage & interactive diagnosis)
+/// - Tab 2: AI 投顾 (Directly embeds PortfolioAnalysisPage — zero second-level jump)
 class ReviewPage extends ConsumerStatefulWidget {
   const ReviewPage({super.key, this.initialTab = 0});
 
@@ -38,44 +38,59 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final pad = Responsive.isPhone(context) ? T.s3 : T.s4;
     return Scaffold(
       appBar: AppBar(
         title: const Text('复盘'),
         actions: [
-          IconButton(
-            tooltip: '收益日历',
-            onPressed: () => context.push(
-              Uri(
-                path: '/earnings-calendar',
-                queryParameters: {'date': Formats.date(DateTime.now())},
-              ).toString(),
+          Tooltip(
+            message: '收益日历',
+            child: TextButton.icon(
+              onPressed: () => context.push(
+                Uri(
+                  path: '/earnings-calendar',
+                  queryParameters: {'date': Formats.date(DateTime.now())},
+                ).toString(),
+              ),
+              icon: const Icon(Icons.calendar_month_outlined, size: 17),
+              label: const Text('收益日历'),
             ),
-            icon: const Icon(Icons.calendar_month_outlined, size: 20),
           ),
-          const OverviewAppBarActions(),
         ],
       ),
       body: ResponsiveShell(
-        child: ListView(
-          padding: EdgeInsets.all(Responsive.isPhone(context) ? T.s3 : T.s4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SegmentedButton<int>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment<int>(value: 0, label: Text('收益与绩效')),
-                ButtonSegment<int>(value: 1, label: Text('账户健康度')),
-                ButtonSegment<int>(value: 2, label: Text('AI 投顾')),
-              ],
-              selected: {_tab},
-              onSelectionChanged: (s) => setState(() => _tab = s.first),
+            Padding(
+              padding: EdgeInsets.fromLTRB(pad, pad, pad, T.s2),
+              child: SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment<int>(value: 0, label: Text('收益与绩效')),
+                  ButtonSegment<int>(value: 1, label: Text('账户健康度')),
+                  ButtonSegment<int>(value: 2, label: Text('AI 投顾')),
+                ],
+                selected: {_tab},
+                onSelectionChanged: (s) => setState(() => _tab = s.first),
+              ),
             ),
-            const SizedBox(height: T.s3),
-            if (_tab == 0)
-              _PerformanceTab(palette: palette)
-            else if (_tab == 1)
-              const _HealthTab()
-            else
-              const _AiAdvisorTab(),
+            Expanded(
+              child: _tab == 2
+                  ? Padding(
+                      padding: EdgeInsets.symmetric(horizontal: pad),
+                      child: const PortfolioAnalysisPage(embedded: true),
+                    )
+                  : ListView(
+                      padding: EdgeInsets.fromLTRB(pad, T.s1, pad, pad),
+                      children: [
+                        if (_tab == 0)
+                          _PerformanceTab(palette: palette)
+                        else
+                          const _HealthTab(),
+                      ],
+                    ),
+            ),
           ],
         ),
       ),
@@ -553,56 +568,6 @@ class _HealthItem extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _AiAdvisorTab extends ConsumerWidget {
-  const _AiAdvisorTab();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final palette = context.palette;
-    final perf = ref.watch(performanceSummaryProvider).valueOrNull;
-    return TerminalCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SectionHeader(label: 'AI 组合诊断与投顾'),
-          const SizedBox(height: T.s2),
-          Text(
-            '结合最新持仓结构、TWR/XIRR 绩效、最大回撤与健康度体检，生成结构化投研报告并支持多轮对话追问。',
-            style: TextStyle(fontSize: 12, color: palette.text2, height: 1.5),
-          ),
-          if (perf != null && perf.twr != null) ...[
-            const SizedBox(height: T.s3),
-            Container(
-              padding: const EdgeInsets.all(T.s3),
-              decoration: BoxDecoration(
-                color: palette.bg,
-                border: Border.all(color: palette.borderSoft),
-                borderRadius: BorderRadius.circular(T.rInput),
-              ),
-              child: Text(
-                '当前组合参考上下文：样本 ${perf.days} 天 · '
-                'TWR ${perf.twr! >= 0 ? '+' : ''}${Formats.pct(perf.twr!)}'
-                '${perf.maxDrawdown == null ? '' : ' · 最大回撤 ${Formats.pct(perf.maxDrawdown!)}'}'
-                '${perf.sharpeRatio == null ? '' : ' · 夏普 ${perf.sharpeRatio!.toStringAsFixed(2)}'}',
-                style: palette.mono(size: 11, color: palette.text2),
-              ),
-            ),
-          ],
-          const SizedBox(height: T.s3),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () => context.push('/portfolio-analysis'),
-              icon: const Icon(Icons.analytics_outlined, size: 18),
-              label: const Text('进入 AI 投资分析与对话'),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

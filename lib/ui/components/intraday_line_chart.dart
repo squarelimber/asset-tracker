@@ -26,6 +26,9 @@ class IntradayLineChart extends StatelessWidget {
     this.color,
     this.height = 175,
     this.gridAtBounds = false,
+    this.showAreaFill = false,
+    this.showZeroBaseline = false,
+    this.highlightLastPoint = false,
   });
 
   final List<({int minute, double value})> points;
@@ -38,6 +41,9 @@ class IntradayLineChart extends StatelessWidget {
   final Color? color;
   final double height;
   final bool gridAtBounds;
+  final bool showAreaFill;
+  final bool showZeroBaseline;
+  final bool highlightLastPoint;
 
   @override
   Widget build(BuildContext context) {
@@ -68,12 +74,14 @@ class IntradayLineChart extends StatelessWidget {
     final values = [
       for (final group in groups) ...group.map((p) => p.y),
       ...visibleMarkers.map((m) => m.value),
+      if (showZeroBaseline) 0.0,
     ];
     final low = values.reduce(math.min);
     final high = values.reduce(math.max);
+    final lineColor = color ?? context.palette.accent;
     // NiceAxis uses two decimal places for small values. Keep its entire
     // range wide enough for distinct ticks even for a single or flat sample.
-    final padding = math.max((high - low) * .10, .02);
+    final padding = math.max((high - low) * .12, .02);
     final ticks = NiceAxis.ticks(
       low - padding,
       high + padding,
@@ -129,6 +137,15 @@ class IntradayLineChart extends StatelessWidget {
                             strokeWidth: gridLine.strokeWidth,
                             dashArray: gridLine.dashArray,
                           ),
+                      if (showZeroBaseline &&
+                          ticks.ticks.first <= 0 &&
+                          ticks.ticks.last >= 0)
+                        HorizontalLine(
+                          y: 0,
+                          color: context.palette.text3.withValues(alpha: 0.55),
+                          strokeWidth: 1,
+                          dashArray: [3, 3],
+                        ),
                     ],
                   ),
                   borderData: FlBorderData(show: false),
@@ -158,12 +175,40 @@ class IntradayLineChart extends StatelessWidget {
                     ),
                   ),
                   lineBarsData: [
-                    for (final group in groups)
+                    for (var gIdx = 0; gIdx < groups.length; gIdx++)
                       LineChartBarData(
-                        spots: group,
-                        color: color ?? context.palette.accent,
-                        barWidth: 1.8,
-                        dotData: FlDotData(show: group.length == 1),
+                        spots: groups[gIdx],
+                        color: lineColor,
+                        barWidth: 2.0,
+                        isStrokeCapRound: true,
+                        belowBarData: showAreaFill
+                            ? BarAreaData(
+                                show: true,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    lineColor.withValues(alpha: 0.22),
+                                    lineColor.withValues(alpha: 0.0),
+                                  ],
+                                ),
+                              )
+                            : BarAreaData(show: false),
+                        dotData: FlDotData(
+                          show:
+                              groups[gIdx].length == 1 ||
+                              (highlightLastPoint &&
+                                  gIdx == groups.length - 1),
+                          checkToShowDot: (spot, barData) =>
+                              barData.spots.length == 1 ||
+                              spot == barData.spots.last,
+                          getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                            radius: 3.5,
+                            color: lineColor,
+                            strokeWidth: 2,
+                            strokeColor: context.palette.surface,
+                          ),
+                        ),
                       ),
                     for (final m in visibleMarkers)
                       LineChartBarData(

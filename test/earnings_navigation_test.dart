@@ -199,12 +199,9 @@ void main() {
           await tester.tap(find.text('资产').first);
           await tester.pumpAndSettle();
           expect(router.state.uri.path, '/assets');
-          await tester.tap(find.byTooltip('交易流水'));
+          await tester.tap(find.text('流水'));
           await tester.pumpAndSettle();
-          expect(router.state.uri.path, '/transactions');
-          await tester.tap(find.byTooltip('返回'));
-          await tester.pumpAndSettle();
-          expect(router.state.uri.path, '/assets');
+          expect(find.textContaining('条流水'), findsOneWidget);
         }
 
         router.go('/earnings-calendar');

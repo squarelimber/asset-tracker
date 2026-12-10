@@ -222,12 +222,17 @@ void main() {
     Navigator.of(tester.element(find.byType(InstrumentDetailPage))).pop();
     await tester.pumpAndSettle();
 
-    // Switch to 按账户视图: no account-level operating switches should clutter it.
-    await tester.tap(find.text('按账户视图'));
+    // Switch to 账户 tab: no account-level operating switches should clutter it.
+    await tester.tap(find.text('账户'));
     await tester.pumpAndSettle();
     expect(find.text('招商银行'), findsOneWidget);
     expect(find.byType(Switch), findsNothing);
     expect(find.text('日常收支'), findsNothing);
+
+    // Switch to 流水 tab: full embedded transactions view renders inline.
+    await tester.tap(find.text('流水'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('条流水'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
     await db.close();
@@ -508,7 +513,8 @@ void main() {
 
     await tester.tap(find.text('AI 投顾'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('AI'), findsWidgets);
+    expect(find.text('模型设置'), findsOneWidget);
+    expect(find.text('进入 AI 投资分析与对话'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await db.close();

@@ -9,17 +9,18 @@ import '../../../core/responsive.dart';
 import '../../../data/database.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
-import '../../components/overview_app_bar_actions.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
 import '../accounts/accounts_page.dart';
 import '../holdings/holding_dialogs.dart';
+import '../transactions/transactions_page.dart';
 import 'balance_calibration_sheet.dart';
 import 'instrument_detail_page.dart';
 
 /// Unified Assets view combining:
 /// - Tab 0: Cross-account merged Instruments view (M3) with collapsible closed/archived rows
 /// - Tab 1: Accounts view with net worth breakdown & Solution A batch calibration
+/// - Tab 2: Embedded full Transactions ledger with filters, search, CSV export & undo
 class AssetsPage extends ConsumerStatefulWidget {
   const AssetsPage({super.key, this.initialTab = 0});
 
@@ -30,7 +31,7 @@ class AssetsPage extends ConsumerStatefulWidget {
 }
 
 class _AssetsPageState extends ConsumerState<AssetsPage> {
-  late int _tab = widget.initialTab.clamp(0, 1);
+  late int _tab = widget.initialTab.clamp(0, 2);
   bool _showClosed = false;
 
   @override
@@ -52,62 +53,45 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       appBar: AppBar(
         title: const Text('资产'),
         actions: [
-          IconButton(
-            tooltip: '余额校准（对账）',
+          TextButton.icon(
             onPressed: () => showBalanceCalibrationSheet(context),
-            icon: const Icon(Icons.tune, size: 20),
+            icon: const Icon(Icons.tune, size: 16),
+            label: const Text('对账'),
           ),
           IconButton(
             tooltip: '新增持仓',
             onPressed: () => showAddHoldingDialog(context, ref),
             icon: const Icon(Icons.add, size: 22),
           ),
-          const OverviewAppBarActions(),
         ],
       ),
       body: ResponsiveShell(
         child: ListView(
           padding: EdgeInsets.all(Responsive.isPhone(context) ? T.s3 : T.s4),
           children: [
-            // Sub-view switcher + quick calibration CTA
+            // Sub-view switcher: 标的 | 账户 | 流水
             TerminalCard(
               padding: const EdgeInsets.all(T.s3),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SegmentedButton<int>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment<int>(
-                              value: 0,
-                              label: Text('按标的视图'),
-                            ),
-                            ButtonSegment<int>(
-                              value: 1,
-                              label: Text('按账户视图'),
-                            ),
-                          ],
-                          selected: {_tab},
-                          onSelectionChanged: (s) =>
-                              setState(() => _tab = s.first),
-                        ),
-                      ),
-                      const SizedBox(width: T.s2),
-                      OutlinedButton.icon(
-                        onPressed: () => showBalanceCalibrationSheet(context),
-                        icon: const Icon(Icons.tune, size: 15),
-                        label: const Text('对账'),
-                      ),
+                  SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment<int>(value: 0, label: Text('标的')),
+                      ButtonSegment<int>(value: 1, label: Text('账户')),
+                      ButtonSegment<int>(value: 2, label: Text('流水')),
                     ],
+                    selected: {_tab},
+                    onSelectionChanged: (s) => setState(() => _tab = s.first),
                   ),
                   const SizedBox(height: T.s2),
                   Text(
-                    _tab == 0
-                        ? '同代码跨账户标的已自动合并；点击任意标的查看完整详情、外币双归因与 K 线。'
-                        : '切换「日常收支」决定余额校准是否同步调整本金；点击账户进入账户明细。',
+                    switch (_tab) {
+                      0 => '同代码跨账户标的已自动合并；点击任意标的查看完整详情、外币双归因与 K 线。',
+                      1 => '按资金账户查看净值与持仓分布；点击右上角「对账」快速校准余额。',
+                      _ => '按类型、账户或关键词筛选全部交易与余额校准记录，支持随时删除回滚。',
+                    },
                     style: palette.label(size: 11, color: palette.text3),
                   ),
                 ],
@@ -123,14 +107,16 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                 tradeCosts: tradeCosts,
                 hidden: hidden,
               )
-            else
+            else if (_tab == 1)
               _buildAccountsTab(
                 context,
                 accounts: accounts,
                 holdings: holdings,
                 rates: rates,
                 hidden: hidden,
-              ),
+              )
+            else
+              const TransactionsPage(embedded: true),
           ],
         ),
       ),

@@ -20,7 +20,10 @@ import '../../components/secondary_page_back_button.dart';
 import '../settings/analysis_settings_page.dart';
 
 class PortfolioAnalysisPage extends ConsumerStatefulWidget {
-  const PortfolioAnalysisPage({super.key});
+  const PortfolioAnalysisPage({super.key, this.embedded = false});
+
+  final bool embedded;
+
   @override
   ConsumerState<PortfolioAnalysisPage> createState() =>
       _PortfolioAnalysisPageState();
@@ -635,6 +638,149 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     final snapshot = _profileLoaded && showForm
         ? ref.watch(analysisPreviewProvider(_query.account))
         : const AsyncValue<AnalysisSnapshot>.loading();
+    Future<void> handleExport() async {
+      if (chat == null) {
+        await _export(report!);
+        return;
+      }
+      setState(() => _exporting = true);
+      try {
+        await saveBytesToUser(
+          context,
+          Uint8List.fromList(utf8.encode(chat.exportText())),
+          fileName: 'investment-conversation.txt',
+          mime: 'text/plain',
+          typeGroup: const XTypeGroup(
+            label: '投资分析对话',
+            extensions: ['txt'],
+          ),
+        );
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('导出对话失败，请重试。')),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _exporting = false);
+      }
+    }
+
+    void openSettings() {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const AnalysisSettingsPage()),
+      );
+    }
+
+    final scrollBody = CustomScrollView(
+      slivers: [
+        if (widget.embedded)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'AI 投顾与多轮对话',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  if (chat != null || report != null)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _exporting || _busy ? null : handleExport,
+                      icon: const Icon(Icons.ios_share, size: 15),
+                      label: const Text('导出'),
+                    ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _busy ? null : openSettings,
+                    icon: const Icon(Icons.tune, size: 15),
+                    label: const Text('模型设置'),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        if (saved.hasError)
+          const SliverToBoxAdapter(child: Text('读取本机报告失败，请稍后重试。')),
+        InvestmentConversation(
+          key: _conversation,
+          onNew: () {
+            setState(() => _showForm = true);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final anchor = _formAnchor.currentContext;
+              if (anchor != null) {
+                Scrollable.ensureVisible(
+                  anchor,
+                  duration: const Duration(milliseconds: 200),
+                );
+              }
+            });
+          },
+          onBusy: (value) {
+            if (mounted) setState(() => _busy = value);
+          },
+          onPhase: (value) {
+            if (mounted) setState(() => _stage = value);
+          },
+        ),
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (report != null)
+                ExpansionTile(
+                  title: const Text('查看已保存报告'),
+                  children: [
+                    Consumer(
+                      builder: (context, ref, _) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: _fullReport(
+                          ref,
+                          report,
+                          snapshot.valueOrNull,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              if (showForm) ...[
+                if (snapshot.isLoading) const LinearProgressIndicator(),
+                if (snapshot.hasError)
+                  TextButton(
+                    onPressed: () => ref.invalidate(
+                      analysisPreviewProvider(_query.account),
+                    ),
+                    child: const Text('读取组合失败，重试'),
+                  ),
+                Container(
+                  key: _formAnchor,
+                  child: _form(snapshot.valueOrNull),
+                ),
+              ],
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(_error!),
+                ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (widget.embedded) return scrollBody;
+
     return Scaffold(
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
@@ -643,125 +789,20 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
           if (chat != null || report != null)
             IconButton(
               tooltip: '导出报告',
-              onPressed: _exporting || _busy
-                  ? null
-                  : () async {
-                      if (chat == null) {
-                        await _export(report!);
-                        return;
-                      }
-                      setState(() => _exporting = true);
-                      try {
-                        await saveBytesToUser(
-                          context,
-                          Uint8List.fromList(utf8.encode(chat.exportText())),
-                          fileName: 'investment-conversation.txt',
-                          mime: 'text/plain',
-                          typeGroup: const XTypeGroup(
-                            label: '投资分析对话',
-                            extensions: ['txt'],
-                          ),
-                        );
-                      } catch (_) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('导出对话失败，请重试。')),
-                          );
-                        }
-                      } finally {
-                        if (mounted) setState(() => _exporting = false);
-                      }
-                    },
+              onPressed: _exporting || _busy ? null : handleExport,
               icon: const Icon(Icons.ios_share),
             ),
           IconButton(
             tooltip: 'AI 分析设置',
             icon: const Icon(Icons.tune),
-            onPressed: _busy
-                ? null
-                : () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const AnalysisSettingsPage(),
-                    ),
-                  ),
+            onPressed: _busy ? null : openSettings,
           ),
         ],
       ),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: CustomScrollView(
-            slivers: [
-              const SliverToBoxAdapter(child: SizedBox(height: 16)),
-              if (saved.hasError)
-                const SliverToBoxAdapter(child: Text('读取本机报告失败，请稍后重试。')),
-              InvestmentConversation(
-                key: _conversation,
-                onNew: () {
-                  setState(() => _showForm = true);
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    final anchor = _formAnchor.currentContext;
-                    if (anchor != null) {
-                      Scrollable.ensureVisible(
-                        anchor,
-                        duration: const Duration(milliseconds: 200),
-                      );
-                    }
-                  });
-                },
-                onBusy: (value) {
-                  if (mounted) setState(() => _busy = value);
-                },
-                onPhase: (value) {
-                  if (mounted) setState(() => _stage = value);
-                },
-              ),
-              SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (report != null)
-                      ExpansionTile(
-                        title: const Text('查看已保存报告'),
-                        children: [
-                          Consumer(
-                            builder: (context, ref, _) => Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: _fullReport(
-                                ref,
-                                report,
-                                snapshot.valueOrNull,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    if (showForm) ...[
-                      if (snapshot.isLoading) const LinearProgressIndicator(),
-                      if (snapshot.hasError)
-                        TextButton(
-                          onPressed: () => ref.invalidate(
-                            analysisPreviewProvider(_query.account),
-                          ),
-                          child: const Text('读取组合失败，重试'),
-                        ),
-                      Container(
-                        key: _formAnchor,
-                        child: _form(snapshot.valueOrNull),
-                      ),
-                    ],
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Text(_error!),
-                      ),
-                    const SizedBox(height: 16),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          child: scrollBody,
         ),
       ),
     );

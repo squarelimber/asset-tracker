@@ -210,7 +210,7 @@ void main() {
     }
   });
 
-  testWidgets('app bar actions show transactions and settings', (tester) async {
+  testWidgets('app bar actions show settings gear only on phone', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -221,7 +221,8 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byIcon(Icons.receipt_long_outlined), findsOneWidget);
     expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.receipt_long_outlined), findsNothing);
+    expect(find.byIcon(Icons.notifications_outlined), findsNothing);
   });
 }

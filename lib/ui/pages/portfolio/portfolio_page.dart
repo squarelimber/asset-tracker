@@ -280,42 +280,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('总览'),
-          actions: [
-            if (Responsive.isDesktop(context))
-              TextButton.icon(
-                onPressed: () => context.push('/portfolio-analysis'),
-                icon: const Icon(Icons.analytics_outlined, size: 18),
-                label: const Text('投资分析'),
-              )
-            else
-              IconButton(
-                tooltip: '投资分析',
-                onPressed: () => context.push('/portfolio-analysis'),
-                icon: const Icon(Icons.analytics_outlined),
-              ),
-            if (Responsive.isDesktop(context))
-              ValueListenableBuilder<bool>(
-                valueListenable: _refreshing,
-                builder: (context, refreshing, _) {
-                  final icon = refreshing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh, size: 18);
-                  return Padding(
-                    padding: const EdgeInsets.only(right: T.s3),
-                    child: TextButton.icon(
-                      onPressed: refreshing ? null : _refreshPrices,
-                      icon: icon,
-                      label: Text(refreshing ? '正在刷新行情' : '刷新行情'),
-                    ),
-                  );
-                },
-              ),
-            const OverviewAppBarActions(),
-          ],
+          actions: const [OverviewAppBarActions()],
         ),
         body: holdings.when(
           data: (list) {
