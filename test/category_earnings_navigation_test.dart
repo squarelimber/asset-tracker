@@ -160,7 +160,7 @@ void main() {
         await tester.tap(shortcut.hitTestable());
         await _pumpNavigation(tester);
         expect(router.state.uri.path, '/category-earnings');
-        expect(find.text('调整目标'), findsOneWidget);
+        expect(find.text('品类目标占比'), findsOneWidget);
         _expectAnalysisNavigationHidden();
         await tester.binding.handlePopRoute();
         await _pumpNavigation(tester);

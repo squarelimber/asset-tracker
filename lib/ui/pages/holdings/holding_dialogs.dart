@@ -194,361 +194,731 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
     context: context,
     builder: (dialogContext) => ValueListenableBuilder<bool>(
       valueListenable: saving,
-      builder: (context, isSaving, _) => PopScope(
-      canPop: !isSaving,
-      child: AlertDialog(
-      constraints: _dialogConstraints(context),
-      title: const Text('添加持仓'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (accounts.length == 1)
-              InputDecorator(
-                decoration: terminalDecoration('所属账户'),
-                child: Text(accounts.single.name),
-              )
-            else
-              DropdownButtonFormField<int>(
-                initialValue: accountId,
-                isExpanded: true,
-                decoration: terminalDecoration('所属账户'),
-                items: [
-                  for (final a in accounts)
-                    DropdownMenuItem(value: a.id, child: Text(a.name, overflow: TextOverflow.ellipsis)),
-                ],
-                onChanged: (v) {
-                  if (v != null) accountId = v;
-                },
-              ),
-            const SizedBox(height: 12),
-            ListenableBuilder(
-              listenable: Listenable.merge([assetType, categoryOverride]),
-              builder: (context, _) {
-                final value = assetType.value;
-                // The picked category is the *allocation* category (品类 =
-                // 标的归类), while 具体类型 says how the holding is recorded
-                // and priced. They only differ for a fund tracking something
-                // other than equities — a 豆粕ETF is 商品 exposure held as an
-                // 场内基金 — which is exactly what the override records.
-                final category = categoryOverride.value ?? value.category;
-                final candidates = _typesOfCategory(category);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Category first, then the specific type, so the picker
-                    // stays short (7 categories + 负债 special entry).
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final c in AssetCategory.values)
-                          ChoiceChip(
-                            label: Text(c.label),
-                            selected: value != AssetType.liability &&
-                                category == c,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) {
-                              categoryOverride.value = c;
-                              // Keep the selected type when the new category
-                              // still offers it, otherwise fall back to the
-                              // category's default.
-                              final next = _typesOfCategory(c);
-                              if (!next.contains(assetType.value)) {
-                                assetType.value = next.first;
-                              }
-                            },
-                          ),
-                        ChoiceChip(
-                          label: const Text('负债'),
-                          selected: value == AssetType.liability,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) {
-                            categoryOverride.value = null;
-                            assetType.value = AssetType.liability;
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (value == AssetType.liability)
-                      Text(
-                        '负债持仓：信用卡、贷款等欠款（净资产中扣除）',
-                        style: TextStyle(fontSize: 12.5, color: context.palette.text2),
-                      )
-                    else if (candidates.length > 1) ...[
-                      DropdownButtonFormField<AssetType>(
-                        initialValue: candidates.contains(value)
-                            ? value
-                            : candidates.first,
-                        decoration: terminalDecoration('具体类型'),
-                        items: [
-                          for (final t in candidates)
-                            DropdownMenuItem(
-                              value: t,
-                              child: Text(_typePickerLabel(t)),
-                            ),
-                        ],
-                        onChanged: (v) => assetType.value = v ?? value,
-                      ),
-                      if (category != value.category)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            '归类为「${category.label}」，产品类型为'
-                            '「${_typePickerLabel(value)}」——资产配置、'
-                            '配置比例告警与品类筛选都按「${category.label}」统计。',
-                            style: TextStyle(fontSize: 12, color: context.palette.text2),
-                          ),
-                        ),
-                    ],
-                  ],
-                );
-              },
+      builder: (context, isSaving, _) {
+        final palette = context.palette;
+        final maxH = _dialogConstraints(context).maxHeight;
+        return PopScope(
+          canPop: !isSaving,
+          child: Dialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 20,
             ),
-            const SizedBox(height: 12),
-            ValueListenableBuilder<AssetType>(
-              valueListenable: assetType,
-              builder: (context, type, _) => HoldingIdentityFields(
-                type: type,
-                name: nameCtrl,
-                symbol: symbolCtrl,
-                source: searchSource,
-              ),
-            ),
-            const SizedBox(height: 12),
-            ValueListenableBuilder<AssetType>(
-              valueListenable: assetType,
-              builder: (context, type, _) {
-                if (type.isAmountBased || type == AssetType.liability) {
-                  // Amount-based assets (and liabilities) track a plain
-                  // balance; liabilities get a tailored label and no
-                  // invested/profit linkage.
-                  final isLiability = type == AssetType.liability;
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TerminalTextField(
-                        controller: balanceCtrl,
-                        label: isLiability ? '当前欠款金额' : '当前金额',
-                        hint: isLiability ? '如 3000' : '如 50000',
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        onChanged: (v) =>
-                            amount.value = double.tryParse(v.trim()) ?? 0,
-                      ),
-                      if (isLiability) ...[
-                        const SizedBox(height: 12),
-                        _CreditCardCycleFields(
-                          statementCtrl: statementDayCtrl,
-                          repaymentCtrl: repaymentDayCtrl,
-                        ),
-                      ],
-                    ],
-                  );
-                }
-                return Column(
-                  children: [
-                    TerminalTextField(
-                      controller: quantityCtrl,
-                      label: switch (type) {
-                        AssetType.stock => '持有股数',
-                        AssetType.mutualFund || AssetType.etf || AssetType.bankWealth => '持有份额',
-                        AssetType.gold => '持有克数',
-                        _ => '持有数量',
-                      },
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TerminalTextField(
-                      controller: costPriceCtrl,
-                      label: '成本单价',
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                    ),
-                    if (!type.isMarketLinked) ...[
-                      const SizedBox(height: 12),
-                      latestPriceField(type),
-                    ],
-                  ],
-                );
-              },
-            ),
-            ValueListenableBuilder<AssetType>(
-              valueListenable: assetType,
-              builder: (context, type, _) {
-                if (type == AssetType.liability || fundSources.isEmpty) {
-                  return const SizedBox.shrink();
-                }
-                return Column(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 480, maxHeight: maxH),
+              child: Material(
+                color: palette.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(T.rCard + 4),
+                  side: BorderSide(color: palette.border),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SizedBox(height: 12),
-                    ValueListenableBuilder<int?>(
-                      valueListenable: fundingSourceId,
-                      builder: (context, value, _) => DropdownButtonFormField<int?>(
-                        initialValue: value,
-                        isExpanded: true,
-                        decoration: terminalDecoration('资金来源（可选）'),
-                        items: [
-                          const DropdownMenuItem<int?>(
-                            value: null,
-                            child: Text('不选（资金已在该产品中）'),
-                          ),
-                          for (final h in fundSources)
-                            DropdownMenuItem(
-                              value: h.id,
-                              child: Text(
-                                _fundingSourceLabel(h, hidden: ref.read(hideAmountsProvider)),
-                                overflow: TextOverflow.ellipsis,
+                    // Modern dynamic header reflecting the selected category/type.
+                    ListenableBuilder(
+                      listenable: Listenable.merge([
+                        assetType,
+                        categoryOverride,
+                      ]),
+                      builder: (context, _) {
+                        final type = assetType.value;
+                        final isDebt = type == AssetType.liability;
+                        final cat = categoryOverride.value ?? type.category;
+                        final iconColor = isDebt
+                            ? palette.warning
+                            : palette.dataColor(cat.color);
+                        final icon = isDebt
+                            ? Icons.credit_card_outlined
+                            : cat.icon;
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 8, 12),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: iconColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(T.rCard),
+                                ),
+                                child: Icon(icon, size: 18, color: iconColor),
                               ),
-                            ),
-                        ],
-                        onChanged: (v) => fundingSourceId.value = v,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '选择后保存时将自动从该来源赎回对应金额',
-                        style: context.palette.label(size: 12, color: context.palette.text2),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-            ExpansionTile(
-              title: const Text('更多选项'),
-              tilePadding: EdgeInsets.zero,
-              maintainState: true,
-              subtitle: ListenableBuilder(
-                listenable: Listenable.merge([purchaseDate, currencyCtrl, assetType]),
-                builder: (context, _) {
-                  final date = purchaseDate.value;
-                  final currency = currencyCtrl.text.trim().toUpperCase();
-                  final label = assetType.value == AssetType.liability ? '开卡' : '买入';
-                  return Text('${currency.isEmpty ? 'CNY' : currency} · $label ${date == null ? '未设置' : Formats.date(date)}');
-                },
-              ),
-              children: [
-                ValueListenableBuilder<AssetType>(
-                  valueListenable: assetType,
-                  builder: (context, type, _) => type.isMarketLinked
-                      ? latestPriceField(type)
-                      : const SizedBox.shrink(),
-                ),
-                ValueListenableBuilder<AssetType>(
-                  valueListenable: assetType,
-                  builder: (context, type, child) => Visibility(
-                    visible: type.isAmountBased,
-                    maintainState: true,
-                    child: child!,
-                  ),
-                  child: InvestedProfitField(
-                    amount: amount,
-                    onChanged: (v) => investedResult = v,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                ValueListenableBuilder<AssetType>(
-                  valueListenable: assetType,
-                  builder: (context, type, _) => PurchaseDateField(
-                    value: purchaseDate,
-                    label: type == AssetType.liability ? '开卡日期' : '买入日期',
-                    daysLabel: type == AssetType.liability
-                        ? '开卡天数（选填，与日期二选一）'
-                        : '持有天数（选填，与日期二选一）',
-                    daysHint: type == AssetType.liability
-                        ? '如 400 = 400 天前开卡'
-                        : '如 400 = 400 天前买入',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // Forex-linked bank wealth embeds the live rate in its unit
-                // price (市值=数量×汇率), so the currency field is a free label
-                // — always editable, never silently rewritten on save.
-                ListenableBuilder(
-                  listenable: Listenable.merge([assetType, symbolCtrl]),
-                  builder: (context, _) {
-                    final forexLinked = assetType.value == AssetType.bankWealth &&
-                        isFxCurrencyCode(symbolCtrl.text);
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TerminalTextField(
-                          controller: currencyCtrl,
-                          label: forexLinked
-                              ? '币种 (ISO 代码) · 汇率联动'
-                              : '币种 (ISO 代码)',
-                          hint: forexLinked
-                              ? '单价将随汇率自动更新（单价=汇率）；币种为标记，市值=数量×汇率'
-                              : '默认人民币 CNY；外币请填 ISO 代码（如 USD），市值将按汇率折算',
-                          onChanged: (v) {
-                            // Pre-fill the purchase rate with the current
-                            // rate for the chosen currency.
-                            final ccy = v.trim().toUpperCase();
-                            final rate = fxRates[ccy];
-                            fxRateCtrl.text = (rate == null || rate <= 0)
-                                ? ''
-                                : Formats.plainNum(rate, decimals: 4);
-                          },
-                        ),
-                        ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: currencyCtrl,
-                          builder: (context, value, _) {
-                            final ccy = value.text.trim().toUpperCase();
-                            if (forexLinked || ccy.isEmpty || ccy == 'CNY') {
-                              return const SizedBox.shrink();
-                            }
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: TerminalTextField(
-                                controller: fxRateCtrl,
-                                label: '买入时汇率（$ccy/CNY）',
-                                hint: (fxRates[ccy] == null || (fxRates[ccy] ?? 0) <= 0)
-                                    ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
-                                    : '默认已填当前汇率，可改为真实买入汇率',
-                                keyboardType: const TextInputType.numberWithOptions(
-                                  decimal: true,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '添加持仓',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: palette.text1,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      isDebt
+                                          ? '记录信用卡或贷款，自动推算免息期与还款提醒'
+                                          : '选定品类后填写代码可自动匹配名称与行情',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: palette.label(
+                                        size: 11,
+                                        color: palette.text3,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            );
-                          },
+                              IconButton(
+                                tooltip: '关闭',
+                                onPressed: isSaving
+                                    ? null
+                                    : () => Navigator.pop(context),
+                                icon: Icon(
+                                  Icons.close,
+                                  size: 18,
+                                  color: palette.text3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                    Divider(height: 1, color: palette.borderSoft),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Section 1: Account & Category selection
+                            _DialogSectionCard(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (accounts.length == 1)
+                                    Row(
+                                      children: [
+                                        Text(
+                                          '所属账户',
+                                          style: palette.label(
+                                            size: 11,
+                                            color: palette.text3,
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: palette.surface,
+                                            borderRadius: BorderRadius.circular(
+                                              T.rInput,
+                                            ),
+                                            border: Border.all(
+                                              color: palette.borderSoft,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            accounts.single.name,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color: palette.text1,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  else
+                                    DropdownButtonFormField<int>(
+                                      initialValue: accountId,
+                                      isExpanded: true,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: palette.text1,
+                                      ),
+                                      decoration: terminalDecoration('所属账户'),
+                                      items: [
+                                        for (final a in accounts)
+                                          DropdownMenuItem(
+                                            value: a.id,
+                                            child: Text(
+                                              a.name,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                      ],
+                                      onChanged: (v) {
+                                        if (v != null) accountId = v;
+                                      },
+                                    ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    '选择品类',
+                                    style: palette.label(
+                                      size: 11,
+                                      color: palette.text3,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  ListenableBuilder(
+                                    listenable: Listenable.merge([
+                                      assetType,
+                                      categoryOverride,
+                                    ]),
+                                    builder: (context, _) {
+                                      final value = assetType.value;
+                                      final category =
+                                          categoryOverride.value ??
+                                          value.category;
+                                      final candidates = _typesOfCategory(
+                                        category,
+                                      );
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 6,
+                                            children: [
+                                              for (final c
+                                                  in AssetCategory.values)
+                                                ChoiceChip(
+                                                  label: Text(
+                                                    c.label,
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+                                                  showCheckmark: false,
+                                                  selected:
+                                                      value !=
+                                                          AssetType.liability &&
+                                                      category == c,
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  onSelected: (_) {
+                                                    categoryOverride.value = c;
+                                                    final next =
+                                                        _typesOfCategory(c);
+                                                    if (!next.contains(
+                                                      assetType.value,
+                                                    )) {
+                                                      assetType.value =
+                                                          next.first;
+                                                    }
+                                                  },
+                                                ),
+                                              ChoiceChip(
+                                                label: const Text(
+                                                  '负债',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                                showCheckmark: false,
+                                                selected:
+                                                    value ==
+                                                    AssetType.liability,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                onSelected: (_) {
+                                                  categoryOverride.value = null;
+                                                  assetType.value =
+                                                      AssetType.liability;
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                          if (value == AssetType.liability) ...[
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              '负债持仓：信用卡、贷款等欠款（净资产中扣除）',
+                                              style: palette.label(
+                                                size: 11,
+                                                color: palette.text3,
+                                              ),
+                                            ),
+                                          ] else if (candidates.length > 1) ...[
+                                            const SizedBox(height: 10),
+                                            DropdownButtonFormField<AssetType>(
+                                              initialValue:
+                                                  candidates.contains(value)
+                                                  ? value
+                                                  : candidates.first,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                color: palette.text1,
+                                              ),
+                                              decoration: terminalDecoration(
+                                                '具体类型',
+                                              ),
+                                              items: [
+                                                for (final t in candidates)
+                                                  DropdownMenuItem(
+                                                    value: t,
+                                                    child: Text(
+                                                      _typePickerLabel(t),
+                                                    ),
+                                                  ),
+                                              ],
+                                              onChanged: (v) =>
+                                                  assetType.value = v ?? value,
+                                            ),
+                                            if (category != value.category)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 6,
+                                                ),
+                                                child: Text(
+                                                  '归类为「${category.label}」，产品类型为「${_typePickerLabel(value)}」',
+                                                  style: palette.label(
+                                                    size: 11,
+                                                    color: palette.text3,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            // Section 2: Identity & Amount / Position
+                            _DialogSectionCard(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ValueListenableBuilder<AssetType>(
+                                    valueListenable: assetType,
+                                    builder: (context, type, _) =>
+                                        HoldingIdentityFields(
+                                          type: type,
+                                          name: nameCtrl,
+                                          symbol: symbolCtrl,
+                                          source: searchSource,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  ValueListenableBuilder<AssetType>(
+                                    valueListenable: assetType,
+                                    builder: (context, type, _) {
+                                      if (type.isAmountBased ||
+                                          type == AssetType.liability) {
+                                        final isLiability =
+                                            type == AssetType.liability;
+                                        return Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            TerminalTextField(
+                                              controller: balanceCtrl,
+                                              label: isLiability
+                                                  ? '当前欠款金额'
+                                                  : '当前金额',
+                                              hint: isLiability
+                                                  ? '如 3000'
+                                                  : '如 50000',
+                                              keyboardType:
+                                                  const TextInputType.numberWithOptions(
+                                                    decimal: true,
+                                                  ),
+                                              onChanged: (v) => amount.value =
+                                                  double.tryParse(v.trim()) ??
+                                                  0,
+                                            ),
+                                            if (isLiability) ...[
+                                              const SizedBox(height: 12),
+                                              _CreditCardCycleFields(
+                                                statementCtrl: statementDayCtrl,
+                                                repaymentCtrl: repaymentDayCtrl,
+                                              ),
+                                            ],
+                                          ],
+                                        );
+                                      }
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: TerminalTextField(
+                                                  controller: quantityCtrl,
+                                                  label: switch (type) {
+                                                    AssetType.stock => '持有股数',
+                                                    AssetType.mutualFund ||
+                                                    AssetType.etf ||
+                                                    AssetType.bankWealth =>
+                                                      '持有份额',
+                                                    AssetType.gold => '持有克数',
+                                                    _ => '持有数量',
+                                                  },
+                                                  keyboardType:
+                                                      const TextInputType.numberWithOptions(
+                                                        decimal: true,
+                                                      ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: TerminalTextField(
+                                                  controller: costPriceCtrl,
+                                                  label: '成本单价',
+                                                  keyboardType:
+                                                      const TextInputType.numberWithOptions(
+                                                        decimal: true,
+                                                      ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          ListenableBuilder(
+                                            listenable: Listenable.merge([
+                                              quantityCtrl,
+                                              costPriceCtrl,
+                                              currencyCtrl,
+                                            ]),
+                                            builder: (context, _) {
+                                              final q = double.tryParse(
+                                                quantityCtrl.text.trim(),
+                                              );
+                                              final p = double.tryParse(
+                                                costPriceCtrl.text.trim(),
+                                              );
+                                              if (q == null ||
+                                                  p == null ||
+                                                  q <= 0 ||
+                                                  p <= 0) {
+                                                return const SizedBox.shrink();
+                                              }
+                                              final ccy = currencyCtrl.text
+                                                  .trim()
+                                                  .toUpperCase();
+                                              return Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 6,
+                                                ),
+                                                child: Text(
+                                                  '初始投入合计 ${Formats.money(q * p, ccy.isEmpty ? 'CNY' : ccy)}',
+                                                  style: palette.mono(
+                                                    size: 11,
+                                                    color: palette.accent,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                          if (!type.isMarketLinked) ...[
+                                            const SizedBox(height: 12),
+                                            latestPriceField(type),
+                                          ],
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                  ValueListenableBuilder<AssetType>(
+                                    valueListenable: assetType,
+                                    builder: (context, type, _) {
+                                      if (type == AssetType.liability ||
+                                          fundSources.isEmpty) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          const SizedBox(height: 12),
+                                          ValueListenableBuilder<int?>(
+                                            valueListenable: fundingSourceId,
+                                            builder: (context, value, _) =>
+                                                DropdownButtonFormField<int?>(
+                                                  initialValue: value,
+                                                  isExpanded: true,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    color: palette.text1,
+                                                  ),
+                                                  decoration:
+                                                      terminalDecoration(
+                                                        '资金来源（可选）',
+                                                      ),
+                                                  items: [
+                                                    const DropdownMenuItem<
+                                                      int?
+                                                    >(
+                                                      value: null,
+                                                      child: Text(
+                                                        '不选（资金已在该产品中）',
+                                                      ),
+                                                    ),
+                                                    for (final h in fundSources)
+                                                      DropdownMenuItem(
+                                                        value: h.id,
+                                                        child: Text(
+                                                          _fundingSourceLabel(
+                                                            h,
+                                                            hidden: ref.read(
+                                                              hideAmountsProvider,
+                                                            ),
+                                                          ),
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                  onChanged: (v) =>
+                                                      fundingSourceId.value = v,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '选择后保存时将自动从该来源赎回对应金额',
+                                            style: palette.label(
+                                              size: 11,
+                                              color: palette.text3,
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            // Section 3: Collapsible More Options without harsh Material borders
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: palette.surface2.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(T.rCard),
+                                border: Border.all(color: palette.borderSoft),
+                              ),
+                              child: ExpansionTile(
+                                shape: const Border(),
+                                collapsedShape: const Border(),
+                                tilePadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                childrenPadding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  12,
+                                  12,
+                                ),
+                                title: Text(
+                                  '更多选项',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: palette.text1,
+                                  ),
+                                ),
+                                maintainState: true,
+                                subtitle: ListenableBuilder(
+                                  listenable: Listenable.merge([
+                                    purchaseDate,
+                                    currencyCtrl,
+                                    assetType,
+                                  ]),
+                                  builder: (context, _) {
+                                    final date = purchaseDate.value;
+                                    final currency = currencyCtrl.text
+                                        .trim()
+                                        .toUpperCase();
+                                    final label =
+                                        assetType.value == AssetType.liability
+                                        ? '开卡'
+                                        : '买入';
+                                    return Text(
+                                      '${currency.isEmpty ? 'CNY' : currency} · $label ${date == null ? '未设置' : Formats.date(date)}',
+                                      style: palette.mono(
+                                        size: 11,
+                                        color: palette.text3,
+                                      ),
+                                    );
+                                  },
+                                ),
+                                children: [
+                                  ValueListenableBuilder<AssetType>(
+                                    valueListenable: assetType,
+                                    builder: (context, type, _) =>
+                                        type.isMarketLinked
+                                        ? latestPriceField(type)
+                                        : const SizedBox.shrink(),
+                                  ),
+                                  ValueListenableBuilder<AssetType>(
+                                    valueListenable: assetType,
+                                    builder: (context, type, child) =>
+                                        Visibility(
+                                          visible: type.isAmountBased,
+                                          maintainState: true,
+                                          child: child!,
+                                        ),
+                                    child: InvestedProfitField(
+                                      amount: amount,
+                                      onChanged: (v) => investedResult = v,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  ValueListenableBuilder<AssetType>(
+                                    valueListenable: assetType,
+                                    builder: (context, type, _) =>
+                                        PurchaseDateField(
+                                          value: purchaseDate,
+                                          label: type == AssetType.liability
+                                              ? '开卡日期'
+                                              : '买入日期',
+                                          daysLabel: type == AssetType.liability
+                                              ? '开卡天数（选填，与日期二选一）'
+                                              : '持有天数（选填，与日期二选一）',
+                                          daysHint: type == AssetType.liability
+                                              ? '如 400 = 400 天前开卡'
+                                              : '如 400 = 400 天前买入',
+                                        ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  ListenableBuilder(
+                                    listenable: Listenable.merge([
+                                      assetType,
+                                      symbolCtrl,
+                                    ]),
+                                    builder: (context, _) {
+                                      final forexLinked =
+                                          assetType.value ==
+                                              AssetType.bankWealth &&
+                                          isFxCurrencyCode(symbolCtrl.text);
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          TerminalTextField(
+                                            controller: currencyCtrl,
+                                            label: forexLinked
+                                                ? '币种 (ISO 代码) · 汇率联动'
+                                                : '币种 (ISO 代码)',
+                                            hint: forexLinked
+                                                ? '单价将随汇率自动更新（单价=汇率）；币种为标记，市值=数量×汇率'
+                                                : '默认人民币 CNY；外币请填 ISO 代码（如 USD），市值将按汇率折算',
+                                            onChanged: (v) {
+                                              final ccy = v
+                                                  .trim()
+                                                  .toUpperCase();
+                                              final rate = fxRates[ccy];
+                                              fxRateCtrl.text =
+                                                  (rate == null || rate <= 0)
+                                                  ? ''
+                                                  : Formats.plainNum(
+                                                      rate,
+                                                      decimals: 4,
+                                                    );
+                                            },
+                                          ),
+                                          ValueListenableBuilder<
+                                            TextEditingValue
+                                          >(
+                                            valueListenable: currencyCtrl,
+                                            builder: (context, value, _) {
+                                              final ccy = value.text
+                                                  .trim()
+                                                  .toUpperCase();
+                                              if (forexLinked ||
+                                                  ccy.isEmpty ||
+                                                  ccy == 'CNY') {
+                                                return const SizedBox.shrink();
+                                              }
+                                              return Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 10,
+                                                ),
+                                                child: TerminalTextField(
+                                                  controller: fxRateCtrl,
+                                                  label: '买入时汇率（$ccy/CNY）',
+                                                  hint:
+                                                      (fxRates[ccy] == null ||
+                                                          (fxRates[ccy] ?? 0) <=
+                                                              0)
+                                                      ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
+                                                      : '默认已填当前汇率，可改为真实买入汇率',
+                                                  keyboardType:
+                                                      const TextInputType.numberWithOptions(
+                                                        decimal: true,
+                                                      ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  DropdownButtonFormField<String>(
+                                    initialValue: riskLevel.value ?? 'auto',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: palette.text1,
+                                    ),
+                                    decoration: terminalDecoration('风险等级'),
+                                    items: [
+                                      const DropdownMenuItem(
+                                        value: 'auto',
+                                        child: Text('自动（按资产类型）'),
+                                      ),
+                                      for (final r in RiskLevel.values)
+                                        DropdownMenuItem(
+                                          value: r.storageName,
+                                          child: Text(r.label),
+                                        ),
+                                    ],
+                                    onChanged: (v) => riskLevel.value =
+                                        v == 'auto' ? null : v,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: riskLevel.value ?? 'auto',
-                  decoration: terminalDecoration('风险等级'),
-                  items: [
-                    const DropdownMenuItem(value: 'auto', child: Text('自动（按资产类型）')),
-                    for (final r in RiskLevel.values)
-                      DropdownMenuItem(value: r.storageName, child: Text(r.label)),
-                  ],
-                  onChanged: (v) => riskLevel.value = v == 'auto' ? null : v,
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: isSaving ? null : () => Navigator.pop(context), child: const Text('取消')),
-        ValueListenableBuilder<bool>(
-          valueListenable: saving,
-          builder: (context, isSaving, _) => FilledButton(
-          onPressed: isSaving ? null : () async {
+                      ),
+                    ),
+                    Divider(height: 1, color: palette.borderSoft),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: isSaving
+                                ? null
+                                : () => Navigator.pop(context),
+                            child: const Text('取消'),
+                          ),
+                          const SizedBox(width: 8),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: saving,
+                            builder: (context, isSaving, _) => FilledButton(
+                              onPressed: isSaving
+                                  ? null
+                                  : () async {
             if (saving.value) return;
             final name = nameCtrl.text.trim();
             var type = assetType.value;
@@ -773,12 +1143,19 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
               }
             }
           },
-          child: Text(isSaving ? '保存中…' : '保存'),
+                              child: Text(isSaving ? '保存中…' : '保存'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
-      ],
-      ),
-      ),
+        );
+      },
     ),
   );
   // Wait for the dialog's exit animation to finish before releasing the
@@ -1784,6 +2161,26 @@ class _CreditCardCycleFields extends StatelessWidget {
           },
         ),
       ],
+    );
+  }
+}
+
+class _DialogSectionCard extends StatelessWidget {
+  const _DialogSectionCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.surface2.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(T.rCard),
+        border: Border.all(color: palette.borderSoft),
+      ),
+      child: child,
     );
   }
 }

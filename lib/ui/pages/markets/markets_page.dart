@@ -19,6 +19,7 @@ import '../../../services/market/market_data_source.dart';
 import '../../components/delta_text.dart';
 import '../../components/error_state.dart';
 import '../../components/key_shortcuts.dart';
+import '../../components/overview_app_bar_actions.dart';
 import '../../components/quote_table.dart';
 import '../../components/terminal_card.dart';
 import '../../components/terminal_choice.dart';
@@ -307,6 +308,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                 );
               },
             ),
+            const OverviewAppBarActions(),
           ],
         ),
         body: isDesktop

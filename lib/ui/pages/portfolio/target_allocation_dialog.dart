@@ -128,11 +128,14 @@ class _TargetAllocationDialogState
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  '调整目标配置',
+                  '资产品类目标占比',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 1),
-                Text('设置各类资产的目标占比', style: context.palette.label(size: 11)),
+                Text(
+                  '设定各类资产目标占比，用于总览偏离提醒与健康度评估',
+                  style: context.palette.label(size: 11),
+                ),
               ],
             ),
           ),

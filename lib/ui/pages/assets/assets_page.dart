@@ -11,6 +11,7 @@ import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/holding_category.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
+import '../../components/overview_app_bar_actions.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
 import '../accounts/accounts_page.dart';
@@ -66,6 +67,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text('资产'),
+        actions: const [OverviewAppBarActions()],
       ),
       body: ResponsiveShell(
         child: ListView(

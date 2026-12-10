@@ -112,8 +112,8 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
                 builder: (_) => TargetAllocationDialog(summary: summary),
               );
             },
-            icon: const Icon(Icons.tune, size: 16),
-            label: const Text('调整目标'),
+            icon: const Icon(Icons.pie_chart_outline, size: 16),
+            label: const Text('品类目标占比'),
           ),
         ],
       ),

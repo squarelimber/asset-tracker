@@ -11,6 +11,7 @@ import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
 import '../../../domain/performance_metrics.dart';
 import '../../../domain/target_allocation.dart';
+import '../../components/overview_app_bar_actions.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
@@ -58,6 +59,7 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
               label: const Text('收益日历'),
             ),
           ),
+          const OverviewAppBarActions(),
         ],
       ),
       body: ResponsiveShell(
@@ -434,10 +436,10 @@ class _HealthTab extends ConsumerWidget {
                             TargetAllocationDialog(summary: summary),
                       ),
                 child: _HealthItem(
-                  title: '目标配比最大偏离（$maxDevCat）',
+                  title: '品类目标占比最大偏离（$maxDevCat）',
                   trailing: worstDev == null
-                      ? '未设置目标 · 去设置 ›'
-                      : '${maxDevPp >= 0 ? '+' : ''}$maxDevPp pp · 调整 ›',
+                      ? '未设目标占比 · 去设置 ›'
+                      : '${maxDevPp >= 0 ? '+' : ''}$maxDevPp pp · 调占比 ›',
                   ratio: (maxDevPp.abs() / 15.0).clamp(0.0, 1.0),
                   warn: maxDevPp.abs() >= 5,
                 ),

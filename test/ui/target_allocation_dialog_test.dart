@@ -193,7 +193,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('调整目标'));
+      await tester.tap(find.text('品类目标占比'));
       await tester.pumpAndSettle();
       expect(find.textContaining('默认参考配置'), findsOneWidget);
       expect(find.byKey(const ValueKey('target-property')), findsOneWidget);
@@ -223,7 +223,7 @@ void main() {
       );
       expect(stored[AssetCategory.equity], 20);
       expect(stored[AssetCategory.property], 10);
-      await tester.tap(find.text('调整目标'));
+      await tester.tap(find.text('品类目标占比'));
       await tester.pumpAndSettle();
       expect(find.textContaining('默认参考配置'), findsNothing);
       expect(

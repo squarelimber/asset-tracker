@@ -894,7 +894,7 @@ class _PortfolioTodoCard extends ConsumerWidget {
       todos.add((
         text:
             '${worstDev.category.label}占比偏离目标 ${worstDev.devPp > 0 ? '+' : ''}${worstDev.devPp} pp',
-        cta: '调整目标',
+        cta: '调目标占比',
         warn: false,
         onTap: () => showDialog<void>(
           context: context,
