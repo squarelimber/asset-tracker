@@ -9,6 +9,7 @@ import '../../../core/history_sync.dart';
 import '../../../core/nav_history.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/holding_type_conversion.dart';
 import '../../../services/market/history_lookup.dart';
 import '../../components/form_fields.dart';
@@ -159,6 +160,8 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   final latestPriceCtrl = TextEditingController();
   final currencyCtrl = TextEditingController(text: 'CNY');
   final fxRateCtrl = TextEditingController();
+  final statementDayCtrl = TextEditingController();
+  final repaymentDayCtrl = TextEditingController();
   final purchaseDate = ValueNotifier<DateTime?>(DateTime.now());
   final amount = ValueNotifier<double>(0);
   double? investedResult;
@@ -322,12 +325,28 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                   // balance; liabilities get a tailored label and no
                   // invested/profit linkage.
                   final isLiability = type == AssetType.liability;
-                  return TerminalTextField(
-                    controller: balanceCtrl,
-                    label: isLiability ? '当前欠款金额' : '当前金额',
-                    hint: isLiability ? '如 3000' : '如 50000',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (v) => amount.value = double.tryParse(v.trim()) ?? 0,
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TerminalTextField(
+                        controller: balanceCtrl,
+                        label: isLiability ? '当前欠款金额' : '当前金额',
+                        hint: isLiability ? '如 3000' : '如 50000',
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (v) =>
+                            amount.value = double.tryParse(v.trim()) ?? 0,
+                      ),
+                      if (isLiability) ...[
+                        const SizedBox(height: 12),
+                        _CreditCardCycleFields(
+                          statementCtrl: statementDayCtrl,
+                          repaymentCtrl: repaymentDayCtrl,
+                        ),
+                      ],
+                    ],
                   );
                 }
                 return Column(
@@ -552,6 +571,28 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
               );
               return;
             }
+            CreditCardCycle? cardCycle;
+            if (type == AssetType.liability) {
+              final stmtDay = int.tryParse(statementDayCtrl.text.trim());
+              final repayDay = int.tryParse(repaymentDayCtrl.text.trim());
+              if (stmtDay == null ||
+                  stmtDay < 1 ||
+                  stmtDay > 31 ||
+                  repayDay == null ||
+                  repayDay < 1 ||
+                  repayDay > 31) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('请填写有效的账单日和还款日（1–31）'),
+                  ),
+                );
+                return;
+              }
+              cardCycle = CreditCardCycle(
+                statementDay: stmtDay,
+                repaymentDay: repayDay,
+              );
+            }
             final dao = ref.read(daoProvider);
             var symbol = !isAmount && symbolCtrl.text.trim().isNotEmpty
                 ? symbolCtrl.text.trim()
@@ -672,6 +713,9 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                     ? const Value.absent()
                     : Value(riskLevel.value),
                 currency: Value(finalCurrency),
+                note: cardCycle == null
+                    ? const Value.absent()
+                    : Value(formatCreditCardNote(cardCycle)),
               );
             int createdId;
             saving.value = true;
@@ -749,6 +793,8 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   latestPriceCtrl.dispose();
   currencyCtrl.dispose();
   fxRateCtrl.dispose();
+  statementDayCtrl.dispose();
+  repaymentDayCtrl.dispose();
   saving.dispose();
 }
 
@@ -960,7 +1006,26 @@ Future<void> showEditHoldingDialog(
   final priceCtrl = TextEditingController(text: priceText);
   final currencyCtrl = TextEditingController(text: holding.currency);
   final fxRateCtrl = TextEditingController(text: fxText);
-  final noteCtrl = TextEditingController(text: holding.note ?? '');
+  final existingCycle = parseCreditCardCycle(holding.note, name: holding.name);
+  final existingStmt =
+      existingCycle?.statementDay ??
+      parseStatementDay(holding.note) ??
+      parseStatementDay(holding.name);
+  final existingRepay =
+      existingCycle?.repaymentDay ??
+      parseRepaymentDay(holding.note) ??
+      parseRepaymentDay(holding.name);
+  final statementDayCtrl = TextEditingController(
+    text: existingStmt == null ? '' : '$existingStmt',
+  );
+  final repaymentDayCtrl = TextEditingController(
+    text: existingRepay == null ? '' : '$existingRepay',
+  );
+  final noteCtrl = TextEditingController(
+    text: existingCycle != null
+        ? stripCreditCardNote(holding.note)
+        : (holding.note ?? ''),
+  );
   final purchaseDate = ValueNotifier<DateTime?>(
     holding.purchaseDate ?? holding.createdAt,
   );
@@ -1207,6 +1272,13 @@ Future<void> showEditHoldingDialog(
                     }
                   },
                 ),
+                if (isLiability) ...[
+                  const SizedBox(height: 12),
+                  _CreditCardCycleFields(
+                    statementCtrl: statementDayCtrl,
+                    repaymentCtrl: repaymentDayCtrl,
+                  ),
+                ],
                 if (isAmountBased) ...[
                   const SizedBox(height: 12),
                   InvestedProfitField(
@@ -1342,6 +1414,21 @@ Future<void> showEditHoldingDialog(
                 if (balance == null || (!isAmount && (cost == null || price == null))) {
                   setState(() => validationError = isAmount ? '请填写有效金额' : '请填写有效的数量、成本单价和最新单价');
                   return;
+                }
+                if (isLiability) {
+                  final stmtDay = int.tryParse(statementDayCtrl.text.trim());
+                  final repayDay = int.tryParse(repaymentDayCtrl.text.trim());
+                  if (stmtDay == null ||
+                      stmtDay < 1 ||
+                      stmtDay > 31 ||
+                      repayDay == null ||
+                      repayDay < 1 ||
+                      repayDay > 31) {
+                    setState(
+                      () => validationError = '请填写有效的账单日和还款日（1–31）',
+                    );
+                    return;
+                  }
                 }
                 final fxInput = fxRateCtrl.text.trim();
                 final fx = double.tryParse(fxInput);
@@ -1482,9 +1569,31 @@ Future<void> showEditHoldingDialog(
           : currencyCtrl.text.trim().toUpperCase(),
       costFxRate:
           _editFxRateValue(fxRateCtrl, currencyCtrl, autoCny, holding, fxText),
-      note: noteCtrl.text.trim().isEmpty
-          ? const Value(null)
-          : Value(noteCtrl.text.trim()),
+      note: () {
+        if (type == AssetType.liability) {
+          final stmtDay = int.tryParse(statementDayCtrl.text.trim());
+          final repayDay = int.tryParse(repaymentDayCtrl.text.trim());
+          if (stmtDay != null &&
+              stmtDay >= 1 &&
+              stmtDay <= 31 &&
+              repayDay != null &&
+              repayDay >= 1 &&
+              repayDay <= 31) {
+            return Value(
+              formatCreditCardNote(
+                CreditCardCycle(
+                  statementDay: stmtDay,
+                  repaymentDay: repayDay,
+                ),
+                extraNote: noteCtrl.text,
+              ),
+            );
+          }
+        }
+        return noteCtrl.text.trim().isEmpty
+            ? const Value<String?>(null)
+            : Value(noteCtrl.text.trim());
+      }(),
     );
     final dao = ref.read(daoProvider);
     var saved = false;
@@ -1542,6 +1651,8 @@ Future<void> showEditHoldingDialog(
   priceCtrl.dispose();
   currencyCtrl.dispose();
   fxRateCtrl.dispose();
+  statementDayCtrl.dispose();
+  repaymentDayCtrl.dispose();
   noteCtrl.dispose();
 }
 
@@ -1602,5 +1713,77 @@ Future<void> confirmDeleteHolding(
         SnackBar(content: Text('已删除「${holding.name}」及其全部流水')),
       );
     }
+  }
+}
+
+/// Side-by-side mandatory statement day (免息起算) & repayment day inputs for
+/// credit cards / liabilities, with live today interest-free period preview.
+class _CreditCardCycleFields extends StatelessWidget {
+  const _CreditCardCycleFields({
+    required this.statementCtrl,
+    required this.repaymentCtrl,
+  });
+
+  final TextEditingController statementCtrl;
+  final TextEditingController repaymentCtrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TerminalTextField(
+                controller: statementCtrl,
+                label: '账单日 (1-31) *',
+                hint: '免息起算，如 5',
+                keyboardType: TextInputType.number,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TerminalTextField(
+                controller: repaymentCtrl,
+                label: '还款日 (1-31) *',
+                hint: '每月还款，如 25',
+                keyboardType: TextInputType.number,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ListenableBuilder(
+          listenable: Listenable.merge([statementCtrl, repaymentCtrl]),
+          builder: (context, _) {
+            final stmt = int.tryParse(statementCtrl.text.trim());
+            final repay = int.tryParse(repaymentCtrl.text.trim());
+            if (stmt == null ||
+                stmt < 1 ||
+                stmt > 31 ||
+                repay == null ||
+                repay < 1 ||
+                repay > 31) {
+              return Text(
+                '账单日次日消费可享最长免息期，用于自动提醒还款与推荐刷卡',
+                style: palette.label(size: 11, color: palette.text3),
+              );
+            }
+            final cycle = CreditCardCycle(
+              statementDay: stmt,
+              repaymentDay: repay,
+            );
+            final grace = cycle.interestFreeForToday(DateTime.now());
+            return Text(
+              '今日消费预计享 ${grace.days} 天免息（${grace.dueDate.month}月${grace.dueDate.day}日还款）',
+              style: palette.label(size: 11, color: palette.accent),
+            );
+          },
+        ),
+      ],
+    );
   }
 }

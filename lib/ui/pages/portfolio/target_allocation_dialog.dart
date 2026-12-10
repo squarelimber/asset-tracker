@@ -107,21 +107,21 @@ class _TargetAllocationDialogState
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-      contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-      actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
       title: Row(
         children: [
           Container(
-            width: 38,
-            height: 38,
+            width: 30,
+            height: 30,
             decoration: BoxDecoration(
               color: context.palette.accent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(T.rInput),
             ),
-            child: Icon(Icons.tune_rounded, color: context.palette.accent, size: 20),
+            child: Icon(Icons.tune_rounded, color: context.palette.accent, size: 17),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,10 +129,10 @@ class _TargetAllocationDialogState
               children: [
                 const Text(
                   '调整目标配置',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
-                const SizedBox(height: 3),
-                Text('设置各类资产的目标占比', style: context.palette.label()),
+                const SizedBox(height: 1),
+                Text('设置各类资产的目标占比', style: context.palette.label(size: 11)),
               ],
             ),
           ),
@@ -241,46 +241,49 @@ class _TargetAllocationDialogState
     final overLimit = total > 100.000000001;
     final color = valid && !overLimit ? context.palette.accent : context.palette.warning;
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: context.palette.surface2,
         border: Border.all(color: context.palette.borderSoft),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(T.rInput),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(child: Text('目标合计', style: context.palette.label())),
+              Expanded(child: Text('目标合计', style: context.palette.label(size: 11))),
               Text(
                 valid ? '${_format(total)}%' : '--',
-                style: context.palette.mono(size: 16, weight: FontWeight.w600, color: color),
+                style: context.palette.mono(size: 14, weight: FontWeight.w600, color: color),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
               value: (total / 100).clamp(0.0, 1.0),
-              minHeight: 6,
+              minHeight: 5,
               backgroundColor: context.palette.border,
               valueColor: AlwaysStoppedAnimation(color),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
             !valid
                 ? '请输入 0–100 之间的数字，最多八位小数'
                 : overLimit
                 ? '合计 ${_format(total)}% · 目标总和不能超过 100%'
                 : '合计 ${_format(total)}% · 剩余可分配 ${_format((100 - total).clamp(0.0, 100.0))}%',
-            style: context.palette.label(color: valid && !overLimit ? context.palette.text2 : context.palette.warning),
+            style: context.palette.label(
+              size: 11,
+              color: valid && !overLimit ? context.palette.text2 : context.palette.warning,
+            ),
           ),
           if (dirty) ...[
-            const SizedBox(height: 4),
-            Text('修改尚未保存', style: context.palette.label(color: context.palette.warning)),
+            const SizedBox(height: 3),
+            Text('修改尚未保存', style: context.palette.label(size: 11, color: context.palette.warning)),
           ],
         ],
       ),
@@ -297,14 +300,14 @@ class _TargetAllocationDialogState
     final deviation = actual != null && target != null ? actual - target : null;
     final signed = deviation == null
         ? '--'
-        : '${deviation >= 0 ? '+' : ''}${_format(deviation)} 个百分点';
+        : '${deviation >= 0 ? '+' : ''}${_format(deviation)} pp';
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
       decoration: BoxDecoration(
         color: context.palette.surface2.withValues(alpha: 0.60),
         border: Border.all(color: context.palette.borderSoft),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(T.rInput),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -312,28 +315,28 @@ class _TargetAllocationDialogState
           Row(
             children: [
               Container(
-                width: 30,
-                height: 30,
+                width: 24,
+                height: 24,
                 decoration: BoxDecoration(
                   color: category.color.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: Icon(category.icon, color: context.palette.dataColor(category.color), size: 17),
+                child: Icon(category.icon, color: context.palette.dataColor(category.color), size: 14),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   category.label,
                   style: const TextStyle(
-                    fontSize: 14,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              Text('目标', style: context.palette.label()),
-              const SizedBox(width: 8),
+              Text('目标', style: context.palette.label(size: 11)),
+              const SizedBox(width: 6),
               SizedBox(
-                width: 88,
+                width: 76,
                 child: Semantics(
                   label: '${category.label}目标占比',
                   child: TextField(
@@ -341,7 +344,7 @@ class _TargetAllocationDialogState
                     controller: _controllers[category],
                     enabled: !_saving,
                     textAlign: TextAlign.right,
-                    style: context.palette.mono(size: 13),
+                    style: context.palette.mono(size: 12),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -349,8 +352,8 @@ class _TargetAllocationDialogState
                       suffixText: '%',
                       isDense: true,
                       contentPadding: EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 10,
+                        horizontal: 6,
+                        vertical: 7,
                       ),
                       border: OutlineInputBorder(),
                     ),
@@ -360,23 +363,23 @@ class _TargetAllocationDialogState
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
           Wrap(
-            spacing: 14,
-            runSpacing: 4,
+            spacing: 12,
+            runSpacing: 2,
             children: [
               Text(
                 '当前 ${actual == null ? '--' : '${_format(actual)}%'}',
-                style: context.palette.label(),
+                style: context.palette.label(size: 11),
               ),
-              Text('偏离 $signed', style: context.palette.label(color: context.palette.text3)),
+              Text('偏离 $signed', style: context.palette.label(size: 11, color: context.palette.text3)),
             ],
           ),
           SliderTheme(
             data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+              trackHeight: 2.5,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
               inactiveTrackColor: context.palette.border,
             ),
             child: Slider(

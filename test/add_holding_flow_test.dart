@@ -86,7 +86,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('新增持仓'));
+    expect(find.byTooltip('新增持仓'), findsNothing);
+    await tester.tap(find.text('新增第一笔持仓'));
     await tester.pumpAndSettle();
 
     expect(find.byType(TextField), findsNWidgets(4));
@@ -134,7 +135,7 @@ void main() {
       child: const MaterialApp(home: AssetsPage()),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('新增持仓'));
+    await tester.tap(find.text('新增第一笔持仓'));
     await tester.pumpAndSettle();
 
     Finder field(String label) => find.byWidgetPredicate(
@@ -196,7 +197,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('新增持仓'));
+    expect(find.byTooltip('新增持仓'), findsNothing);
+    await tester.tap(find.text('新增第一笔持仓'));
     await tester.pumpAndSettle();
 
     // Switch the asset type to 负债 (special picker chip next to the
@@ -204,13 +206,24 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, '负债'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.byType(TextField), findsNWidgets(4));
     expect(find.text('当前欠款金额'), findsOneWidget);
+    expect(find.text('账单日 (1-31) *'), findsOneWidget);
+    expect(find.text('还款日 (1-31) *'), findsOneWidget);
     expect(find.text('行情代码（选填）'), findsNothing);
     expect(find.text('成本单价'), findsNothing);
 
-    await tester.enterText(find.byType(TextField).at(0), '信用卡');
+    await tester.enterText(find.byType(TextField).at(0), '招行信用卡');
     await tester.enterText(find.byType(TextField).at(1), '3200');
+    await tester.pumpAndSettle();
+
+    // Missing statement/repayment day must block saving.
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(await dao.getHoldings(), isEmpty);
+
+    await tester.enterText(find.byType(TextField).at(2), '5');
+    await tester.enterText(find.byType(TextField).at(3), '25');
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('保存'));
@@ -223,6 +236,7 @@ void main() {
     expect(h.quantity, 3200);
     expect(h.latestPrice, 1); // balance-style: amount tracked in quantity
     expect(h.costPrice, 1); // unit price 1 -> cost = balance, no P/L
+    expect(h.note, '账单日5号 · 还款日25号');
 
     await tester.pump(const Duration(milliseconds: 500));
     await db.close();

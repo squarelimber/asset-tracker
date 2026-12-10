@@ -13,6 +13,7 @@ import '../../../core/market_session.dart';
 import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/portfolio_calculator.dart';
 import '../../../domain/portfolio_intraday.dart';
 import '../../../domain/target_allocation.dart';
@@ -614,51 +615,124 @@ class _KpiRow extends ConsumerWidget {
   }
 }
 
-/// Parses a monthly repayment day (1–31) from a credit card / liability note
-/// or name, e.g. "还款日15号", "每月18日还款", "25号还款".
-int? parseRepaymentDay(String? text) {
-  if (text == null || text.trim().isEmpty) return null;
-  final patterns = [
-    RegExp(r'还款日[：:\s每月]*([0-3]?\d)'),
-    RegExp(r'每月\s*([0-3]?\d)\s*[日号]?\s*还款'),
-    RegExp(r'([0-3]?\d)\s*[日号]\s*还款'),
-  ];
-  for (final re in patterns) {
-    final m = re.firstMatch(text);
-    if (m != null) {
-      final day = int.tryParse(m.group(1)!);
-      if (day != null && day >= 1 && day <= 31) return day;
-    }
-  }
-  return null;
-}
-
-/// Returns the nearest upcoming due date on or after [today] for a recurring
-/// monthly [dayOfMonth].
-DateTime? nextMonthlyDueDate(
-  DateTime today,
-  int dayOfMonth, {
-  bool shortMonthLastDay = true,
-}) {
-  final base = DateTime(today.year, today.month, today.day);
-  final clampedDay = dayOfMonth.clamp(1, 31);
-  for (var offset = 0; offset <= 2; offset++) {
-    final first = DateTime(base.year, base.month + offset, 1);
-    final lastDay = DateTime(first.year, first.month + 1, 0).day;
-    if (clampedDay > lastDay && !shortMonthLastDay) continue;
-    final candidate = DateTime(
-      first.year,
-      first.month,
-      clampedDay.clamp(1, lastDay),
-    );
-    if (!candidate.isBefore(base)) return candidate;
-  }
-  return null;
-}
-
 bool _isRepaymentLabel(String label) {
   const keywords = ['还款', '信用卡', '花呗', '白条', '房贷', '车贷', '借呗', '分期'];
   return keywords.any(label.contains);
+}
+
+void _showCreditCardCompareSheet(
+  BuildContext context,
+  List<CreditCardRecommendation> ranked, {
+  required bool hidden,
+}) {
+  final palette = context.palette;
+  showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) => Padding(
+      padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '今日免息期排行',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: palette.text1,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '按今日刷卡可享免息天数从长到短排序',
+            style: palette.label(size: 11, color: palette.text3),
+          ),
+          const SizedBox(height: T.s3),
+          for (var i = 0; i < ranked.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: palette.borderSoft),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                ranked[i].holding.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.text1,
+                                ),
+                              ),
+                            ),
+                            if (i == 0) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.accent.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(T.rInput),
+                                ),
+                                child: Text(
+                                  '今日最划算',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: palette.accent,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '账单日${ranked[i].cycle.statementDay}号 · 还款日${ranked[i].cycle.repaymentDay}号 · ${ranked[i].dueDate.month}月${ranked[i].dueDate.day}日还',
+                          style: palette.mono(size: 11, color: palette.text3),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: T.s2),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '${ranked[i].interestFreeDays} 天免息',
+                        style: palette.mono(
+                          size: 13,
+                          weight: FontWeight.w700,
+                          color: i == 0 ? palette.accent : palette.text1,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '待还 ${hidden ? Formats.masked() : Formats.amountCompact(ranked[i].holding.quantity)}',
+                        style: palette.mono(size: 11, color: palette.text3),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
 }
 
 /// Lightweight overview action reminders (repayment due dates, calibration
@@ -825,6 +899,23 @@ class _PortfolioTodoCard extends ConsumerWidget {
         onTap: () => showDialog<void>(
           context: context,
           builder: (_) => TargetAllocationDialog(summary: summary),
+        ),
+      ));
+    }
+
+    // 4. Optimal interest-free credit card suggestion for today.
+    final rankedCards = rankCreditCardsForToday(holdings, now: today);
+    if (rankedCards.isNotEmpty) {
+      final best = rankedCards.first;
+      todos.add((
+        text:
+            '今日推荐刷「${best.holding.name}」· 享 ${best.interestFreeDays} 天免息（${best.dueDate.month}月${best.dueDate.day}日还）',
+        cta: rankedCards.length > 1 ? '对比' : '详情',
+        warn: false,
+        onTap: () => _showCreditCardCompareSheet(
+          context,
+          rankedCards,
+          hidden: hidden,
         ),
       ));
     }

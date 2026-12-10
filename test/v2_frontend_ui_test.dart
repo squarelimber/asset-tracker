@@ -11,6 +11,7 @@ import 'package:asset_tracker/core/market_session.dart';
 import 'package:asset_tracker/core/ui_prefs.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
+import 'package:asset_tracker/domain/credit_card_cycle.dart';
 import 'package:asset_tracker/domain/holding_valuation.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/domain/target_allocation.dart';
@@ -810,5 +811,71 @@ void main() {
       nextMonthlyDueDate(DateTime(2026, 12, 20), 5),
       DateTime(2027, 1, 5),
     );
+  });
+
+  test('CreditCardCycle computes exact interest-free windows and ranks best card', () {
+    // Same-month repayment: statement 5th, repayment 25th.
+    const cmb = CreditCardCycle(statementDay: 5, repaymentDay: 25);
+    final beforeStmt = cmb.interestFreeForToday(DateTime(2026, 12, 4));
+    expect(beforeStmt.days, 21);
+    expect(beforeStmt.dueDate, DateTime(2026, 12, 25));
+
+    final afterStmt = cmb.interestFreeForToday(DateTime(2026, 12, 6));
+    expect(afterStmt.days, 50);
+    expect(afterStmt.dueDate, DateTime(2027, 1, 25));
+
+    // Next-month repayment: statement 20th, repayment 10th.
+    const bocom = CreditCardCycle(statementDay: 20, repaymentDay: 10);
+    final bocomWindow = bocom.interestFreeForToday(DateTime(2026, 12, 10));
+    expect(bocomWindow.days, 31);
+    expect(bocomWindow.dueDate, DateTime(2027, 1, 10));
+
+    // Structured note format + parse + strip round-trip.
+    final encoded = formatCreditCardNote(cmb, extraNote: '经典白');
+    expect(encoded, '账单日5号 · 还款日25号 | 经典白');
+    final parsed = parseCreditCardCycle(encoded);
+    expect(parsed?.statementDay, 5);
+    expect(parsed?.repaymentDay, 25);
+    expect(stripCreditCardNote(encoded), '经典白');
+
+    // Ranking on Dec 10: cmb (statement 5 -> due Jan 25 = 46 days) beats bocom (31 days).
+    final ranked = rankCreditCardsForToday([
+      HoldingRow(
+        id: 1,
+        accountId: 1,
+        name: '交行信用卡',
+        assetType: AssetType.liability.storageName,
+        marketSource: MarketSource.manual.storageName,
+        quantity: 2000,
+        costPrice: 1,
+        costRecorded: true,
+        latestPrice: 1,
+        currency: 'CNY',
+        note: formatCreditCardNote(bocom),
+        archived: false,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 12, 10),
+      ),
+      HoldingRow(
+        id: 2,
+        accountId: 1,
+        name: '招行信用卡',
+        assetType: AssetType.liability.storageName,
+        marketSource: MarketSource.manual.storageName,
+        quantity: 1200,
+        costPrice: 1,
+        costRecorded: true,
+        latestPrice: 1,
+        currency: 'CNY',
+        note: formatCreditCardNote(cmb),
+        archived: false,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 12, 10),
+      ),
+    ], now: DateTime(2026, 12, 10));
+    expect(ranked, hasLength(2));
+    expect(ranked.first.holding.name, '招行信用卡');
+    expect(ranked.first.interestFreeDays, 46);
+    expect(ranked.last.interestFreeDays, 31);
   });
 }

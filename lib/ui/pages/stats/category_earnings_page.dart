@@ -252,12 +252,12 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
     );
     return [
       TerminalCard(
-        padding: const EdgeInsets.all(T.s4),
+        padding: const EdgeInsets.all(T.s3),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('区间收益', style: context.palette.label(size: 12)),
-            const SizedBox(height: T.s2),
+            Text('区间收益', style: context.palette.label(size: 11)),
+            const SizedBox(height: T.s1),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -271,8 +271,8 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
                         hidden ? '****' : _money(report.totalProfit),
                         key: const ValueKey('category-summary-profit'),
                         style: context.palette.mono(
-                          size: 28,
-                          weight: FontWeight.w600,
+                          size: 21,
+                          weight: FontWeight.w700,
                           color: hidden
                               ? context.palette.text1
                               : context.palette.changeColor(report.totalProfit),
@@ -281,21 +281,22 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: T.s4),
+                const SizedBox(width: T.s3),
                 Expanded(
                   flex: 2,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Text('区间收益率', style: context.palette.label()),
-                      const SizedBox(height: T.s1),
+                      Text('区间收益率', style: context.palette.label(size: 11)),
+                      const SizedBox(height: 2),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
                           hidden ? '****' : _rate(report.totalRate),
                           key: const ValueKey('category-summary-rate'),
                           style: context.palette.mono(
-                            size: 17,
+                            size: 14,
+                            weight: FontWeight.w600,
                             color: hidden
                                 ? context.palette.text1
                                 : context.palette.changeColor(report.totalRate ?? 0),
@@ -307,27 +308,27 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
                 ),
               ],
             ),
-            const SizedBox(height: T.s3),
+            const SizedBox(height: T.s2),
             Text(
               '${categories.length} 类资产 · ${report.days} 天快照记录',
-              style: context.palette.label(),
+              style: context.palette.label(size: 11),
             ),
           ],
         ),
       ),
       Padding(
-        padding: const EdgeInsets.only(bottom: T.s3),
+        padding: const EdgeInsets.only(bottom: T.s2),
         child: Row(
           children: [
             const Expanded(
               child: Text(
                 '各类资产表现',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
             ),
             Text(
               initial == null ? '按收益金额排序' : '优先展示${initial.label}',
-              style: context.palette.label(),
+              style: context.palette.label(size: 11),
             ),
           ],
         ),
@@ -387,13 +388,16 @@ class _CategoryCard extends StatelessWidget {
               key: ValueKey('category-row-${category.storageName}'),
               onTap: onToggle,
               child: Padding(
-                padding: const EdgeInsets.all(T.s4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: T.s3,
+                  vertical: 10,
+                ),
                 child: Column(
                   children: [
                     Row(
                       children: [
-                        Icon(category.icon, size: 20, color: context.palette.dataColor(category.color)),
-                        const SizedBox(width: T.s3),
+                        Icon(category.icon, size: 17, color: context.palette.dataColor(category.color)),
+                        const SizedBox(width: T.s2),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -401,12 +405,12 @@ class _CategoryCard extends StatelessWidget {
                               Text(
                                 category.label,
                                 style: const TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              const SizedBox(height: T.s1),
-                              Text('${products.length} 个产品', style: context.palette.label()),
+                              const SizedBox(height: 2),
+                              Text('${products.length} 个产品', style: context.palette.label(size: 11)),
                             ],
                           ),
                         ),
@@ -420,7 +424,7 @@ class _CategoryCard extends StatelessWidget {
                                 child: Text(
                                   hidden ? '****' : _money(entry.profit),
                                   style: context.palette.mono(
-                                    size: 17,
+                                    size: 14,
                                     weight: FontWeight.w600,
                                     color: hidden
                                         ? context.palette.text1
@@ -428,26 +432,26 @@ class _CategoryCard extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: T.s1),
+                              const SizedBox(height: 2),
                               FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
                                   hidden ? '****' : _rate(entry.rate),
-                                  style: context.palette.mono(size: 12, color: context.palette.text2),
+                                  style: context.palette.mono(size: 11, color: context.palette.text2),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(width: T.s2),
+                        const SizedBox(width: T.s1),
                         Icon(
                           expanded ? Icons.expand_less : Icons.expand_more,
-                          size: 20,
+                          size: 18,
                           color: context.palette.text3,
                         ),
                       ],
                     ),
-                    const SizedBox(height: T.s3),
+                    const SizedBox(height: T.s2),
                     if (!hidden)
                       _ProfitBar(
                         key: ValueKey(
@@ -470,8 +474,8 @@ class _CategoryCard extends StatelessWidget {
                 border: Border(top: BorderSide(color: context.palette.borderSoft)),
               ),
               padding: const EdgeInsets.symmetric(
-                horizontal: T.s4,
-                vertical: T.s2,
+                horizontal: T.s3,
+                vertical: T.s1,
               ),
               child: Column(
                 children: [
@@ -497,7 +501,7 @@ class _ProductRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: T.s3),
+    padding: const EdgeInsets.symmetric(vertical: 8),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -508,13 +512,13 @@ class _ProductRow extends StatelessWidget {
             children: [
               Text(product.name, style: const TextStyle(fontSize: 12)),
               if (product.closed) ...[
-                const SizedBox(height: T.s1),
+                const SizedBox(height: 2),
                 Text('期末已清仓', style: context.palette.label(size: 10)),
               ],
             ],
           ),
         ),
-        const SizedBox(width: T.s3),
+        const SizedBox(width: T.s2),
         Expanded(
           flex: 2,
           child: Column(
@@ -525,12 +529,13 @@ class _ProductRow extends StatelessWidget {
                 child: Text(
                   hidden ? '****' : _money(product.profit),
                   style: context.palette.mono(
-                    size: 13,
+                    size: 12,
+                    weight: FontWeight.w500,
                     color: hidden ? context.palette.text1 : context.palette.changeColor(product.profit),
                   ),
                 ),
               ),
-              const SizedBox(height: T.s1),
+              const SizedBox(height: 2),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(

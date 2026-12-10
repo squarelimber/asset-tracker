@@ -7,6 +7,7 @@ import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../data/database.dart';
+import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/holding_category.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
@@ -65,18 +66,6 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text('资产'),
-        actions: [
-          TextButton.icon(
-            onPressed: () => showBalanceCalibrationSheet(context),
-            icon: const Icon(Icons.tune, size: 16),
-            label: const Text('对账'),
-          ),
-          IconButton(
-            tooltip: '新增持仓',
-            onPressed: () => showAddHoldingDialog(context, ref),
-            icon: const Icon(Icons.add, size: 22),
-          ),
-        ],
       ),
       body: ResponsiveShell(
         child: ListView(
@@ -470,6 +459,16 @@ class _InstrumentGroupTile extends StatelessWidget {
         ? '${items.length} 账户合并'
         : (accountMap[first.accountId]?.name ?? type.label);
 
+    final cardCycle = isDebt
+        ? parseCreditCardCycle(first.note, name: first.name)
+        : null;
+    final cardGrace = cardCycle?.interestFreeForToday(DateTime.now());
+    final subtitleText = cardCycle != null && cardGrace != null
+        ? '账单${cardCycle.statementDay}日 · 还款${cardCycle.repaymentDay}日 · 今日享${cardGrace.days}天免息'
+        : (isAmount || isDebt
+            ? '${type.label} · $currency'
+            : '${first.symbol ?? type.label} · ${hidden ? '****' : Formats.smartNum(totalQty)}份 · 成本 ${Formats.smartNum(avgCost)}');
+
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -503,9 +502,7 @@ class _InstrumentGroupTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    isAmount || isDebt
-                        ? '${type.label} · $currency'
-                        : '${first.symbol ?? type.label} · ${hidden ? '****' : Formats.smartNum(totalQty)}份 · 成本 ${Formats.smartNum(avgCost)}',
+                    subtitleText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: palette.mono(size: 11, color: palette.text3),
