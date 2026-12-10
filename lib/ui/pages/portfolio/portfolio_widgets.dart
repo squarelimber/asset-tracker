@@ -23,7 +23,6 @@ import '../../components/terminal_card.dart';
 import '../../components/terminal_choice.dart';
 import '../../tokens.dart';
 import 'day_detail_sheet.dart';
-import 'target_allocation_dialog.dart';
 
 /// Interactive asset allocation donut + adaptive breakdown list.
 ///
@@ -58,25 +57,17 @@ class _AllocationCardState extends ConsumerState<AllocationCard> {
       ..sort((a, b) => b.marketValue.compareTo(a.marketValue));
     if (breakdown.isEmpty) {
       return TerminalCard(
+        onTap: () => context.push('/category-earnings'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 const Expanded(child: SectionHeader(label: '资产配置')),
-                TextButton(
-                  onPressed: () => context.push('/category-earnings'),
-                  child: const Text('查看收益'),
-                ),
-                TextButton(
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => TargetAllocationDialog(summary: summary),
-                  ),
-                  child: const Text('调整目标'),
-                ),
+                Icon(Icons.chevron_right, size: 18, color: palette.text3),
               ],
             ),
+            const SizedBox(height: T.s1),
             Text('暂无资产配置数据', style: TextStyle(color: palette.text3)),
           ],
         ),
@@ -110,6 +101,7 @@ class _AllocationCardState extends ConsumerState<AllocationCard> {
         hidden ? Formats.masked() : Formats.amountCompact(v);
 
     return TerminalCard(
+      onTap: () => context.push('/category-earnings'),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final narrow = constraints.maxWidth < 390;
@@ -264,17 +256,7 @@ class _AllocationCardState extends ConsumerState<AllocationCard> {
               Row(
                 children: [
                   const Expanded(child: SectionHeader(label: '资产配置')),
-                  TextButton(
-                    onPressed: () => context.push('/category-earnings'),
-                    child: const Text('查看收益'),
-                  ),
-                  TextButton(
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (_) => TargetAllocationDialog(summary: summary),
-                    ),
-                    child: const Text('调整目标'),
-                  ),
+                  Icon(Icons.chevron_right, size: 18, color: palette.text3),
                 ],
               ),
               const SizedBox(height: T.s2),

@@ -14,6 +14,8 @@ import '../../components/error_state.dart';
 import '../../components/secondary_page_back_button.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
+import '../portfolio/portfolio_page.dart' show summaryProvider;
+import '../portfolio/target_allocation_dialog.dart';
 
 enum _Period { month, year, custom }
 
@@ -100,6 +102,20 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
         title: const Text('分类收益'),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              final summary = await ref.read(summaryProvider.future);
+              if (!context.mounted) return;
+              await showDialog<void>(
+                context: context,
+                builder: (_) => TargetAllocationDialog(summary: summary),
+              );
+            },
+            icon: const Icon(Icons.tune, size: 16),
+            label: const Text('调整目标'),
+          ),
+        ],
       ),
       body: ResponsiveShell(
         child: RefreshIndicator(

@@ -768,6 +768,47 @@ void main() {
     await tester.tap(find.text('黄金').last);
     await tester.pumpAndSettle();
     expect(find.text('2 类'), findsOneWidget);
+    expect(find.text('查看收益'), findsNothing);
+    expect(find.text('调整目标'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  test('maxAllocationDeviation computes accurate percentage-point drift in 0-100 units', () {
+    final dev = maxAllocationDeviation(
+      categoryValues: const {
+        AssetCategory.equity: 42000,
+        AssetCategory.gold: 18000,
+        AssetCategory.cash: 40000,
+      },
+      totalAssets: 100000,
+      plan: const {
+        AssetCategory.equity: 50,
+        AssetCategory.gold: 20,
+        AssetCategory.cash: 30,
+      },
+    );
+    expect(dev, isNotNull);
+    expect(dev!.category, AssetCategory.cash);
+    expect(dev.devPp, 10); // 40% - 30% = +10 pp (not -2960 pp!)
+  });
+
+  test('parseRepaymentDay and nextMonthlyDueDate detect upcoming credit card bills', () {
+    expect(parseRepaymentDay('招行白金卡，每月15日还款'), 15);
+    expect(parseRepaymentDay('还款日：28号'), 28);
+    expect(parseRepaymentDay('5号还款'), 5);
+    expect(parseRepaymentDay('普通备用金'), isNull);
+
+    expect(
+      nextMonthlyDueDate(DateTime(2026, 12, 10), 12),
+      DateTime(2026, 12, 12),
+    );
+    expect(
+      nextMonthlyDueDate(DateTime(2026, 12, 10), 10),
+      DateTime(2026, 12, 10),
+    );
+    expect(
+      nextMonthlyDueDate(DateTime(2026, 12, 20), 5),
+      DateTime(2027, 1, 5),
+    );
   });
 }

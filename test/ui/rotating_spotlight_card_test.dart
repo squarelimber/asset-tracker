@@ -46,6 +46,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         hideAmountsProvider.overrideWith((ref) => false),
+        spotlightHoldMsProvider.overrideWith((ref) => Stream.value(2300)),
         holdingsProvider.overrideWith((ref) => Stream.value(const <HoldingRow>[])),
         cnyRatesProvider.overrideWith((ref) async => const <String, double>{'CNY': 1.0}),
         dailyEarningsProvider.overrideWith((ref) => const []),
@@ -117,7 +118,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
   });
 
-  testWidgets('手机窄屏横向可滑展示三张胶囊卡且支持隐藏金额遮罩', (tester) async {
+  testWidgets('手机窄屏三项平滑滚动轮换且支持隐藏金额遮罩', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -127,6 +128,7 @@ void main() {
 
     final container = ProviderContainer(
       overrides: [
+        spotlightHoldMsProvider.overrideWith((ref) => Stream.value(2300)),
         holdingsProvider.overrideWith((ref) => Stream.value(const <HoldingRow>[])),
         cnyRatesProvider.overrideWith((ref) async => const <String, double>{'CNY': 1.0}),
         dailyEarningsProvider.overrideWith((ref) => const []),
@@ -168,7 +170,9 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.byType(SingleChildScrollView), findsOneWidget);
+    expect(find.byType(AnimatedSwitcher), findsOneWidget);
+    expect(find.text('今日最佳'), findsOneWidget);
+    expect(find.text('资产聚焦'), findsNothing);
     expect(find.text(Formats.masked()), findsWidgets, reason: '隐藏态应显示遮罩');
     expect(find.text('+100.00'), findsNothing, reason: '隐藏态不得出现具体金额');
 
@@ -176,6 +180,19 @@ void main() {
     await tester.pump();
     expect(find.text('+100.00'), findsWidgets, reason: '显示态应给出真实金额');
     expect(find.text(Formats.masked()), findsNothing);
+
+    // Advance one cycle -> rolls to 今日最差, then 本月最佳, then wraps back to 今日最佳.
+    await tester.pump(const Duration(milliseconds: 2400));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('今日最差'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2400));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('本月最佳'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2400));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('今日最佳'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
@@ -192,6 +209,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         hideAmountsProvider.overrideWith((ref) => false),
+        spotlightHoldMsProvider.overrideWith((ref) => Stream.value(2300)),
         dailyEarningsProvider.overrideWith((ref) => const []),
         earningsBreakdownProvider(
           today,

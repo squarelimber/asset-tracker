@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +8,7 @@ import '../../core/enums.dart';
 import '../../core/formats.dart';
 import '../../core/market_session.dart';
 import '../../core/symbols.dart';
+import '../../core/ui_prefs.dart';
 import '../../data/database.dart';
 import '../../domain/daily_earnings.dart';
 import '../../domain/earnings_breakdown.dart';
@@ -13,18 +16,67 @@ import '../../domain/product_monthly_earnings.dart';
 import '../pages/holdings/open_holding_details.dart';
 import '../tokens.dart';
 
-/// Three-card horizontal spotlight strip on the Overview page.
+/// Compact rolling spotlight strip on the Overview page.
 ///
-/// During active market sessions with daily movers it highlights:
-///   今日最佳 · 今日最差 · 本月最佳
-/// On weekends, pre-open, or quiet days without daily moves it automatically
-/// fills with evergreen portfolio insights:
-///   本月最佳 · 累计最赚 · 最大仓位
-class RotatingSpotlightCard extends ConsumerWidget {
+/// - Desktop (`>= 960px`): shows all three spotlight items side-by-side.
+/// - Compact / Phone: smoothly rolls through the three items with vertical
+///   slide+fade transitions, horizontal swipe support, and dot indicators.
+/// - Content adapts automatically:
+///   - Active market day with movers: 今日最佳 · 今日最差 · 本月最佳
+///   - Off-hours / weekend / quiet day: 本月最佳 · 累计最赚 · 最大仓位
+class RotatingSpotlightCard extends ConsumerStatefulWidget {
   const RotatingSpotlightCard({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RotatingSpotlightCard> createState() =>
+      _RotatingSpotlightCardState();
+}
+
+class _RotatingSpotlightCardState extends ConsumerState<RotatingSpotlightCard> {
+  Timer? _timer;
+  int _holdMs = defaultSpotlightHoldMs;
+  int _index = 0;
+  bool _canCycle = false;
+  bool _hovering = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _canCycle =
+        MediaQuery.sizeOf(context).width < 960 &&
+        !MediaQuery.disableAnimationsOf(context);
+    _scheduleNext();
+  }
+
+  void _scheduleNext() {
+    _timer?.cancel();
+    if (!_canCycle || _hovering) return;
+    _timer = Timer(Duration(milliseconds: _holdMs), () {
+      if (!mounted) return;
+      setState(() => _index = (_index + 1) % 3);
+      _scheduleNext();
+    });
+  }
+
+  void _step(int delta) {
+    setState(() => _index = (_index + delta) % 3);
+    _scheduleNext();
+  }
+
+  void _selectIndex(int i) {
+    setState(() => _index = i % 3);
+    _scheduleNext();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final todayAsync = ref.watch(earningsBreakdownProvider(today));
@@ -39,8 +91,13 @@ class RotatingSpotlightCard extends ConsumerWidget {
         .monthOf(earnings, today.year, today.month)
         .hasUnallocatedProfit;
     final hidden = ref.watch(hideAmountsProvider);
+    final holdMs = ref.watch(spotlightHoldMsProvider).valueOrNull;
+    if (holdMs != null && holdMs != _holdMs) {
+      _holdMs = holdMs;
+      _scheduleNext();
+    }
 
-    final cards = _buildCards(
+    final items = _buildItems(
       context,
       todayAsync: todayAsync,
       productsAsync: productsAsync,
@@ -50,39 +107,121 @@ class RotatingSpotlightCard extends ConsumerWidget {
       hidden: hidden,
       monthHasGap: monthHasGap,
     );
+    final activeIdx = _index % items.length;
+    final desktop = MediaQuery.sizeOf(context).width >= 960;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 660) {
-          return Row(
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(width: T.s2),
-                Expanded(child: _SpotlightTile(data: cards[i])),
-              ],
-            ],
-          );
-        }
-        // Compact phone width: show ~2.2 cards side-by-side so the user sees
-        // winners/losers at a glance and naturally discovers the 3rd card.
-        final cardWidth = (constraints.maxWidth * 0.45).clamp(152.0, 210.0);
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          clipBehavior: Clip.none,
-          child: Row(
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(width: T.s2),
-                SizedBox(width: cardWidth, child: _SpotlightTile(data: cards[i])),
-              ],
-            ],
-          ),
-        );
+    return MouseRegion(
+      onEnter: (_) {
+        _hovering = true;
+        _scheduleNext();
       },
+      onExit: (_) {
+        _hovering = false;
+        _scheduleNext();
+      },
+      child: Material(
+        color: palette.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(T.rCard),
+          side: BorderSide(color: palette.borderSoft),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: 58,
+          child: desktop
+              ? Row(
+                  children: [
+                    for (var i = 0; i < items.length; i++) ...[
+                      if (i > 0)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: VerticalDivider(
+                            width: 1,
+                            color: palette.borderSoft,
+                          ),
+                        ),
+                      Expanded(child: _SpotlightRowContent(data: items[i])),
+                    ],
+                  ],
+                )
+              : GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd: (details) {
+                    final vx = details.primaryVelocity ?? 0;
+                    if (vx < -120) {
+                      _step(1);
+                    } else if (vx > 120) {
+                      _step(2); // -1 mod 3
+                    }
+                  },
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: AnimatedSwitcher(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) {
+                            final offset = Tween<Offset>(
+                              begin: const Offset(0, 0.25),
+                              end: Offset.zero,
+                            ).animate(animation);
+                            return FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: offset,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: KeyedSubtree(
+                            key: ValueKey(activeIdx),
+                            child: _SpotlightRowContent(data: items[activeIdx]),
+                          ),
+                        ),
+                      ),
+                      // Minimal interactive dot indicator replaces clunky skip button.
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0; i < items.length; i++)
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _selectIndex(i),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2.5,
+                                    vertical: 8,
+                                  ),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    width: i == activeIdx ? 10 : 4,
+                                    height: 4,
+                                    decoration: BoxDecoration(
+                                      color: i == activeIdx
+                                          ? items[activeIdx].tagColor
+                                          : palette.border,
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ),
     );
   }
 
-  List<_SpotlightData> _buildCards(
+  List<_SpotlightData> _buildItems(
     BuildContext context, {
     required AsyncValue<EarningsBreakdown> todayAsync,
     required AsyncValue<List<ProductEarnings>> productsAsync,
@@ -178,8 +317,7 @@ class RotatingSpotlightCard extends ConsumerWidget {
       ];
     }
 
-    // Off-hours / weekend / quiet day fallback: promote evergreen insights
-    // instead of displaying two empty "今日暂无涨跌数据" placeholders.
+    // Off-hours / weekend / quiet day fallback: promote evergreen insights.
     final fallback = _evergreenSpotlights(holdings, rates);
     if (fallback.topEarner != null || fallback.largestPosition != null) {
       final earner = fallback.topEarner;
@@ -229,7 +367,6 @@ class RotatingSpotlightCard extends ConsumerWidget {
       ];
     }
 
-    // No holdings loaded yet (or isolated widget test with empty holdings).
     final emptyToday = _emptyTodayText(
       loading: todayAsync.isLoading,
       unavailable:
@@ -262,7 +399,6 @@ class RotatingSpotlightCard extends ConsumerWidget {
     return '今日暂无涨跌';
   }
 
-  /// 今日最佳/最差沿用收益日历的产品分解，不将本金流入流出当作收益。
   ({_SpotEntry? winner, _SpotEntry? loser}) _todaySpotlight(
     EarningsBreakdown? today,
   ) {
@@ -294,7 +430,6 @@ class RotatingSpotlightCard extends ConsumerWidget {
     return (winner: winner, loser: loser);
   }
 
-  /// 本月最佳与产品收益月历使用相同的月度汇总。
   _SpotEntry? _monthBest(List<ProductEarnings>? products, DateTime now) {
     if (products == null) return null;
     _SpotEntry? best;
@@ -329,12 +464,14 @@ class RotatingSpotlightCard extends ConsumerWidget {
     Map<String, double> rates,
   ) {
     var totalAssets = 0.0;
-    final active = <({HoldingRow row, AssetType type, double value, double? cost})>[];
+    final active =
+        <({HoldingRow row, AssetType type, double value, double? cost})>[];
     for (final h in holdings) {
       if (h.archived || h.quantity <= 0) continue;
       final type = AssetType.fromStorage(h.assetType);
       if (type == AssetType.liability) continue;
-      final rate = valueRateOfOrNull(h, rates) ?? (h.currency == 'CNY' ? 1.0 : null);
+      final rate =
+          valueRateOfOrNull(h, rates) ?? (h.currency == 'CNY' ? 1.0 : null);
       if (rate == null) continue;
       final rawVal = type.isAmountBased ? h.quantity : h.quantity * h.latestPrice;
       final value = rawVal * rate;
@@ -342,7 +479,8 @@ class RotatingSpotlightCard extends ConsumerWidget {
       totalAssets += value;
       double? cost;
       if (h.costRecorded) {
-        final rawCost = type.isAmountBased ? h.costPrice : h.quantity * h.costPrice;
+        final rawCost =
+            type.isAmountBased ? h.costPrice : h.quantity * h.costPrice;
         cost = rawCost * costRateOf(h, rates);
       }
       active.add((row: h, type: type, value: value, cost: cost));
@@ -422,8 +560,8 @@ class _SpotlightData {
   final VoidCallback? onTap;
 }
 
-class _SpotlightTile extends StatelessWidget {
-  const _SpotlightTile({required this.data});
+class _SpotlightRowContent extends StatelessWidget {
+  const _SpotlightRowContent({required this.data});
 
   final _SpotlightData data;
 
@@ -431,111 +569,84 @@ class _SpotlightTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final hasValue = data.name != null;
-    return Material(
-      color: palette.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(T.rCard),
-        side: BorderSide(color: palette.borderSoft),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: data.onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: data.tagColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(T.rInput),
-                    ),
-                    child: Text(
-                      data.tag,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: data.tagColor,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  if (data.onTap != null)
-                    Icon(Icons.chevron_right, size: 15, color: palette.text3),
-                ],
+    return InkWell(
+      onTap: data.onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: 8),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: data.tagColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(T.rInput),
               ),
-              const SizedBox(height: 8),
-              if (hasValue) ...[
-                Row(
-                  children: [
-                    if (data.type != null) ...[
-                      Icon(data.type!.icon, size: 13, color: palette.text3),
-                      const SizedBox(width: 4),
-                    ],
-                    Expanded(
-                      child: Text(
-                        data.name!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: palette.text1,
-                        ),
-                      ),
-                    ),
-                  ],
+              child: Text(
+                data.tag,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: data.tagColor,
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          data.primaryValue ?? '',
-                          style: palette.mono(
-                            size: 14,
-                            weight: FontWeight.w700,
-                            color: data.primaryColor ?? palette.text1,
+              ),
+            ),
+            const SizedBox(width: T.s2),
+            Expanded(
+              child: hasValue
+                  ? Row(
+                      children: [
+                        if (data.type != null) ...[
+                          Icon(data.type!.icon, size: 14, color: palette.text3),
+                          const SizedBox(width: 5),
+                        ],
+                        Expanded(
+                          child: Text(
+                            data.name!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: palette.text1,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
+                    )
+                  : Text(
+                      data.emptyText ?? '暂无数据',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: palette.text3),
                     ),
-                    if (data.secondaryText != null) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        data.secondaryText!,
-                        style: palette.mono(size: 11, color: palette.text3),
-                      ),
-                    ],
-                  ],
-                ),
-              ] else ...[
-                Text(
-                  data.emptyText ?? '暂无数据',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: palette.text3),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '—',
-                  style: palette.mono(size: 13, color: palette.text3),
-                ),
+            ),
+            if (hasValue) ...[
+              const SizedBox(width: T.s2),
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    data.primaryValue ?? '',
+                    style: palette.mono(
+                      size: 13,
+                      weight: FontWeight.w700,
+                      color: data.primaryColor ?? palette.text1,
+                    ),
+                  ),
+                  if (data.secondaryText != null)
+                    Text(
+                      data.secondaryText!,
+                      style: palette.mono(size: 10, color: palette.text3),
+                    ),
+                ],
+              ),
+              if (data.onTap != null) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right, size: 15, color: palette.text3),
               ],
             ],
-          ),
+          ],
         ),
       ),
     );

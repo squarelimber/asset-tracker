@@ -26,10 +26,7 @@ class PortfolioIntradayCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!session.showsIntradayTrend) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: T.s3),
-      child: PortfolioIntradayTrend(day: day, session: session),
-    );
+    return PortfolioIntradayTrend(day: day, session: session);
   }
 }
 

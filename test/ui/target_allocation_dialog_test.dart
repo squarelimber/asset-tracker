@@ -3,7 +3,9 @@ import 'package:asset_tracker/core/enums.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/domain/target_allocation.dart';
-import 'package:asset_tracker/ui/pages/portfolio/portfolio_widgets.dart';
+import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart'
+    show summaryProvider;
+import 'package:asset_tracker/ui/pages/stats/category_earnings_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/target_allocation_dialog.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -156,13 +158,6 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final db = AppDatabase(NativeDatabase.memory());
-      final container = ProviderContainer(
-        overrides: [databaseProvider.overrideWithValue(db)],
-      );
-      addTearDown(() async {
-        container.dispose();
-        await db.close();
-      });
       const summary = PortfolioSummary(
         totalAssets: 100,
         totalLiabilities: 0,
@@ -180,12 +175,21 @@ void main() {
           ),
         ],
       );
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          historySyncProvider.overrideWith((_) async => null),
+          summaryProvider.overrideWith((_) async => summary),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+      });
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(
-            home: Scaffold(body: AllocationCard(summary: summary)),
-          ),
+          child: const MaterialApp(home: CategoryEarningsPage()),
         ),
       );
       await tester.pumpAndSettle();

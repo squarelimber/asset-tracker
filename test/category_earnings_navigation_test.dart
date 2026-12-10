@@ -142,7 +142,7 @@ void main() {
         await _pumpNavigation(tester);
         final shortcut = find.descendant(
           of: find.byType(AllocationCard),
-          matching: find.text('查看收益'),
+          matching: find.text('资产配置'),
         );
         await tester.scrollUntilVisible(
           shortcut,
@@ -160,6 +160,7 @@ void main() {
         await tester.tap(shortcut.hitTestable());
         await _pumpNavigation(tester);
         expect(router.state.uri.path, '/category-earnings');
+        expect(find.text('调整目标'), findsOneWidget);
         _expectAnalysisNavigationHidden();
         await tester.binding.handlePopRoute();
         await _pumpNavigation(tester);

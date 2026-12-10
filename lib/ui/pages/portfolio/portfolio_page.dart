@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,12 +28,15 @@ import '../../components/session_chip.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
 import '../assets/balance_calibration_sheet.dart';
+import '../assets/quick_record_sheet.dart';
 import '../holdings/open_holding_details.dart';
+import '../transaction_dialogs.dart';
 import 'day_detail_sheet.dart';
 import 'portfolio_intraday.dart';
 import 'portfolio_intraday_card.dart';
 import 'portfolio_widgets.dart';
 import 'portfolio_welcome.dart';
+import 'target_allocation_dialog.dart';
 
 final summaryProvider = FutureProvider<PortfolioSummary>((ref) async {
   final dao = ref.watch(daoProvider);
@@ -402,13 +406,6 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
                       '行情更新于 ${_formatLiveTime(time)}',
                       style: context.palette.label(color: context.palette.text3),
                     ),
-                  if (_hasActiveLiveMarket(widget.clock()))
-                    Text(
-                      '· 30s 实时',
-                      style: context.palette.label(
-                        color: context.palette.accent,
-                      ),
-                    ),
                   if (_refreshIssue case final issue?)
                     Text(issue, style: context.palette.label()),
                 ],
@@ -432,12 +429,15 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
           // intraday chart on wide desktop, stacked cleanly on phone.
           LayoutBuilder(
             builder: (context, constraints) {
+              final showIntraday = _session.showsIntradayTrend;
               if (constraints.maxWidth < 960) {
                 return Column(
                   children: [
                     _KpiRow(summary: s),
-                    const SizedBox(height: T.s3),
-                    PortfolioIntradayCard(day: _marketDay, session: _session),
+                    if (showIntraday) ...[
+                      const SizedBox(height: T.s3),
+                      PortfolioIntradayCard(day: _marketDay, session: _session),
+                    ],
                   ],
                 );
               }
@@ -445,18 +445,21 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(width: 396, child: _KpiRow(summary: s)),
-                  const SizedBox(width: T.s3),
-                  Expanded(
-                    child: PortfolioIntradayCard(
-                      day: _marketDay,
-                      session: _session,
+                  if (showIntraday) ...[
+                    const SizedBox(width: T.s3),
+                    Expanded(
+                      child: PortfolioIntradayCard(
+                        day: _marketDay,
+                        session: _session,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               );
             },
           ),
-          // 轮动焦点卡：今日最佳 / 今日最差 / 本月最佳（自动切换）。
+          const SizedBox(height: T.s3),
+          // 轮动焦点卡：开市展示今日最佳/最差/本月最佳，休市自动补位累计最赚/最大仓位。
           const RotatingSpotlightCard(),
           const SizedBox(height: T.s3),
           // 待办事项 + 原版圆环资产配置（长期净值趋势图已移至「复盘」页）
@@ -581,12 +584,12 @@ class _KpiRow extends ConsumerWidget {
       netWorth: summary.netWorth,
       todayProfit: todayEarning?.profit,
       todayPct: todayEarning?.pct,
-      todayLabel: todayEarning?.live == true ? '今日实时收益' : '今日快照收益',
+      todayLabel: '今日收益',
       todaySource: todayEarning == null
           ? '缺少可比较的快照'
           : todayEarning.live
-          ? '实时更新 ${_PortfolioPageState._formatLiveTime(todayEarning.updatedAt)}'
-          : '快照更新 ${Formats.dateTime(todayEarning.updatedAt.toLocal())}',
+          ? '更新于 ${_PortfolioPageState._formatLiveTime(todayEarning.updatedAt)}'
+          : '更新于 ${Formats.dateTime(todayEarning.updatedAt.toLocal())}',
       onOpenEarnings: () => context.push(
         '/earnings-calendar?date=${Formats.date(DateTime.now())}',
       ),
@@ -611,7 +614,55 @@ class _KpiRow extends ConsumerWidget {
   }
 }
 
-/// Lightweight overview action reminders (calibration cadence & allocation drift).
+/// Parses a monthly repayment day (1–31) from a credit card / liability note
+/// or name, e.g. "还款日15号", "每月18日还款", "25号还款".
+int? parseRepaymentDay(String? text) {
+  if (text == null || text.trim().isEmpty) return null;
+  final patterns = [
+    RegExp(r'还款日[：:\s每月]*([0-3]?\d)'),
+    RegExp(r'每月\s*([0-3]?\d)\s*[日号]?\s*还款'),
+    RegExp(r'([0-3]?\d)\s*[日号]\s*还款'),
+  ];
+  for (final re in patterns) {
+    final m = re.firstMatch(text);
+    if (m != null) {
+      final day = int.tryParse(m.group(1)!);
+      if (day != null && day >= 1 && day <= 31) return day;
+    }
+  }
+  return null;
+}
+
+/// Returns the nearest upcoming due date on or after [today] for a recurring
+/// monthly [dayOfMonth].
+DateTime? nextMonthlyDueDate(
+  DateTime today,
+  int dayOfMonth, {
+  bool shortMonthLastDay = true,
+}) {
+  final base = DateTime(today.year, today.month, today.day);
+  final clampedDay = dayOfMonth.clamp(1, 31);
+  for (var offset = 0; offset <= 2; offset++) {
+    final first = DateTime(base.year, base.month + offset, 1);
+    final lastDay = DateTime(first.year, first.month + 1, 0).day;
+    if (clampedDay > lastDay && !shortMonthLastDay) continue;
+    final candidate = DateTime(
+      first.year,
+      first.month,
+      clampedDay.clamp(1, lastDay),
+    );
+    if (!candidate.isBefore(base)) return candidate;
+  }
+  return null;
+}
+
+bool _isRepaymentLabel(String label) {
+  const keywords = ['还款', '信用卡', '花呗', '白条', '房贷', '车贷', '借呗', '分期'];
+  return keywords.any(label.contains);
+}
+
+/// Lightweight overview action reminders (repayment due dates, calibration
+/// cadence & target allocation drift).
 class _PortfolioTodoCard extends ConsumerWidget {
   const _PortfolioTodoCard({required this.summary});
 
@@ -620,14 +671,113 @@ class _PortfolioTodoCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = context.palette;
+    final hidden = ref.watch(hideAmountsProvider);
     final holdings =
         ref.watch(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
     final txns =
         ref.watch(transactionsProvider).valueOrNull ?? const <TransactionRow>[];
+    final rules =
+        ref.watch(alertRulesProvider).valueOrNull ?? const <AlertRuleRow>[];
     final plan =
         ref.watch(targetAllocationProvider).valueOrNull ??
         const <AssetCategory, double>{};
 
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    final todos =
+        <({String text, String cta, bool warn, VoidCallback onTap})>[];
+
+    // 1. Upcoming credit card & recurring cashflow due dates (soonest first).
+    final upcoming =
+        <
+          ({
+            int daysUntil,
+            String text,
+            String cta,
+            bool warn,
+            VoidCallback onTap,
+          })
+        >[];
+    final coveredDays = <int>{};
+
+    for (final rule in rules) {
+      if (!rule.enabled ||
+          AlertRuleType.fromStorage(rule.type) != AlertRuleType.cashflow) {
+        continue;
+      }
+      Map<String, dynamic> params;
+      try {
+        final decoded = jsonDecode(rule.params);
+        params = decoded is Map<String, dynamic> ? decoded : const {};
+      } catch (_) {
+        continue;
+      }
+      final day = ((params['dayOfMonth'] as num?)?.toInt() ?? 1).clamp(1, 31);
+      final rawLabel = (params['label'] ?? '').toString().trim();
+      final label = rawLabel.isNotEmpty ? rawLabel : rule.name;
+      final advance = ((params['advanceDays'] as num?)?.toInt() ?? 0).clamp(
+        0,
+        30,
+      );
+      final window = advance > 0 ? advance : 5;
+      final shortMonth = params['shortMonthLastDay'] == true;
+      final due = nextMonthlyDueDate(today, day, shortMonthLastDay: shortMonth);
+      if (due == null) continue;
+      final daysUntil = DateTime.utc(
+        due.year,
+        due.month,
+        due.day,
+      ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+      if (daysUntil < 0 || daysUntil > window) continue;
+      final isRepay = _isRepaymentLabel(label);
+      if (isRepay) coveredDays.add(day);
+      upcoming.add((
+        daysUntil: daysUntil,
+        text: daysUntil == 0
+            ? '今天是「$label」日（${due.month}月${due.day}日）'
+            : '「$label」还有 $daysUntil 天到期（${due.month}月${due.day}日）',
+        cta: isRepay ? '去还款' : '去查看',
+        warn: daysUntil <= 2,
+        onTap: isRepay
+            ? () => showQuickRecordSheet(context, ref)
+            : () => context.push('/alerts'),
+      ));
+    }
+
+    for (final h in holdings) {
+      if (h.archived || h.quantity <= 0) continue;
+      if (AssetType.fromStorage(h.assetType) != AssetType.liability) continue;
+      final day = parseRepaymentDay(h.note) ?? parseRepaymentDay(h.name);
+      if (day == null || coveredDays.contains(day)) continue;
+      final due = nextMonthlyDueDate(today, day);
+      if (due == null) continue;
+      final daysUntil = DateTime.utc(
+        due.year,
+        due.month,
+        due.day,
+      ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+      if (daysUntil < 0 || daysUntil > 5) continue;
+      final amtText = hidden
+          ? Formats.masked()
+          : Formats.amountCompact(h.quantity);
+      upcoming.add((
+        daysUntil: daysUntil,
+        text: daysUntil == 0
+            ? '今天「${h.name}」还款日 · 待还 $amtText'
+            : '「${h.name}」还有 $daysUntil 天还款（${due.month}月${due.day}日 · $amtText）',
+        cta: '去还款',
+        warn: daysUntil <= 2,
+        onTap: () => showAccountTransactionDialog(context, ref, h.accountId),
+      ));
+    }
+
+    upcoming.sort((a, b) => a.daysUntil.compareTo(b.daysUntil));
+    for (final u in upcoming) {
+      todos.add((text: u.text, cta: u.cta, warn: u.warn, onTap: u.onTap));
+    }
+
+    // 2. Balance calibration cadence reminder.
     final hasCalibratable = holdings.any((h) {
       if (h.archived) return false;
       final t = AssetType.fromStorage(h.assetType);
@@ -642,13 +792,11 @@ class _PortfolioTodoCard extends ConsumerWidget {
         );
     final daysSinceCalibration = lastCalibration == null
         ? null
-        : DateTime.now().difference(lastCalibration).inDays;
+        : now.difference(lastCalibration).inDays;
     final needsCalibration =
         hasCalibratable &&
         (daysSinceCalibration == null || daysSinceCalibration >= 7);
 
-    final todos =
-        <({String text, String cta, bool warn, VoidCallback onTap})>[];
     if (needsCalibration) {
       todos.add((
         text: daysSinceCalibration == null
@@ -660,23 +808,25 @@ class _PortfolioTodoCard extends ConsumerWidget {
       ));
     }
 
-    if (summary.totalAssets > 0 && plan.isNotEmpty) {
-      for (final b in summary.categoryBreakdown) {
-        final target = plan[b.category] ?? 0;
-        if (target <= 0) continue;
-        final pp = ((b.marketValue / summary.totalAssets - target) * 100)
-            .round();
-        if (pp.abs() >= 5) {
-          todos.add((
-            text:
-                '${b.category.label}占比偏离目标 ${pp > 0 ? '+' : ''}$pp pp',
-            cta: '看健康度',
-            warn: false,
-            onTap: () => context.push('/review?tab=1'),
-          ));
-          break;
-        }
-      }
+    // 3. Target allocation drift (shared 0–100 unit formula; opens editor directly).
+    final worstDev = maxAllocationDeviation(
+      categoryValues: {
+        for (final b in summary.categoryBreakdown) b.category: b.marketValue,
+      },
+      totalAssets: summary.totalAssets,
+      plan: plan,
+    );
+    if (worstDev != null && worstDev.devPp.abs() >= 5) {
+      todos.add((
+        text:
+            '${worstDev.category.label}占比偏离目标 ${worstDev.devPp > 0 ? '+' : ''}${worstDev.devPp} pp',
+        cta: '调整目标',
+        warn: false,
+        onTap: () => showDialog<void>(
+          context: context,
+          builder: (_) => TargetAllocationDialog(summary: summary),
+        ),
+      ));
     }
 
     if (todos.isEmpty) {
@@ -687,7 +837,7 @@ class _PortfolioTodoCard extends ConsumerWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '账本状态良好，暂无待处理对账或偏离提醒',
+                '账本状态良好，暂无待处理事项',
                 style: palette.label(size: 12, color: palette.text2),
               ),
             ),
@@ -696,6 +846,10 @@ class _PortfolioTodoCard extends ConsumerWidget {
                 onPressed: () => showBalanceCalibrationSheet(context),
                 child: const Text('余额校准'),
               ),
+            TextButton(
+              onPressed: () => context.push('/alerts'),
+              child: const Text('提醒'),
+            ),
           ],
         ),
       );
@@ -708,9 +862,16 @@ class _PortfolioTodoCard extends ConsumerWidget {
           Row(
             children: [
               Expanded(child: SectionHeader(label: '待办事项 (${todos.length})')),
-              Text(
-                '自动检测',
-                style: palette.label(size: 10, color: palette.text3),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: () => context.push('/alerts'),
+                child: Text(
+                  '管理提醒 ›',
+                  style: palette.label(size: 11, color: palette.text3),
+                ),
               ),
             ],
           ),

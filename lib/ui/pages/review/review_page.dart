@@ -17,6 +17,7 @@ import '../../tokens.dart';
 import '../portfolio/portfolio_analysis_page.dart';
 import '../portfolio/portfolio_page.dart' show summaryProvider;
 import '../portfolio/portfolio_widgets.dart' show NetWorthChart;
+import '../portfolio/target_allocation_dialog.dart';
 import '../stats/risk_metrics_card.dart';
 
 /// Unified Review hub ("复盘") combining:
@@ -349,21 +350,19 @@ class _HealthTab extends ConsumerWidget {
       }
     }
 
-    // 2. Max target allocation deviation
-    var maxDevPp = 0;
-    String maxDevCat = '未设目标';
-    if (summary != null && totalAssets > 0 && plan.isNotEmpty) {
-      for (final b in summary.categoryBreakdown) {
-        final actual = b.marketValue / totalAssets;
-        final target = plan[b.category] ?? 0;
-        if (target <= 0) continue;
-        final pp = ((actual - target) * 100).round();
-        if (pp.abs() >= maxDevPp.abs()) {
-          maxDevPp = pp;
-          maxDevCat = b.category.label;
-        }
-      }
-    }
+    // 2. Max target allocation deviation (shared 0–100 unit formula).
+    final worstDev = summary == null
+        ? null
+        : maxAllocationDeviation(
+            categoryValues: {
+              for (final b in summary.categoryBreakdown)
+                b.category: b.marketValue,
+            },
+            totalAssets: totalAssets,
+            plan: plan,
+          );
+    final maxDevPp = worstDev?.devPp ?? 0;
+    final maxDevCat = worstDev?.category.label ?? '未设目标';
 
     // 3. Debt ratio
     final debtRatio = totalAssets > 0 ? totalDebt / totalAssets : 0.0;
@@ -425,13 +424,23 @@ class _HealthTab extends ConsumerWidget {
                 warn: topPct > 0.25,
               ),
               const SizedBox(height: T.s3),
-              _HealthItem(
-                title: '目标配比最大偏离（$maxDevCat）',
-                trailing: plan.isEmpty
-                    ? '未设置目标'
-                    : '${maxDevPp >= 0 ? '+' : ''}$maxDevPp pp',
-                ratio: (maxDevPp.abs() / 15.0).clamp(0.0, 1.0),
-                warn: maxDevPp.abs() >= 5,
+              InkWell(
+                borderRadius: BorderRadius.circular(T.rInput),
+                onTap: summary == null
+                    ? null
+                    : () => showDialog<void>(
+                        context: context,
+                        builder: (_) =>
+                            TargetAllocationDialog(summary: summary),
+                      ),
+                child: _HealthItem(
+                  title: '目标配比最大偏离（$maxDevCat）',
+                  trailing: worstDev == null
+                      ? '未设置目标 · 去设置 ›'
+                      : '${maxDevPp >= 0 ? '+' : ''}$maxDevPp pp · 调整 ›',
+                  ratio: (maxDevPp.abs() / 15.0).clamp(0.0, 1.0),
+                  warn: maxDevPp.abs() >= 5,
+                ),
               ),
               const SizedBox(height: T.s3),
               _HealthItem(

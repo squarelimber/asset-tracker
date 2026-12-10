@@ -164,3 +164,36 @@ Future<void> saveExactTargetAllocation(
     }),
   );
 }
+
+/// Finds the category with the largest percentage-point deviation from [plan].
+///
+/// [plan] values are stored in 0–100 percentage units (e.g. `40.0` = 40%), so
+/// actual weights (`value / totalAssets * 100`) are compared in the same units.
+/// Returns `null` when [totalAssets] <= 0 or no non-zero target is configured.
+({AssetCategory category, int devPp, double actualPct, double targetPct})?
+maxAllocationDeviation({
+  required Map<AssetCategory, double> categoryValues,
+  required double totalAssets,
+  required Map<AssetCategory, double> plan,
+}) {
+  if (totalAssets <= 0) return null;
+  if (!plan.values.any((v) => v > 0)) return null;
+  final categories = <AssetCategory>{...categoryValues.keys, ...plan.keys};
+  ({AssetCategory category, int devPp, double actualPct, double targetPct})?
+  worst;
+  for (final cat in categories) {
+    final actualPct = ((categoryValues[cat] ?? 0) / totalAssets) * 100;
+    final targetPct = plan[cat] ?? 0;
+    if (actualPct <= 0 && targetPct <= 0) continue;
+    final devPp = (actualPct - targetPct).round();
+    if (worst == null || devPp.abs() > worst.devPp.abs()) {
+      worst = (
+        category: cat,
+        devPp: devPp,
+        actualPct: actualPct,
+        targetPct: targetPct,
+      );
+    }
+  }
+  return worst;
+}
