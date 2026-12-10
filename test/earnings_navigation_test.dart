@@ -107,7 +107,7 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(find.text('今日快照收益'));
+        await tester.tap(find.text('今日收益'));
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }

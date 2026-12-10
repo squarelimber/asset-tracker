@@ -295,7 +295,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('新增持仓'));
+      await tester.tap(find.text('新增第一笔持仓'));
       await tester.pumpAndSettle();
 
       // Pick the 商品 exposure first...

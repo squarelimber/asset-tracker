@@ -189,23 +189,39 @@ class _RotatingSpotlightCardState extends ConsumerState<RotatingSpotlightCard> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             for (var i = 0; i < items.length; i++)
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => _selectIndex(i),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 2.5,
-                                    vertical: 8,
-                                  ),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 180),
-                                    width: i == activeIdx ? 10 : 4,
-                                    height: 4,
-                                    decoration: BoxDecoration(
-                                      color: i == activeIdx
-                                          ? items[activeIdx].tagColor
-                                          : palette.border,
-                                      borderRadius: BorderRadius.circular(2),
+                              Tooltip(
+                                message: i == (activeIdx + 1) % items.length
+                                    ? '下一项'
+                                    : items[i].tag,
+                                child: Semantics(
+                                  button: true,
+                                  selected: i == activeIdx,
+                                  label: i == (activeIdx + 1) % items.length
+                                      ? '下一项'
+                                      : items[i].tag,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => _selectIndex(i),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 2.5,
+                                        vertical: 8,
+                                      ),
+                                      child: AnimatedContainer(
+                                        duration: const Duration(
+                                          milliseconds: 180,
+                                        ),
+                                        width: i == activeIdx ? 10 : 4,
+                                        height: 4,
+                                        decoration: BoxDecoration(
+                                          color: i == activeIdx
+                                              ? items[activeIdx].tagColor
+                                              : palette.border,
+                                          borderRadius: BorderRadius.circular(
+                                            2,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),

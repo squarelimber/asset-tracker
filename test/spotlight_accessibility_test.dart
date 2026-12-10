@@ -21,6 +21,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             spotlightHoldMsProvider.overrideWith((ref) => Stream.value(2300)),
+            holdingsProvider.overrideWith((ref) => Stream.value(const [])),
+            cnyRatesProvider.overrideWith((ref) async => const {}),
+            dailyEarningsProvider.overrideWith((ref) async => const []),
             productEarningsProvider.overrideWith((ref, year) async => const []),
             earningsBreakdownProvider.overrideWith((ref, day) async {
               return const EarningsBreakdown(
