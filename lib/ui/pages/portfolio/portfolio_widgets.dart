@@ -85,242 +85,279 @@ class AllocationCard extends ConsumerWidget {
     }
 
     final hasPlan = catEntries.any((e) => (plan[e.cat] ?? 0) > 0);
-    final narrow = MediaQuery.sizeOf(context).width < 400;
     // 紧凑金额（表格列内使用，宽列时可读性优先）。
     String amountCompact(double v) =>
         hidden ? Formats.masked() : Formats.amountCompact(v);
-    // 表格列宽：0=类别（贴内容，不让它吃掉剩余宽度造成松散），
-    // 1=实际%，2=金额/目标，3=目标/偏离。窄屏把「金额」并入实际列
-    // 下方小字，只保留 4 列。整表右对齐，与环形图形成「左图右数」。
-    final colWidths = <int, TableColumnWidth>{
-      0: const IntrinsicColumnWidth(),
-      1: narrow ? const FixedColumnWidth(46) : const FixedColumnWidth(38),
-      2: narrow ? const FixedColumnWidth(32) : const FixedColumnWidth(64),
-      3: narrow ? const FixedColumnWidth(42) : const FixedColumnWidth(32),
-      if (!narrow) 4: const FixedColumnWidth(42),
-    };
 
     return TerminalCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // React to actual card inner width rather than screen width so split
+          // panes, tablets, and 4-char labels like 银行理财 never overflow.
+          final narrow = constraints.maxWidth < 390;
+          final donutSize = narrow ? 108.0 : 140.0;
+          final colWidths = <int, TableColumnWidth>{
+            0: const IntrinsicColumnWidth(),
+            1: narrow ? const FixedColumnWidth(46) : const FixedColumnWidth(40),
+            2: narrow ? const FixedColumnWidth(34) : const FixedColumnWidth(64),
+            3: narrow ? const FixedColumnWidth(44) : const FixedColumnWidth(34),
+            if (!narrow) 4: const FixedColumnWidth(44),
+          };
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Expanded(child: SectionHeader(label: '资产配置')),
-              TextButton(
-                onPressed: () => context.push('/category-earnings'),
-                child: const Text('查看收益'),
-              ),
-              TextButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => TargetAllocationDialog(summary: summary),
-                ),
-                child: const Text('调整目标'),
-              ),
-            ],
-          ),
-          const SizedBox(height: T.s2),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              // 左：环形图（中心显示总资产）。窄屏缩一号避免挤压表格；
-              // 与右侧表格垂直居中对齐。
-              SizedBox(
-                width: narrow ? 116 : 148,
-                height: narrow ? 116 : 148,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    PieChart(
-                      PieChartData(
-                        sectionsSpace: 2,
-                        centerSpaceRadius: 44,
-                        startDegreeOffset: -90,
-                        sections: [
-                          for (final e in catEntries)
-                            PieChartSectionData(
-                              value: e.value,
-                              color: e.cat.color,
-                              radius: 14,
-                              showTitle: false,
-                            ),
-                        ],
-                      ),
+              Row(
+                children: [
+                  const Expanded(child: SectionHeader(label: '资产配置')),
+                  TextButton(
+                    onPressed: () => context.push('/category-earnings'),
+                    child: const Text('查看收益'),
+                  ),
+                  TextButton(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => TargetAllocationDialog(summary: summary),
                     ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
+                    child: const Text('调整目标'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: T.s2),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: donutSize,
+                    height: donutSize,
+                    child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        Text('资产类别', style: context.palette.label(color: context.palette.text3)),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${catEntries.length} 类',
-                          style: context.palette.mono(
-                            size: narrow ? 13 : 15,
-                            weight: FontWeight.w700,
-                            color: context.palette.text1,
+                        PieChart(
+                          PieChartData(
+                            sectionsSpace: 2,
+                            centerSpaceRadius: narrow ? 36 : 44,
+                            startDegreeOffset: -90,
+                            sections: [
+                              for (final e in catEntries)
+                                PieChartSectionData(
+                                  value: e.value,
+                                  color: e.cat.color,
+                                  radius: narrow ? 13 : 14,
+                                  showTitle: false,
+                                ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: T.s2),
-              // 右：Table 布局（表头与数据行列宽固定对齐，不错位）。
-              // 整表贴右缘：类别列贴内容宽度，数字列与表头严格成列。
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Table(
-                    defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-                    columnWidths: colWidths,
-                    children: [
-                      // 表头（第一列留空对齐类别）。
-                      TableRow(
-                        children: [
-                          const Text(''),
-                          Text(
-                            '实际',
-                            textAlign: TextAlign.end,
-                            style: context.palette.label(color: context.palette.text3),
-                          ),
-                          if (!narrow)
-                            Text(
-                              '金额',
-                              textAlign: TextAlign.end,
-                              style: context.palette.label(color: context.palette.text3),
-                            ),
-                          Text(
-                            '目标',
-                            textAlign: TextAlign.end,
-                            style: context.palette.label(color: context.palette.text3),
-                          ),
-                          Text(
-                            '偏离',
-                            textAlign: TextAlign.end,
-                            style: context.palette.label(color: context.palette.text3),
-                          ),
-                        ],
-                      ),
-                      for (final e in catEntries)
-                        TableRow(
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            // 类别（色点 + 名称）。
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: BoxDecoration(
-                                      color: e.cat.color,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    e.cat.label,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: context.palette.text1,
-                                    ),
-                                  ),
-                                ],
+                            Text(
+                              '资产类别',
+                              style: context.palette.label(
+                                size: 11,
+                                color: context.palette.text3,
                               ),
                             ),
-                            // 实际列：% 上、金额折行下（窄屏）；宽屏换紧凑金额。
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: narrow
-                                  ? Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.end,
-                                      children: [
-                                        Text(
-                                          total == 0
-                                              ? '--'
-                                              : Formats.pct0(e.value / total),
-                                          style: context.palette.mono(
-                                            size: 12,
-                                            color: context.palette.text2,
-                                          ),
-                                        ),
-                                        // 隐藏金额时显示掩码占位，保留
-                                        // 行高与对齐（不留空变形）。
-                                        Text(
-                                          amountCompact(e.value),
-                                          style: context.palette.mono(
-                                            size: 9,
-                                            color: context.palette.text3,
-                                          ),
-                                        ),
-                                      ],
-                                    )
-                                  : Text(
-                                      total == 0
-                                          ? '--'
-                                          : Formats.pct0(e.value / total),
-                                      textAlign: TextAlign.end,
-                                      style: context.palette.mono(size: 12, color: context.palette.text2),
-                                    ),
-                            ),
-                            if (!narrow)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 4,
-                                ),
-                                child: Text(
-                                  amountCompact(e.value),
-                                  textAlign: TextAlign.end,
-                                  style: context.palette.mono(size: 11, color: context.palette.text3),
-                                ),
-                              ),
-                            // 目标%：计划启用后每类都显示 —— 计划里没写的类按 0% 处理
-                            //（「不该持有」也是明确目标，超配照常提醒）。
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Text(
-                                hasPlan
-                                    ? Formats.pct0((plan[e.cat] ?? 0) / 100)
-                                    : '--',
-                                textAlign: TextAlign.end,
-                                style: context.palette.mono(size: 12, color: context.palette.text2),
-                              ),
-                            ),
-                            // 偏离 pp：超配红 / 低配绿 / 无计划灰。
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Text(
-                                hasPlan && total > 0
-                                    ? pp(
-                                        e.value / total -
-                                            (plan[e.cat] ?? 0) / 100,
-                                      )
-                                    : '',
-                                textAlign: TextAlign.end,
-                                style: context.palette.mono(
-                                  size: 11,
-                                  weight: FontWeight.w600,
-                                  color: _devColor(
-                                    context.palette,
-                                    e.value / total - (plan[e.cat] ?? 0) / 100,
-                                  ),
-                                ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${catEntries.length} 类',
+                              style: context.palette.mono(
+                                size: narrow ? 13 : 15,
+                                weight: FontWeight.w700,
+                                color: context.palette.text1,
                               ),
                             ),
                           ],
                         ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: T.s2),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Table(
+                          defaultVerticalAlignment:
+                              TableCellVerticalAlignment.middle,
+                          columnWidths: colWidths,
+                          children: [
+                            TableRow(
+                              children: [
+                                const Text(''),
+                                Text(
+                                  '实际',
+                                  textAlign: TextAlign.end,
+                                  style: context.palette.label(
+                                    size: 11,
+                                    color: context.palette.text3,
+                                  ),
+                                ),
+                                if (!narrow)
+                                  Text(
+                                    '金额',
+                                    textAlign: TextAlign.end,
+                                    style: context.palette.label(
+                                      size: 11,
+                                      color: context.palette.text3,
+                                    ),
+                                  ),
+                                Text(
+                                  '目标',
+                                  textAlign: TextAlign.end,
+                                  style: context.palette.label(
+                                    size: 11,
+                                    color: context.palette.text3,
+                                  ),
+                                ),
+                                Text(
+                                  '偏离',
+                                  textAlign: TextAlign.end,
+                                  style: context.palette.label(
+                                    size: 11,
+                                    color: context.palette.text3,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            for (final e in catEntries)
+                              TableRow(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: BoxDecoration(
+                                            color: e.cat.color,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          e.cat.label,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: context.palette.text1,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: narrow
+                                        ? Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.end,
+                                            children: [
+                                              Text(
+                                                total == 0
+                                                    ? '--'
+                                                    : Formats.pct0(
+                                                        e.value / total,
+                                                      ),
+                                                style: context.palette.mono(
+                                                  size: 12,
+                                                  color: context.palette.text2,
+                                                ),
+                                              ),
+                                              Text(
+                                                amountCompact(e.value),
+                                                style: context.palette.mono(
+                                                  size: 11,
+                                                  color: context.palette.text3,
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Text(
+                                            total == 0
+                                                ? '--'
+                                                : Formats.pct0(e.value / total),
+                                            textAlign: TextAlign.end,
+                                            style: context.palette.mono(
+                                              size: 12,
+                                              color: context.palette.text2,
+                                            ),
+                                          ),
+                                  ),
+                                  if (!narrow)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        amountCompact(e.value),
+                                        textAlign: TextAlign.end,
+                                        style: context.palette.mono(
+                                          size: 11,
+                                          color: context.palette.text3,
+                                        ),
+                                      ),
+                                    ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      hasPlan
+                                          ? Formats.pct0(
+                                              (plan[e.cat] ?? 0) / 100,
+                                            )
+                                          : '--',
+                                      textAlign: TextAlign.end,
+                                      style: context.palette.mono(
+                                        size: 12,
+                                        color: context.palette.text2,
+                                      ),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      hasPlan && total > 0
+                                          ? pp(
+                                              e.value / total -
+                                                  (plan[e.cat] ?? 0) / 100,
+                                            )
+                                          : '',
+                                      textAlign: TextAlign.end,
+                                      style: context.palette.mono(
+                                        size: 11,
+                                        weight: FontWeight.w600,
+                                        color: _devColor(
+                                          context.palette,
+                                          e.value / total -
+                                              (plan[e.cat] ?? 0) / 100,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }

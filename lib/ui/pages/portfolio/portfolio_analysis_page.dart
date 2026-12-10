@@ -13,7 +13,9 @@ import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../domain/portfolio_analysis.dart';
 import '../../../domain/investment_report.dart';
+import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
+import '../../tokens.dart';
 import '../../../services/portfolio_analysis_service.dart';
 import '../../../services/file_export.dart';
 import '../../components/secondary_page_back_button.dart';
@@ -225,8 +227,8 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
   }
 
   Widget _section(String title) => Padding(
-    padding: const EdgeInsets.only(top: 20, bottom: 8),
-    child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+    padding: const EdgeInsets.only(top: T.s3, bottom: T.s1),
+    child: SectionHeader(label: title),
   );
 
   List<Widget> _report(AnalysisReport report, AnalysisSnapshot? current) {
@@ -273,183 +275,272 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     ];
   }
 
-  Widget _choice<T>(
+  Widget _choice<V>(
     String label,
-    T value,
-    List<(T, String)> values,
-    ValueChanged<T> changed,
-  ) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: DropdownButtonFormField<T>(
+    V value,
+    List<(V, String)> values,
+    ValueChanged<V> changed,
+  ) {
+    final palette = context.palette;
+    return DropdownButtonFormField<V>(
       key: ValueKey('$label:$value'),
       initialValue: value,
       isExpanded: true,
-      decoration: InputDecoration(labelText: label),
+      style: TextStyle(fontSize: 13, color: palette.text1),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: palette.label(size: 11, color: palette.text3),
+        floatingLabelStyle: palette.label(size: 11, color: palette.text2),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      ),
       items: [
         for (final v in values)
-          DropdownMenuItem(value: v.$1, child: Text(v.$2)),
+          DropdownMenuItem(
+            value: v.$1,
+            child: Text(
+              v.$2,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: palette.text1),
+            ),
+          ),
       ],
       onChanged: _busy
           ? null
           : (next) {
               if (next != null) changed(next);
             },
-    ),
-  );
+    );
+  }
 
   Widget _form(AnalysisSnapshot? snapshot) {
+    final palette = context.palette;
     final accounts = ref.watch(accountsProvider).valueOrNull ?? [];
     final validAccount =
         _query.account == null || accounts.any((a) => a.id == _query.account);
     final plan = snapshot == null ? '' : _targetPlan(snapshot);
     final useTargets =
         snapshot != null && !snapshot.missingFx && _confirmedPlan == plan;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _section('生成报告'),
-        _choice<int>(
-          '分析范围',
-          validAccount ? (_query.account ?? -1) : -2,
-          [
-            (-1, '整个组合'),
-            if (!validAccount) (-2, '原账户已删除，请重新选择'),
-            for (final a in accounts) (a.id, a.name),
-          ],
-          (v) => _change((
-            account: v == -1 ? null : v,
-            months: _query.months,
-            purpose: _query.purpose,
-            years: _query.years,
-            cashNeed: _query.cashNeed,
-            loss: _query.loss,
-          )),
-        ),
-        _choice<int>(
-          '分析周期',
-          _query.months,
-          [(1, '近一个月'), (3, '近三个月'), (12, '近一年')],
-          (v) => _change((
-            account: _query.account,
-            months: v,
-            purpose: _query.purpose,
-            years: _query.years,
-            cashNeed: _query.cashNeed,
-            loss: _query.loss,
-          )),
-        ),
-        _choice<String>(
-          '资金用途',
-          _query.purpose,
-          [('growth', '长期增值'), ('income', '稳健收益'), ('reserve', '备用资金')],
-          (v) => _change((
-            account: _query.account,
-            months: _query.months,
-            purpose: v,
-            years: _query.years,
-            cashNeed: _query.cashNeed,
-            loss: _query.loss,
-          )),
-        ),
-        _choice<int>(
-          '计划持有时间',
-          _query.years,
-          [(1, '一年'), (3, '三年'), (5, '五年'), (10, '十年及以上')],
-          (v) => _change((
-            account: _query.account,
-            months: _query.months,
-            purpose: _query.purpose,
-            years: v,
-            cashNeed: _query.cashNeed,
-            loss: _query.loss,
-          )),
-        ),
-        _choice<int>(
-          '近期用钱需求占所选资产',
-          _query.cashNeed,
-          [
-            (0, '暂无明确需求'),
-            (10, '约 10%'),
-            (20, '约 20%'),
-            (30, '约 30%'),
-            (50, '约 50%'),
-          ],
-          (v) => _change((
-            account: _query.account,
-            months: _query.months,
-            purpose: _query.purpose,
-            years: _query.years,
-            cashNeed: v,
-            loss: _query.loss,
-          )),
-        ),
-        _choice<int>(
-          '可接受的阶段亏损',
-          _query.loss,
-          [
-            (5, '约 5%'),
-            (10, '约 10%'),
-            (20, '约 20%'),
-            (30, '约 30%'),
-            (50, '约 50%'),
-          ],
-          (v) => _change((
-            account: _query.account,
-            months: _query.months,
-            purpose: _query.purpose,
-            years: _query.years,
-            cashNeed: _query.cashNeed,
-            loss: v,
-          )),
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _goalsConfirmed,
-          title: const Text('已确认以上资金需求和风险偏好'),
-          onChanged: _busy
-              ? null
-              : (v) => setState(() => _goalsConfirmed = v == true),
-        ),
-        if (snapshot != null) ...[
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: useTargets,
-            title: const Text('本次采用以下目标配置'),
-            subtitle: Text(
-              [
-                for (final r in snapshot.rows)
-                  if (r['target'] != 0)
-                    '${AssetCategory.fromStorageOrNull(r['id'])!.label} ${Formats.smartNum((r['target'] as num).toDouble())}%',
-              ].join(' · '),
-            ),
-            onChanged: _busy || snapshot.missingFx
-                ? null
-                : (v) =>
-                      setState(() => _confirmedPlan = v == true ? plan : null),
+
+    final fields = [
+      _choice<int>(
+        '分析范围',
+        validAccount ? (_query.account ?? -1) : -2,
+        [
+          (-1, '整个组合'),
+          if (!validAccount) (-2, '原账户已删除，请重新选择'),
+          for (final a in accounts) (a.id, a.name),
+        ],
+        (v) => _change((
+          account: v == -1 ? null : v,
+          months: _query.months,
+          purpose: _query.purpose,
+          years: _query.years,
+          cashNeed: _query.cashNeed,
+          loss: _query.loss,
+        )),
+      ),
+      _choice<int>(
+        '分析周期',
+        _query.months,
+        [(1, '近一个月'), (3, '近三个月'), (12, '近一年')],
+        (v) => _change((
+          account: _query.account,
+          months: v,
+          purpose: _query.purpose,
+          years: _query.years,
+          cashNeed: _query.cashNeed,
+          loss: _query.loss,
+        )),
+      ),
+      _choice<String>(
+        '资金用途',
+        _query.purpose,
+        [('growth', '长期增值'), ('income', '稳健收益'), ('reserve', '备用资金')],
+        (v) => _change((
+          account: _query.account,
+          months: _query.months,
+          purpose: v,
+          years: _query.years,
+          cashNeed: _query.cashNeed,
+          loss: _query.loss,
+        )),
+      ),
+      _choice<int>(
+        '计划持有时间',
+        _query.years,
+        [(1, '一年'), (3, '三年'), (5, '五年'), (10, '十年及以上')],
+        (v) => _change((
+          account: _query.account,
+          months: _query.months,
+          purpose: _query.purpose,
+          years: v,
+          cashNeed: _query.cashNeed,
+          loss: _query.loss,
+        )),
+      ),
+      _choice<int>(
+        '近期用钱需求占所选资产',
+        _query.cashNeed,
+        [
+          (0, '暂无明确需求'),
+          (10, '约 10%'),
+          (20, '约 20%'),
+          (30, '约 30%'),
+          (50, '约 50%'),
+        ],
+        (v) => _change((
+          account: _query.account,
+          months: _query.months,
+          purpose: _query.purpose,
+          years: _query.years,
+          cashNeed: v,
+          loss: _query.loss,
+        )),
+      ),
+      _choice<int>(
+        '可接受的阶段亏损',
+        _query.loss,
+        [
+          (5, '约 5%'),
+          (10, '约 10%'),
+          (20, '约 20%'),
+          (30, '约 30%'),
+          (50, '约 50%'),
+        ],
+        (v) => _change((
+          account: _query.account,
+          months: _query.months,
+          purpose: _query.purpose,
+          years: _query.years,
+          cashNeed: _query.cashNeed,
+          loss: v,
+        )),
+      ),
+    ];
+
+    return TerminalCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SectionHeader(label: '生成报告'),
+          const SizedBox(height: T.s1),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoCol = constraints.maxWidth >= 300;
+              if (!twoCol) {
+                return Column(
+                  children: [
+                    for (var i = 0; i < fields.length; i++) ...[
+                      if (i > 0) const SizedBox(height: T.s2),
+                      fields[i],
+                    ],
+                  ],
+                );
+              }
+              return Column(
+                children: [
+                  for (var i = 0; i < fields.length; i += 2) ...[
+                    if (i > 0) const SizedBox(height: T.s2),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: fields[i]),
+                        const SizedBox(width: T.s2),
+                        Expanded(
+                          child: i + 1 < fields.length
+                              ? fields[i + 1]
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
-          for (final w in snapshot.warnings) Text(w),
-          if (!snapshot.hasAssets) const Text('添加可估值的资产后即可生成报告。'),
+          const SizedBox(height: T.s2),
+          CheckboxListTile(
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _goalsConfirmed,
+            title: Text(
+              '已确认以上资金需求和风险偏好',
+              style: TextStyle(fontSize: 13, color: palette.text1),
+            ),
+            onChanged: _busy
+                ? null
+                : (v) => setState(() => _goalsConfirmed = v == true),
+          ),
+          if (snapshot != null) ...[
+            CheckboxListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: useTargets,
+              title: Text(
+                '本次采用以下目标配置',
+                style: TextStyle(fontSize: 13, color: palette.text1),
+              ),
+              subtitle: Text(
+                [
+                  for (final r in snapshot.rows)
+                    if (r['target'] != 0)
+                      '${AssetCategory.fromStorageOrNull(r['id'])!.label} ${Formats.smartNum((r['target'] as num).toDouble())}%',
+                ].join(' · '),
+                style: palette.label(size: 11, color: palette.text3),
+              ),
+              onChanged: _busy || snapshot.missingFx
+                  ? null
+                  : (v) => setState(
+                      () => _confirmedPlan = v == true ? plan : null,
+                    ),
+            ),
+            for (final w in snapshot.warnings)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  w,
+                  style: palette.label(size: 11, color: palette.warning),
+                ),
+              ),
+            if (!snapshot.hasAssets)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '添加可估值的资产后即可生成报告。',
+                  style: palette.label(size: 11, color: palette.text3),
+                ),
+              ),
+          ],
+          const SizedBox(height: T.s3),
+          FilledButton.icon(
+            onPressed:
+                _busy ||
+                    !_profileLoaded ||
+                    !_goalsConfirmed ||
+                    !validAccount ||
+                    snapshot == null ||
+                    !snapshot.hasAssets
+                ? null
+                : () => _generate(useTargets),
+            icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+            label: Text(_busy ? '正在生成…' : '生成投资报告'),
+          ),
+          if (_busy) ...[
+            const SizedBox(height: T.s2),
+            const LinearProgressIndicator(),
+            const SizedBox(height: 4),
+            Text(
+              _stage ?? '正在生成报告…',
+              style: palette.label(size: 11, color: palette.text3),
+            ),
+          ],
         ],
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed:
-              _busy ||
-                  !_profileLoaded ||
-                  !_goalsConfirmed ||
-                  !validAccount ||
-                  snapshot == null ||
-                  !snapshot.hasAssets
-              ? null
-              : () => _generate(useTargets),
-          icon: const Icon(Icons.auto_awesome_outlined),
-          label: Text(_busy ? '正在生成…' : '生成投资报告'),
-        ),
-        if (_busy) ...[
-          const SizedBox(height: 12),
-          const LinearProgressIndicator(),
-          Text(_stage ?? '正在生成报告…'),
-        ],
-      ],
+      ),
     );
   }
 
@@ -684,7 +775,11 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
                   Expanded(
                     child: Text(
                       'AI 投顾与多轮对话',
-                      style: Theme.of(context).textTheme.titleSmall,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: context.palette.text1,
+                      ),
                     ),
                   ),
                   if (chat != null || report != null)

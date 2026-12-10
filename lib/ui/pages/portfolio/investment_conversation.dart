@@ -15,6 +15,7 @@ import '../../../domain/portfolio_analysis.dart';
 import '../../../domain/investment_report.dart';
 import '../../../services/analysis_conversation_service.dart';
 import '../../../services/portfolio_analysis_service.dart';
+import '../../components/terminal_card.dart';
 import '../../tokens.dart';
 
 final conversationStreamProvider = Provider(
@@ -74,9 +75,11 @@ class InvestmentConversationState
     Map<String, String> refs = const {},
   }) {
     final palette = context.palette;
-    final body = Theme.of(
-      context,
-    ).textTheme.bodyLarge?.copyWith(color: palette.text1, height: 1.55);
+    final body = TextStyle(
+      fontSize: 13,
+      color: palette.text1,
+      height: 1.65,
+    );
     if (!user) {
       final formatted = text
           .replaceAllMapped(_sectionHeading, (m) => '## ${m[0]}')
@@ -93,11 +96,18 @@ class InvestmentConversationState
         imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
         styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
           p: body,
-          blockSpacing: 10,
-          h1: body?.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
-          h2: body?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
-          h3: body?.copyWith(fontSize: 16, fontWeight: FontWeight.w600),
-          a: TextStyle(color: palette.accent, fontSize: 12),
+          listBullet: body,
+          blockSpacing: 8,
+          h1: body.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
+          h2: body.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+          h3: body.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+          strong: body.copyWith(fontWeight: FontWeight.w600),
+          a: TextStyle(color: palette.accent, fontSize: 11),
+          blockquote: body.copyWith(color: palette.text2, fontSize: 12),
+          blockquoteDecoration: BoxDecoration(
+            color: palette.surface2,
+            border: Border(left: BorderSide(color: palette.accent, width: 2)),
+          ),
         ),
         onTapLink: (_, href, _) {
           if (href == null) return;
@@ -322,14 +332,38 @@ class InvestmentConversationState
       }
     });
     final session = _session ?? saved.valueOrNull;
+    final palette = context.palette;
     if (session == null) {
       if (saved.isLoading) {
         return const SliverToBoxAdapter(child: LinearProgressIndicator());
       }
-      return const SliverToBoxAdapter(
+      return SliverToBoxAdapter(
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Text('对话式投资分析。确认下方分析条件后，AI 会结合组合与资讯逐步生成回答，你可以继续追问。'),
+          padding: const EdgeInsets.only(bottom: T.s3),
+          child: TerminalCard(
+            margin: EdgeInsets.zero,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.auto_awesome_outlined,
+                  size: 18,
+                  color: palette.accent,
+                ),
+                const SizedBox(width: T.s2),
+                Expanded(
+                  child: Text(
+                    '对话式投资分析。确认下方分析条件后，AI 会结合组合与资讯逐步生成回答，你可以继续追问。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: palette.text2,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -351,26 +385,41 @@ class InvestmentConversationState
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
+          child: TerminalCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '组合快照 · ${Formats.dateTime(DateTime.parse(session.data['createdAt']).toLocal())}',
+                        style: palette.mono(size: 12, color: palette.text2),
+                      ),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _busy ? null : widget.onNew,
+                      child: const Text('重新分析'),
+                    ),
+                  ],
+                ),
+                Text(
+                  '追问沿用本次快照，重新分析可使用最新数据。',
+                  style: palette.label(size: 11, color: palette.text3),
+                ),
+                for (final warning in session.data['warnings'])
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      '组合快照 · ${Formats.dateTime(DateTime.parse(session.data['createdAt']).toLocal())}',
-                      style: Theme.of(context).textTheme.bodySmall,
+                      warning,
+                      style: palette.label(size: 11, color: palette.warning),
                     ),
                   ),
-                  TextButton(
-                    onPressed: _busy ? null : widget.onNew,
-                    child: const Text('重新分析'),
-                  ),
-                ],
-              ),
-              const Text('追问沿用本次快照，重新分析可使用最新数据。'),
-              for (final warning in session.data['warnings']) Text(warning),
-            ],
+              ],
+            ),
           ),
         ),
         SliverList.builder(
@@ -490,19 +539,21 @@ class InvestmentConversationState
                   minLines: 1,
                   maxLines: 4,
                   maxLength: 4000,
+                  style: TextStyle(fontSize: 13, color: palette.text1),
                   decoration: InputDecoration(
                     hintText: '继续追问',
+                    hintStyle: TextStyle(fontSize: 13, color: palette.text3),
                     counterText: '',
                     filled: true,
-                    fillColor: context.palette.surface,
-                    contentPadding: const EdgeInsets.fromLTRB(18, 15, 6, 15),
+                    fillColor: palette.surface,
+                    contentPadding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
                     enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(28),
-                      borderSide: BorderSide(color: context.palette.borderSoft),
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: palette.borderSoft),
                     ),
                     focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(28),
-                      borderSide: BorderSide(color: context.palette.accent),
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: palette.accent),
                     ),
                     suffixIcon: ValueListenableBuilder<TextEditingValue>(
                       valueListenable: _question,
@@ -514,7 +565,7 @@ class InvestmentConversationState
                         style: IconButton.styleFrom(
                           shape: const CircleBorder(),
                         ),
-                        icon: const Icon(Icons.arrow_upward_rounded),
+                        icon: const Icon(Icons.arrow_upward_rounded, size: 18),
                       ),
                     ),
                   ),
@@ -522,7 +573,7 @@ class InvestmentConversationState
                 const SizedBox(height: 6),
                 Text(
                   '追问会带入本次快照和近期对话。',
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: palette.label(size: 11, color: palette.text3),
                 ),
               ],
               SizedBox(key: _tail, height: 1),

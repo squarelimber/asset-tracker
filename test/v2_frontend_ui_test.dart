@@ -18,6 +18,7 @@ import 'package:asset_tracker/ui/pages/assets/balance_calibration_sheet.dart';
 import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/assets/quick_record_sheet.dart';
 import 'package:asset_tracker/ui/pages/markets/markets_page.dart';
+import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
 import 'package:asset_tracker/ui/pages/review/review_page.dart';
 import 'package:asset_tracker/ui/tokens.dart';
 
@@ -519,5 +520,66 @@ void main() {
 
     await db.close();
     await tester.pump();
+  });
+
+  testWidgets('AllocationCard never overflows at 360px, 415px, or 460px with 4-char categories', (
+    tester,
+  ) async {
+    for (final width in [360.0, 415.0, 460.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1.0;
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final dao = AssetDao(db);
+      final acc = await dao.createAccount(
+        AccountsCompanion.insert(name: '综合账户', type: 'general'),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '招银理财',
+          assetType: 'bank_wealth',
+          quantity: const Value(500000),
+          costPrice: const Value(1.0),
+          latestPrice: const Value(1.02),
+        ),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '黄金ETF',
+          assetType: 'etf',
+          categoryOverride: const Value('gold'),
+          quantity: const Value(10000),
+          costPrice: const Value(8.0),
+          latestPrice: const Value(8.8),
+        ),
+      );
+      await dao.setSetting(
+        'target_allocation_v1',
+        '{"bank_wealth":30,"gold":20,"equity":50}',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('alloc-$width'),
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            historySyncProvider.overrideWith((_) async => null),
+            cnyRatesProvider.overrideWith((_) async => const {'CNY': 1.0}),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: const PortfolioPage(),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull, reason: 'overflow at width $width');
+      await db.close();
+      await tester.pump();
+    }
+    tester.view.reset();
   });
 }
