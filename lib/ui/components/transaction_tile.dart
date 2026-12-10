@@ -77,85 +77,112 @@ class TransactionTile extends ConsumerWidget {
       );
     }
     return TerminalCard(
+      padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: 8),
       margin: EdgeInsets.zero,
-      child: ListTile(
-        dense: true,
-        onTap: () =>
-            showTransactionDetails(context, txn, onEditDate: onEditDate),
-        leading: Icon(
-          repaymentLabel != null ? Icons.payments_outlined : type.icon,
-          size: 20,
-          color: color,
-        ),
-        title: Text(
-          repaymentLabel ?? type.label,
-          style: context.palette.mono(size: 13, color: context.palette.text1),
-        ),
-        subtitle: Text(
-          subtitleParts.join(' · '),
-          style: context.palette.mono(size: 11, color: context.palette.text3),
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 110,
-              child: Text(
-                hide
-                    ? '****'
-                    : isSplit
-                    ? '×${Formats.smartNum(txn.amount)}'
-                    : '${repaymentLabel != null ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
-                textAlign: TextAlign.end,
-                style: context.palette.mono(size: 13, weight: FontWeight.w600, color: color),
-              ),
-            ),
-            Icon(Icons.chevron_right, size: 18, color: context.palette.text3),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.delete_outline, size: 18),
-              tooltip: '删除流水（自动回滚持仓）',
-              onPressed: () async {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (context) => AlertDialog(
-                    title: const Text('删除流水'),
-                    content: const Text('删除后持仓会自动回滚到该笔交易前的状态。'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('取消'),
-                      ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: context.palette.up),
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('删除'),
-                      ),
-                    ],
+      onTap: () =>
+          showTransactionDetails(context, txn, onEditDate: onEditDate),
+      child: Row(
+        children: [
+          Icon(
+            repaymentLabel != null ? Icons.payments_outlined : type.icon,
+            size: 17,
+            color: color,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  repaymentLabel ?? type.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.palette.mono(
+                    size: 12.5,
+                    weight: FontWeight.w600,
+                    color: context.palette.text1,
                   ),
-                );
-                if (ok != true || !context.mounted) return;
-                final messenger = ScaffoldMessenger.maybeOf(context);
-                final errorFill = context.palette.errorFill;
-                final txnService = ref.read(transactionServiceProvider);
-                final dao = ref.read(daoProvider);
-                final result = await txnService.remove(txn.id);
-                if (result.ok) {
-                  await dao.setSetting(historySyncDirtyKey, historyDirtySet);
-                }
-                if (messenger?.mounted != true) return;
-                messenger!.showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      result.ok ? '已删除并回滚' : (result.message ?? '删除失败'),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitleParts.join(' · '),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.palette.mono(
+                    size: 11,
+                    color: context.palette.text3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: T.s2),
+          Text(
+            hide
+                ? '****'
+                : isSplit
+                ? '×${Formats.smartNum(txn.amount)}'
+                : '${repaymentLabel != null ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
+            textAlign: TextAlign.end,
+            style: context.palette.mono(
+              size: 12.5,
+              weight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 26, height: 28),
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.delete_outline,
+              size: 16,
+              color: context.palette.text3,
+            ),
+            tooltip: '删除流水（自动回滚持仓）',
+            onPressed: () async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Text('删除流水'),
+                  content: const Text('删除后持仓会自动回滚到该笔交易前的状态。'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('取消'),
                     ),
-                    backgroundColor: result.ok ? null : errorFill,
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: context.palette.up,
+                      ),
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('删除'),
+                    ),
+                  ],
+                ),
+              );
+              if (ok != true || !context.mounted) return;
+              final messenger = ScaffoldMessenger.maybeOf(context);
+              final errorFill = context.palette.errorFill;
+              final txnService = ref.read(transactionServiceProvider);
+              final dao = ref.read(daoProvider);
+              final result = await txnService.remove(txn.id);
+              if (result.ok) {
+                await dao.setSetting(historySyncDirtyKey, historyDirtySet);
+              }
+              if (messenger?.mounted != true) return;
+              messenger!.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    result.ok ? '已删除并回滚' : (result.message ?? '删除失败'),
                   ),
-                );
-              },
-            ),
-          ],
-        ),
+                  backgroundColor: result.ok ? null : errorFill,
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }

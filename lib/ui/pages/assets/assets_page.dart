@@ -1141,18 +1141,22 @@ class _AccountManageCard extends ConsumerWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                     color: palette.text1,
                   ),
                 ),
               ),
-              Flexible(
+              const SizedBox(width: T.s2),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 200),
                 child: Text(
                   status ??
                       (hidden
                           ? '****'
                           : '${Formats.money(assets)} · ${list.length} 项'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: palette.mono(
                     size: 12,
                     weight: FontWeight.w600,
@@ -1161,21 +1165,25 @@ class _AccountManageCard extends ConsumerWidget {
                   textAlign: TextAlign.end,
                 ),
               ),
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: PopupMenuButton<String>(
+              const SizedBox(width: 2),
+              PopupMenuButton<String>(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 120),
+                style: IconButton.styleFrom(
                   padding: EdgeInsets.zero,
-                  iconSize: 18,
-                  onSelected: (v) {
-                    if (v == 'edit') onEdit();
-                    if (v == 'delete') onDelete();
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'edit', child: Text('编辑账户')),
-                    PopupMenuItem(value: 'delete', child: Text('删除账户')),
-                  ],
+                  minimumSize: const Size(24, 28),
+                  fixedSize: const Size(24, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
+                icon: Icon(Icons.more_vert, size: 17, color: palette.text3),
+                onSelected: (v) {
+                  if (v == 'edit') onEdit();
+                  if (v == 'delete') onDelete();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('编辑账户')),
+                  PopupMenuItem(value: 'delete', child: Text('删除账户')),
+                ],
               ),
             ],
           ),

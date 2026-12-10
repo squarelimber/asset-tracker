@@ -344,10 +344,9 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
               ),
               const SizedBox(height: T.s1),
             ],
-            SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
                 children: [
                   for (final opt in <(TransactionType?, String)>[
                     (null, '全部'),
@@ -355,41 +354,53 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                     for (final t in TransactionType.values) (t, t.label),
                   ])
                     Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(opt.$2),
-                        selected: _typeSelected(opt),
-                        onSelected: (_) => setState(() {
-                          _repaymentsOnly = opt.$2 == '还款';
-                          _typeFilter = opt.$1;
-                        }),
-                        showCheckmark: false,
-                        selectedColor: context.palette.surface2,
-                        backgroundColor: context.palette.surface,
-                        side: BorderSide(
-                          color: _typeSelected(opt)
-                              ? context.palette.accent
-                              : context.palette.border,
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Material(
+                        color: _typeSelected(opt)
+                            ? context.palette.accent.withValues(alpha: 0.14)
+                            : context.palette.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(T.rInput),
+                          side: BorderSide(
+                            color: _typeSelected(opt)
+                                ? context.palette.accent
+                                : context.palette.borderSoft,
+                          ),
                         ),
-                        labelStyle: TextStyle(
-                          fontSize: 12,
-                          color: _typeSelected(opt)
-                              ? context.palette.text1
-                              : context.palette.text2,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(T.rInput),
+                          onTap: () => setState(() {
+                            _repaymentsOnly = opt.$2 == '还款';
+                            _typeFilter = opt.$1;
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            child: Text(
+                              opt.$2,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: _typeSelected(opt)
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: _typeSelected(opt)
+                                    ? context.palette.accent
+                                    : context.palette.text2,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                 ],
               ),
             ),
-            const SizedBox(height: T.s3),
+            const SizedBox(height: T.s2),
             if (isPhone) ...[
               _searchField(),
-              const SizedBox(height: T.s3),
+              const SizedBox(height: T.s2),
             ],
                   Row(
                     children: [
@@ -404,7 +415,17 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                               key: ValueKey('account:$effectiveAccount'),
                               initialValue: effectiveAccount,
                               isExpanded: true,
-                              decoration: terminalDecoration('账户'),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: context.palette.text1,
+                              ),
+                              decoration: terminalDecoration('账户').copyWith(
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                              ),
                               items: [
                                 const DropdownMenuItem<int?>(
                                   value: null,
@@ -425,13 +446,23 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                           },
                         ),
                       ),
-                      const SizedBox(width: T.s3),
+                      const SizedBox(width: T.s2),
                       Flexible(
                         child: DropdownButtonFormField<String>(
                           key: ValueKey('date:$_datePreset'),
                           initialValue: _datePreset,
                           isExpanded: true,
-                          decoration: terminalDecoration('时间'),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: context.palette.text1,
+                          ),
+                          decoration: terminalDecoration('时间').copyWith(
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                          ),
                           items: const [
                             DropdownMenuItem(value: 'all', child: Text('全部')),
                             DropdownMenuItem(value: 'month', child: Text('本月')),
@@ -443,7 +474,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                         ),
                       ),
                       if (!isPhone) ...[
-                        const SizedBox(width: T.s3),
+                        const SizedBox(width: T.s2),
                         Expanded(flex: 2, child: _searchField()),
                       ],
                     ],
@@ -453,20 +484,23 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                       padding: const EdgeInsets.only(top: T.s2),
                       child: Text(
                         _relatedId == null ? '关联日期 $date' : '$date 的关联流水',
-                        style: context.palette.label(),
+                        style: context.palette.label(size: 11),
                       ),
                     ),
                   if (_hasFilters)
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
                         onPressed: _resetFilters,
-                        child: const Text('清除筛选'),
+                        child: const Text('清除筛选', style: TextStyle(fontSize: 12)),
                       ),
                     ),
-                  const SizedBox(height: T.s4),
+                  const SizedBox(height: T.s2),
                   _SummaryCard(stats: stats, count: filtered.length),
-                  const SizedBox(height: T.s4),
+                  const SizedBox(height: T.s2),
                   if (filtered.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(32),
@@ -563,14 +597,17 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   Widget _searchField() => TextField(
     controller: _keywordCtrl,
     onChanged: (_) => setState(() {}),
+    style: TextStyle(fontSize: 13, color: context.palette.text1),
     decoration: terminalDecoration('搜索产品、账户或备注').copyWith(
-      prefixIcon: const Icon(Icons.search, size: 18),
+      isDense: true,
+      prefixIcon: const Icon(Icons.search, size: 17),
+      prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
       suffixIcon: _keywordCtrl.text.isEmpty
           ? null
           : IconButton(
               tooltip: '清除搜索',
               onPressed: () => setState(_keywordCtrl.clear),
-              icon: const Icon(Icons.close, size: 18),
+              icon: const Icon(Icons.close, size: 17),
             ),
     ),
   );
@@ -586,15 +623,17 @@ class _SummaryCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hide = ref.watch(hideAmountsProvider);
     return TerminalCard(
+      padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: 10),
+      margin: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text('汇总（$count 笔）', style: context.palette.label()),
+              Text('汇总（$count 笔）', style: context.palette.label(size: 11)),
               const Spacer(),
-              Text('净现金流', style: context.palette.label()),
-              const SizedBox(width: 8),
+              Text('净现金流', style: context.palette.label(size: 11)),
+              const SizedBox(width: 6),
               Text(
                 hide
                     ? '****'
@@ -603,7 +642,7 @@ class _SummaryCard extends ConsumerWidget {
                     ? '--'
                     : '${stats.cashflow >= 0 ? '+' : ''}${Formats.money(stats.cashflow)}',
                 style: context.palette.mono(
-                  size: 13,
+                  size: 12.5,
                   weight: FontWeight.w700,
                   color: context.palette.changeColor(stats.cashflow),
                 ),
@@ -611,16 +650,19 @@ class _SummaryCard extends ConsumerWidget {
             ],
           ),
           if (stats.missingCurrencies.isNotEmpty) ...[
-            const SizedBox(height: T.s2),
+            const SizedBox(height: T.s1),
             Text(
               '缺少 ${(stats.missingCurrencies.toList()..sort()).join('、')} 汇率，相关流水暂未计入人民币汇总。',
-              style: context.palette.label(color: context.palette.warning),
+              style: context.palette.label(
+                size: 11,
+                color: context.palette.warning,
+              ),
             ),
           ],
-          const SizedBox(height: T.s3),
+          const SizedBox(height: T.s2),
           Wrap(
-            spacing: T.s4,
-            runSpacing: T.s2,
+            spacing: T.s3,
+            runSpacing: 4,
             children: [
               _StatItem(label: '买入', value: -stats.boughtTotal),
               _StatItem(label: '卖出', value: stats.soldTotal),
@@ -647,11 +689,11 @@ class _StatItem extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('$label ', style: context.palette.label()),
+        Text('$label ', style: context.palette.label(size: 11)),
         Text(
           hide ? '****' : '${value >= 0 ? '+' : ''}${Formats.money(value)}',
           style: context.palette.mono(
-            size: 12,
+            size: 11.5,
             weight: FontWeight.w600,
             color: context.palette.changeColor(value),
           ),
@@ -680,18 +722,22 @@ class _DayHeader extends ConsumerWidget {
     final isToday =
         day.year == now.year && day.month == now.month && day.day == now.day;
     return Padding(
-      padding: const EdgeInsets.only(top: T.s3, bottom: T.s2),
+      padding: const EdgeInsets.only(top: T.s2, bottom: T.s1),
       child: Row(
         children: [
           Text(
             '${Formats.date(day)}${isToday ? ' · 今天' : ''}',
-            style: context.palette.mono(size: 12, weight: FontWeight.w600, color: context.palette.text2),
+            style: context.palette.mono(
+              size: 11.5,
+              weight: FontWeight.w600,
+              color: context.palette.text2,
+            ),
           ),
           const Spacer(),
           Text(
             hide ? '当日 ****' : '$label $amount',
             style: context.palette.mono(
-              size: 12,
+              size: 11.5,
               weight: FontWeight.w600,
               color: context.palette.changeColor(net),
             ),
