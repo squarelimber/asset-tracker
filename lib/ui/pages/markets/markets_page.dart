@@ -313,6 +313,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
         ),
         body: isDesktop
             ? ResponsiveShell(
+                padding: const EdgeInsets.all(T.s5),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -361,6 +362,9 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                 ),
               )
             : ResponsiveShell(
+                padding: EdgeInsets.all(
+                  Responsive.isPhone(context) ? T.s3 : T.s5,
+                ),
                 child: RefreshIndicator(
                   onRefresh: _refresh,
                   child: _buildListColumn(

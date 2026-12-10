@@ -13,7 +13,7 @@ import 'package:asset_tracker/domain/holding_trade_cost.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/services/csv_export.dart';
 import 'package:asset_tracker/services/snapshot_service.dart';
-import 'package:asset_tracker/ui/pages/accounts/accounts_page.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_dialogs.dart';
 
 void main() {
@@ -184,7 +184,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.dark(),
-          home: const AccountsPage(),
+          home: const AssetsPage(initialTab: 1),
         ),
       ),
     );
@@ -193,7 +193,7 @@ void main() {
     expect(find.textContaining('待折算'), findsNothing);
 
     // Open add-account dialog and enter a 65-character name.
-    await tester.tap(find.text('添加账户'));
+    await tester.tap(find.text('新建账户'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, '账户名称'),

@@ -40,7 +40,7 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final pad = Responsive.isPhone(context) ? T.s3 : T.s4;
+    final pad = Responsive.isPhone(context) ? T.s3 : T.s5;
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
@@ -63,6 +63,7 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
         ],
       ),
       body: ResponsiveShell(
+        padding: EdgeInsets.zero,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

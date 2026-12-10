@@ -16,7 +16,6 @@ import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/services/market/global_quote_source.dart';
 import 'package:asset_tracker/ui/pages/accounts/account_detail_page.dart';
-import 'package:asset_tracker/ui/pages/accounts/accounts_page.dart';
 import 'package:asset_tracker/ui/pages/alerts/alerts_page.dart';
 import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:asset_tracker/ui/pages/calendar/earnings_calendar_page.dart';
@@ -282,7 +281,11 @@ void main() {
       _smokePage('PortfolioPage', () => const PortfolioPage(), size: size);
       _smokePage('AssetsPage', () => const AssetsPage(), size: size);
       _smokePage('ReviewPage', () => const ReviewPage(), size: size);
-      _smokePage('AccountsPage', () => const AccountsPage(), size: size);
+      _smokePage(
+        'AssetsPage(accounts)',
+        () => const AssetsPage(initialTab: 1),
+        size: size,
+      );
       _smokePage('StatsPage', () => const StatsPage(), size: size);
       _smokePage(
         'EarningsCalendarPage',

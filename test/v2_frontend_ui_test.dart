@@ -878,4 +878,91 @@ void main() {
     expect(ranked.first.interestFreeDays, 46);
     expect(ranked.last.interestFreeDays, 31);
   });
+
+  testWidgets('AssetsPage supports category filter, sorting, and clean native Account Manager', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    final dao = AssetDao(db);
+    final acc = await dao.createAccount(
+      AccountsCompanion.insert(name: '主账户', type: 'general'),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc,
+        name: '黄金ETF',
+        assetType: 'etf',
+        categoryOverride: const Value('gold'),
+        symbol: const Value('sh518880'),
+        quantity: const Value(100),
+        costPrice: const Value(5.0),
+        costRecorded: const Value(true),
+        latestPrice: const Value(8.0), // val 800, pnl +300 (+60%)
+      ),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc,
+        name: '红利ETF',
+        assetType: 'etf',
+        symbol: const Value('sh510880'),
+        quantity: const Value(1000),
+        costPrice: const Value(2.0),
+        costRecorded: const Value(true),
+        latestPrice: const Value(2.1), // val 2100, pnl +100 (+5%)
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          historySyncProvider.overrideWith((_) async => null),
+          cnyRatesProvider.overrideWith((_) async => const {'CNY': 1.0}),
+          hideAmountsProvider.overrideWith((_) => false),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const AssetsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Default sort by value descending: 红利ETF (2100) appears above 黄金ETF (800).
+    expect(
+      tester.getTopLeft(find.text('红利ETF')).dy,
+      lessThan(tester.getTopLeft(find.text('黄金ETF')).dy),
+    );
+
+    // Switch sort to 累计收益: 黄金ETF (+300) moves above 红利ETF (+100).
+    await tester.tap(find.text('累计收益'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('黄金ETF')).dy,
+      lessThan(tester.getTopLeft(find.text('红利ETF')).dy),
+    );
+
+    // Filter by 黄金 pill hides 红利ETF.
+    await tester.tap(find.text('黄金'));
+    await tester.pumpAndSettle();
+    expect(find.text('黄金ETF'), findsOneWidget);
+    expect(find.text('红利ETF'), findsNothing);
+
+    // Switch to 账户 tab: clean native Account Manager without redundant calibration/legacy buttons.
+    await tester.tap(find.text('账户'));
+    await tester.pumpAndSettle();
+    expect(find.text('主账户'), findsOneWidget);
+    expect(find.text('新建账户'), findsOneWidget);
+    expect(find.text('批量余额校准'), findsNothing);
+    expect(find.text('账户管理 / 新增账户'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await db.close();
+    await tester.pump();
+  });
 }

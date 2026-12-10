@@ -1,7 +1,7 @@
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/app/theme.dart';
 import 'package:asset_tracker/data/database.dart';
-import 'package:asset_tracker/ui/pages/accounts/accounts_page.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -89,7 +89,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(theme: AppTheme.dark(), home: const AccountsPage()),
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const AssetsPage(initialTab: 1),
+        ),
       ),
     );
     await tester.pump();

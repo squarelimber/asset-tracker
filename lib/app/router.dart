@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import '../core/enums.dart';
 import '../ui/pages/accounts/account_detail_page.dart';
-import '../ui/pages/accounts/accounts_page.dart';
 import '../ui/pages/alerts/alerts_page.dart';
 import '../ui/pages/assets/assets_page.dart';
 import '../ui/pages/calendar/earnings_calendar_page.dart';
@@ -81,7 +80,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/accounts',
-            builder: (context, state) => const AccountsPage(),
+            builder: (context, state) => const AssetsPage(initialTab: 1),
             routes: [
               GoRoute(
                 path: ':id',

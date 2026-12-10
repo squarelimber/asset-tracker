@@ -6,7 +6,7 @@ import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/domain/trade_stats.dart';
 import 'package:asset_tracker/services/market/global_quote_source.dart';
-import 'package:asset_tracker/ui/pages/accounts/accounts_page.dart';
+import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:asset_tracker/ui/pages/alerts/alerts_page.dart';
 import 'package:asset_tracker/ui/pages/markets/markets_page.dart';
 import 'package:asset_tracker/domain/daily_earnings.dart';
@@ -16,7 +16,6 @@ import 'package:asset_tracker/ui/pages/calendar/product_earnings_calendar_page.d
 import 'package:asset_tracker/ui/pages/settings/settings_page.dart';
 import 'package:asset_tracker/ui/pages/stats/stats_page.dart';
 import 'package:asset_tracker/ui/pages/transactions/transactions_page.dart';
-import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -229,9 +228,9 @@ void main() {
       accountsProvider.overrideWith((ref) => Stream.value([account])),
       holdingsProvider.overrideWith((ref) => Stream.value(<HoldingRow>[])),
     ];
-    await pumpPage(tester, const AccountsPage(), const Size(360, 640), overrides: overrides);
+    await pumpPage(tester, const AssetsPage(initialTab: 1), const Size(360, 640), overrides: overrides);
     expectNoOverflow(tester);
-    await pumpPage(tester, const AccountsPage(), const Size(1280, 800), overrides: overrides);
+    await pumpPage(tester, const AssetsPage(initialTab: 1), const Size(1280, 800), overrides: overrides);
     expectNoOverflow(tester);
   });
 

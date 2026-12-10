@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,24 +7,39 @@ import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
+import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/holding_category.dart';
 import '../../../domain/holding_cost.dart';
-import '../../../core/symbols.dart';
+import '../../components/form_fields.dart';
 import '../../components/overview_app_bar_actions.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
-import '../accounts/accounts_page.dart';
 import '../holdings/holding_dialogs.dart';
 import '../transactions/transactions_page.dart';
-import 'balance_calibration_sheet.dart';
 import 'instrument_detail_page.dart';
 
+enum _InstrumentSort {
+  value('市值'),
+  pnl('累计收益'),
+  returnPct('收益率'),
+  name('名称');
+
+  const _InstrumentSort(this.label);
+  final String label;
+}
+
+/// Sentinel filter key for liabilities alongside [AssetCategory] storage names.
+const _filterAll = '__all__';
+const _filterLiability = '__liability__';
+
 /// Unified Assets view combining:
-/// - Tab 0: Cross-account merged Instruments view (M3) with collapsible closed/archived rows
-/// - Tab 1: Accounts view with net worth breakdown & Solution A batch calibration
-/// - Tab 2: Embedded full Transactions ledger with filters, search, CSV export & undo
+/// - Tab 0: Cross-account merged Instruments view with search, category filter,
+///   multi-mode sorting, and collapsible closed/archived rows
+/// - Tab 1: Native Account Management (create/edit/delete accounts, net worth,
+///   liabilities, and per-account category allocation bar)
+/// - Tab 2: Embedded full Transactions ledger
 class AssetsPage extends ConsumerStatefulWidget {
   const AssetsPage({super.key, this.initialTab = 0, this.initialQuery});
 
@@ -37,6 +53,9 @@ class AssetsPage extends ConsumerStatefulWidget {
 class _AssetsPageState extends ConsumerState<AssetsPage> {
   late int _tab = widget.initialTab.clamp(0, 2);
   bool _showClosed = false;
+  _InstrumentSort _sortBy = _InstrumentSort.value;
+  bool _sortDesc = true;
+  String _categoryFilter = _filterAll;
   late final TextEditingController _searchCtrl = TextEditingController(
     text: widget.initialQuery ?? '',
   );
@@ -48,9 +67,19 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     super.dispose();
   }
 
+  void _toggleSort(_InstrumentSort target) {
+    setState(() {
+      if (_sortBy == target) {
+        _sortDesc = !_sortDesc;
+      } else {
+        _sortBy = target;
+        _sortDesc = target != _InstrumentSort.name;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final palette = context.palette;
     final hidden = ref.watch(hideAmountsProvider);
     final groups = ref.watch(instrumentGroupsProvider);
     final holdingsAsync = ref.watch(holdingsProvider);
@@ -62,6 +91,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     final accounts = accountsAsync.valueOrNull ?? const <AccountRow>[];
     final holdings = holdingsAsync.valueOrNull ?? const <HoldingRow>[];
     final accountMap = {for (final a in accounts) a.id: a};
+    final pad = Responsive.isPhone(context) ? T.s3 : T.s5;
 
     return Scaffold(
       appBar: AppBar(
@@ -70,36 +100,19 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
         actions: const [OverviewAppBarActions()],
       ),
       body: ResponsiveShell(
+        padding: EdgeInsets.zero,
         child: ListView(
-          padding: EdgeInsets.all(Responsive.isPhone(context) ? T.s3 : T.s4),
+          padding: EdgeInsets.all(pad),
           children: [
-            // Sub-view switcher: 标的 | 账户 | 流水
-            TerminalCard(
-              padding: const EdgeInsets.all(T.s3),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment<int>(value: 0, label: Text('标的')),
-                      ButtonSegment<int>(value: 1, label: Text('账户')),
-                      ButtonSegment<int>(value: 2, label: Text('流水')),
-                    ],
-                    selected: {_tab},
-                    onSelectionChanged: (s) => setState(() => _tab = s.first),
-                  ),
-                  const SizedBox(height: T.s2),
-                  Text(
-                    switch (_tab) {
-                      0 => '同代码跨账户标的已自动合并；点击任意标的查看完整详情、外币双归因与 K 线。',
-                      1 => '按资金账户查看净值与持仓分布；点击右上角「对账」快速校准余额。',
-                      _ => '按类型、账户或关键词筛选全部交易与余额校准记录，支持随时删除回滚。',
-                    },
-                    style: palette.label(size: 11, color: palette.text3),
-                  ),
-                ],
-              ),
+            SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment<int>(value: 0, label: Text('标的')),
+                ButtonSegment<int>(value: 1, label: Text('账户')),
+                ButtonSegment<int>(value: 2, label: Text('流水')),
+              ],
+              selected: {_tab},
+              onSelectionChanged: (s) => setState(() => _tab = s.first),
             ),
             const SizedBox(height: T.s3),
             if (_tab == 0)
@@ -157,8 +170,54 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       );
     }
 
+    // Collect categories actually present across holdings so the filter strip
+    // stays focused and never shows empty options.
+    final presentFilters = <({String key, String label, Color? dotColor})>[];
+    final seenCats = <AssetCategory>{};
+    var hasLiability = false;
+    for (final list in groups.values) {
+      final first = list.first;
+      final type = AssetType.fromStorage(first.assetType);
+      if (type == AssetType.liability) {
+        hasLiability = true;
+      } else {
+        seenCats.add(effectiveCategoryOf(first));
+      }
+    }
+    for (final cat in AssetCategory.values) {
+      if (seenCats.contains(cat)) {
+        presentFilters.add((
+          key: cat.storageName,
+          label: cat.label,
+          dotColor: cat.color,
+        ));
+      }
+    }
+    if (hasLiability) {
+      presentFilters.add((
+        key: _filterLiability,
+        label: '负债',
+        dotColor: palette.warning,
+      ));
+    }
+    final effectiveFilter =
+        _categoryFilter == _filterAll ||
+            presentFilters.any((f) => f.key == _categoryFilter)
+        ? _categoryFilter
+        : _filterAll;
+
     final kw = _query.toLowerCase();
-    bool matchesQuery(List<HoldingRow> rows) {
+    bool matches(List<HoldingRow> rows) {
+      final first = rows.first;
+      final firstType = AssetType.fromStorage(first.assetType);
+      if (effectiveFilter == _filterLiability) {
+        if (firstType != AssetType.liability) return false;
+      } else if (effectiveFilter != _filterAll) {
+        if (firstType == AssetType.liability ||
+            effectiveCategoryOf(first).storageName != effectiveFilter) {
+          return false;
+        }
+      }
       if (kw.isEmpty) return true;
       for (final h in rows) {
         final type = AssetType.fromStorage(h.assetType);
@@ -174,13 +233,33 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     }
 
     final activeEntries =
-        <({String key, List<HoldingRow> items, double valCny, double pnlCny, double costCny})>[];
+        <
+          ({
+            String key,
+            List<HoldingRow> items,
+            double valCny,
+            double pnlCny,
+            double costCny,
+            double? pct,
+            bool isDebt,
+          })
+        >[];
     final closedEntries =
-        <({String key, List<HoldingRow> items, double valCny, double pnlCny, double costCny})>[];
+        <
+          ({
+            String key,
+            List<HoldingRow> items,
+            double valCny,
+            double pnlCny,
+            double costCny,
+            double? pct,
+            bool isDebt,
+          })
+        >[];
 
     for (final entry in groups.entries) {
       final list = entry.value;
-      if (!matchesQuery(list)) continue;
+      if (!matches(list)) continue;
       final first = list.first;
       final type = AssetType.fromStorage(first.assetType);
       final isAmount = type.isAmountBased;
@@ -204,12 +283,15 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
         }
       }
       final pnlCny = isDebt ? 0.0 : valCny - costCny;
+      final pct = (!isDebt && costCny > 0) ? pnlCny / costCny : null;
       final item = (
         key: entry.key,
         items: list,
         valCny: valCny,
         pnlCny: pnlCny,
         costCny: costCny,
+        pct: pct,
+        isDebt: isDebt,
       );
       if (hasActive) {
         activeEntries.add(item);
@@ -218,23 +300,52 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       }
     }
 
-    activeEntries.sort((a, b) => b.valCny.compareTo(a.valCny));
+    activeEntries.sort((a, b) {
+      int cmp;
+      switch (_sortBy) {
+        case _InstrumentSort.value:
+          cmp = a.valCny.compareTo(b.valCny);
+        case _InstrumentSort.pnl:
+          cmp = a.pnlCny.compareTo(b.pnlCny);
+        case _InstrumentSort.returnPct:
+          final ap = a.pct ?? double.negativeInfinity;
+          final bp = b.pct ?? double.negativeInfinity;
+          cmp = ap.compareTo(bp);
+        case _InstrumentSort.name:
+          cmp = a.items.first.name.compareTo(b.items.first.name);
+      }
+      return _sortDesc ? -cmp : cmp;
+    });
+
+    final filteredVal = activeEntries
+        .where((e) => !e.isDebt)
+        .fold(0.0, (s, e) => s + e.valCny);
+    final filteredPnl = activeEntries
+        .where((e) => !e.isDebt)
+        .fold(0.0, (s, e) => s + e.pnlCny);
+    final isFiltering = _query.isNotEmpty || effectiveFilter != _filterAll;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Compact search input
         TextField(
           controller: _searchCtrl,
           onChanged: (v) => setState(() => _query = v.trim()),
           style: TextStyle(fontSize: 13, color: palette.text1),
           decoration: InputDecoration(
+            isDense: true,
             hintText: '搜索名称 / 代码 / 类型',
             prefixIcon: const Icon(Icons.search, size: 18),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 38,
+              minHeight: 38,
+            ),
             suffixIcon: _query.isEmpty
                 ? null
                 : IconButton(
                     tooltip: '清除搜索',
-                    icon: const Icon(Icons.close, size: 18),
+                    icon: const Icon(Icons.close, size: 17),
                     onPressed: () {
                       _searchCtrl.clear();
                       setState(() => _query = '');
@@ -242,8 +353,65 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                   ),
           ),
         ),
-        const SizedBox(height: T.s3),
-        if (activeEntries.isEmpty && closedEntries.isEmpty && _query.isNotEmpty)
+        if (presentFilters.length > 1) ...[
+          const SizedBox(height: T.s2),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _FilterPill(
+                  label: '全部',
+                  selected: effectiveFilter == _filterAll,
+                  onTap: () => setState(() => _categoryFilter = _filterAll),
+                ),
+                for (final f in presentFilters) ...[
+                  const SizedBox(width: 6),
+                  _FilterPill(
+                    label: f.label,
+                    dotColor: f.dotColor,
+                    selected: effectiveFilter == f.key,
+                    onTap: () => setState(() => _categoryFilter = f.key),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: T.s2),
+        // Sort controls + count/filtered summary
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                isFiltering
+                    ? '${activeEntries.length} 项 · ${hidden ? '****' : Formats.amountCompact(filteredVal)}'
+                          '${filteredPnl.abs() >= 0.01 && !hidden ? ' (${filteredPnl >= 0 ? '+' : ''}${Formats.amountCompact(filteredPnl)})' : ''}'
+                    : '持仓标的 (${activeEntries.length})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: palette.mono(size: 11, color: palette.text3),
+              ),
+            ),
+            const SizedBox(width: T.s2),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final s in _InstrumentSort.values)
+                    _SortToggle(
+                      label: s.label,
+                      selected: _sortBy == s,
+                      descending: _sortDesc,
+                      onTap: () => _toggleSort(s),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: T.s2),
+        if (activeEntries.isEmpty && closedEntries.isEmpty && isFiltering)
           TerminalCard(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: T.s4),
@@ -257,7 +425,10 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
           ),
         if (activeEntries.isNotEmpty)
           TerminalCard(
-            padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: T.s1),
+            padding: const EdgeInsets.symmetric(
+              horizontal: T.s3,
+              vertical: T.s1,
+            ),
             child: Column(
               children: [
                 for (var i = 0; i < activeEntries.length; i++) ...[
@@ -271,16 +442,20 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                     accountMap: accountMap,
                     tradeCosts: tradeCosts,
                     hidden: hidden,
-                    onTap: () => _openInstrumentDetail(context, activeEntries[i].key),
+                    onTap: () =>
+                        _openInstrumentDetail(context, activeEntries[i].key),
                   ),
                 ],
               ],
             ),
           ),
         if (closedEntries.isNotEmpty) ...[
-          const SizedBox(height: T.s3),
+          const SizedBox(height: T.s2),
           TerminalCard(
-            padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: T.s2),
+            padding: const EdgeInsets.symmetric(
+              horizontal: T.s3,
+              vertical: T.s2,
+            ),
             child: Column(
               children: [
                 InkWell(
@@ -292,7 +467,10 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                         Expanded(
                           child: Text(
                             '已清仓 / 归档 (${closedEntries.length})',
-                            style: palette.label(size: 12, color: palette.text3),
+                            style: palette.label(
+                              size: 12,
+                              color: palette.text3,
+                            ),
                           ),
                         ),
                         Icon(
@@ -343,15 +521,25 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     if (accounts.isEmpty) {
       return TerminalCard(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: T.s4),
+          padding: const EdgeInsets.symmetric(vertical: T.s5),
           child: Center(
             child: Column(
               children: [
-                Text('暂无账户', style: TextStyle(color: palette.text3)),
+                Icon(
+                  Icons.account_balance_outlined,
+                  size: 32,
+                  color: palette.text3,
+                ),
                 const SizedBox(height: T.s2),
-                FilledButton(
-                  onPressed: () => context.push('/accounts'),
-                  child: const Text('管理账户'),
+                Text(
+                  '还没有资金账户',
+                  style: TextStyle(fontSize: 13, color: palette.text2),
+                ),
+                const SizedBox(height: T.s3),
+                FilledButton.icon(
+                  onPressed: () => _showAccountDialog(context, ref),
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('新建账户'),
                 ),
               ],
             ),
@@ -360,49 +548,55 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       );
     }
 
+    var totalNet = 0.0;
+    for (final h in holdings) {
+      if (h.archived) continue;
+      final type = AssetType.fromStorage(h.assetType);
+      final val = nativeHoldingValueOf(h) * valueRateOf(h, rates);
+      if (type == AssetType.liability) {
+        totalNet -= val;
+      } else {
+        totalNet += val;
+      }
+    }
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TerminalCard(
-          padding: const EdgeInsets.symmetric(horizontal: T.s3, vertical: T.s1),
-          child: Column(
-            children: [
-              for (var i = 0; i < accounts.length; i++) ...[
-                if (i > 0) Divider(height: 1, color: palette.borderSoft),
-                _AccountRowTile(
-                  account: accounts[i],
-                  holdings: holdings
-                      .where((h) => h.accountId == accounts[i].id && !h.archived)
-                      .toList(),
-                  rates: rates,
-                  hidden: hidden,
-                  onTap: () => context.push('/accounts/${accounts[i].id}'),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: T.s3),
+        // Clean Account Management header strip
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const AccountsPage()),
-                ),
-                icon: const Icon(Icons.account_balance_outlined, size: 16),
-                label: const Text('账户管理 / 新增账户'),
+              child: Text(
+                '共 ${accounts.length} 个账户${holdings.isEmpty ? '' : ' · 净资产 ${hidden ? '****' : Formats.amountCompact(totalNet)}'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: palette.mono(size: 11, color: palette.text3),
               ),
             ),
-            const SizedBox(width: T.s2),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () => showBalanceCalibrationSheet(context),
-                icon: const Icon(Icons.tune, size: 16),
-                label: const Text('批量余额校准'),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
               ),
+              onPressed: () => _showAccountDialog(context, ref),
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('新建账户'),
             ),
           ],
         ),
+        const SizedBox(height: T.s1),
+        for (final account in accounts)
+          _AccountManageCard(
+            account: account,
+            fallbackHoldings: holdings
+                .where((h) => h.accountId == account.id && !h.archived)
+                .toList(),
+            rates: rates,
+            hidden: hidden,
+            onEdit: () => _showAccountDialog(context, ref, account: account),
+            onDelete: () => _confirmDeleteAccount(context, ref, account),
+          ),
       ],
     );
   }
@@ -411,6 +605,322 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => InstrumentDetailPage(instrumentKey: key),
+      ),
+    );
+  }
+
+  static Future<void> _showAccountDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    AccountRow? account,
+  }) async {
+    final nameCtrl = TextEditingController(text: account?.name);
+    final noteCtrl = TextEditingController(text: account?.note);
+    await showDialog<void>(
+      context: context,
+      builder: (context) {
+        final palette = context.palette;
+        return Dialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
+          ),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Material(
+              color: palette.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(T.rCard + 4),
+                side: BorderSide(color: palette.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 10, 12),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: palette.accent.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(T.rCard),
+                          ),
+                          child: Icon(
+                            Icons.account_balance_outlined,
+                            size: 17,
+                            color: palette.accent,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            account == null ? '新建账户' : '编辑账户',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: palette.text1,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '关闭',
+                          onPressed: () => Navigator.pop(context),
+                          icon: Icon(
+                            Icons.close,
+                            size: 18,
+                            color: palette.text3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: palette.borderSoft),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TerminalTextField(
+                          controller: nameCtrl,
+                          label: '账户名称',
+                          hint: '如：招商银行 / 华泰证券 / 支付宝',
+                          autofocus: true,
+                        ),
+                        const SizedBox(height: T.s3),
+                        TerminalTextField(
+                          controller: noteCtrl,
+                          label: '备注（可选）',
+                          hint: '如：主卡 / 港美股券商',
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: palette.borderSoft),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () async {
+                            final name = nameCtrl.text.trim();
+                            if (name.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('请填写账户名称')),
+                              );
+                              return;
+                            }
+                            if (name.length > 64) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('账户名称不能超过 64 个字符'),
+                                ),
+                              );
+                              return;
+                            }
+                            final dao = ref.read(daoProvider);
+                            try {
+                              if (account == null) {
+                                await dao.createAccount(
+                                  AccountsCompanion.insert(
+                                    name: name,
+                                    type: 'general',
+                                    currency: const Value('CNY'),
+                                    note: noteCtrl.text.trim().isEmpty
+                                        ? const Value.absent()
+                                        : Value(noteCtrl.text.trim()),
+                                  ),
+                                );
+                              } else {
+                                final note = noteCtrl.text.trim();
+                                await dao.updateAccountDetails(
+                                  account.id,
+                                  name: name,
+                                  note: note.isEmpty ? null : note,
+                                );
+                              }
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('保存账户失败，请重试'),
+                                  ),
+                                );
+                              }
+                              return;
+                            }
+                            if (context.mounted) Navigator.pop(context);
+                          },
+                          child: const Text('保存'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    nameCtrl.dispose();
+    noteCtrl.dispose();
+  }
+
+  static Future<void> _confirmDeleteAccount(
+    BuildContext context,
+    WidgetRef ref,
+    AccountRow account,
+  ) async {
+    final holdings =
+        ref.read(holdingsByAccountProvider(account.id)).value ?? const [];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除账户'),
+        content: Text(
+          '确定删除账户「${account.name}」吗？'
+          '${holdings.isEmpty ? '账户内的持仓及交易流水将一并删除。' : '账户内 ${holdings.length} 项持仓及交易流水将一并删除。'}'
+          '此操作无法撤销。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: context.palette.up),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    try {
+      await ref.read(daoProvider).deleteAccount(account.id);
+    } on ArgumentError catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message.toString())));
+      }
+    }
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.dotColor,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color? dotColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Material(
+      color: selected
+          ? palette.accent.withValues(alpha: 0.14)
+          : palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(T.rInput),
+        side: BorderSide(
+          color: selected ? palette.accent : palette.borderSoft,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(T.rInput),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (dotColor != null) ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: selected ? palette.accent : palette.text2,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SortToggle extends StatelessWidget {
+  const _SortToggle({
+    required this.label,
+    required this.selected,
+    required this.descending,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool descending;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return InkWell(
+      borderRadius: BorderRadius.circular(T.rInput),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? palette.accent : palette.text3,
+              ),
+            ),
+            if (selected)
+              Icon(
+                descending ? Icons.arrow_downward : Icons.arrow_upward,
+                size: 11,
+                color: palette.accent,
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -468,8 +978,8 @@ class _InstrumentGroupTile extends StatelessWidget {
     final subtitleText = cardCycle != null && cardGrace != null
         ? '账单${cardCycle.statementDay}日 · 还款${cardCycle.repaymentDay}日 · 今日享${cardGrace.days}天免息'
         : (isAmount || isDebt
-            ? '${type.label} · $currency'
-            : '${first.symbol ?? type.label} · ${hidden ? '****' : Formats.smartNum(totalQty)}份 · 成本 ${Formats.smartNum(avgCost)}');
+              ? '${type.label} · $currency'
+              : '${first.symbol ?? type.label} · ${hidden ? '****' : Formats.smartNum(totalQty)}份 · 成本 ${Formats.smartNum(avgCost)}');
 
     return InkWell(
       onTap: onTap,
@@ -494,10 +1004,7 @@ class _InstrumentGroupTile extends StatelessWidget {
                           color: palette.text1,
                         ),
                       ),
-                      _MiniTag(
-                        label: badge,
-                        accent: items.length > 1,
-                      ),
+                      _MiniTag(label: badge, accent: items.length > 1),
                       if (currency != 'CNY')
                         _MiniTag(label: '$currency 双归因'),
                     ],
@@ -552,96 +1059,196 @@ class _InstrumentGroupTile extends StatelessWidget {
   }
 }
 
-class _AccountRowTile extends StatelessWidget {
-  const _AccountRowTile({
+/// First-class account card inside Assets -> 账户, combining net worth,
+/// liabilities, category allocation bar, and inline edit/delete management.
+class _AccountManageCard extends ConsumerWidget {
+  const _AccountManageCard({
     required this.account,
-    required this.holdings,
+    required this.fallbackHoldings,
     required this.rates,
     required this.hidden,
-    required this.onTap,
+    required this.onEdit,
+    required this.onDelete,
   });
 
   final AccountRow account;
-  final List<HoldingRow> holdings;
+  final List<HoldingRow> fallbackHoldings;
   final Map<String, double> rates;
   final bool hidden;
-  final VoidCallback onTap;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final palette = context.palette;
+    final holdingsAsync = ref.watch(holdingsByAccountProvider(account.id));
+    final rateState = ref.watch(cnyRatesProvider);
+    final list = holdingsAsync.valueOrNull ?? fallbackHoldings;
+
+    final needsRates = list.any(
+      (h) =>
+          !h.archived &&
+          h.quantity != 0 &&
+          h.currency.toUpperCase() != 'CNY' &&
+          !isFxLinked(h),
+    );
+    final missing = missingCnyRates(
+      list
+          .where((h) => !h.archived && h.quantity != 0 && !isFxLinked(h))
+          .map((h) => h.currency),
+      rates,
+    ).toSet().toList();
+    final String? status;
+    if (needsRates && rateState.isLoading && rateState.valueOrNull == null) {
+      status = '汇率加载中…';
+    } else if (missing.isNotEmpty) {
+      status = '待折算（缺少 ${missing.join('、')} 汇率）';
+    } else {
+      status = null;
+    }
+
     var assets = 0.0;
-    var debt = 0.0;
-    for (final h in holdings) {
-      final type = AssetType.fromStorage(h.assetType);
-      final rate = valueRateOf(h, rates);
-      if (type == AssetType.liability) {
-        debt += h.quantity * rate;
-      } else if (type.isAmountBased) {
-        assets += h.quantity * rate;
-      } else {
-        assets +=
-            h.quantity * (h.latestPrice > 0 ? h.latestPrice : h.costPrice) * rate;
+    var liabilities = 0.0;
+    final byCat = <AssetCategory, double>{};
+    if (status == null) {
+      for (final h in list) {
+        if (h.archived) continue;
+        final type = AssetType.fromStorage(h.assetType);
+        final val = nativeHoldingValueOf(h) * valueRateOf(h, rates);
+        if (type == AssetType.liability) {
+          liabilities += val;
+        } else {
+          assets += val;
+          final cat = effectiveCategoryOf(h);
+          byCat[cat] = (byCat[cat] ?? 0) + val;
+        }
       }
     }
-    final net = assets - debt;
+    final catEntries = byCat.entries.where((e) => e.value > 0).toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final net = assets - liabilities;
 
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 11),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    account.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: palette.text1,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${holdings.length} 项持仓'
-                    '${debt > 0 ? ' · 负债 ${hidden ? '****' : Formats.money(debt, 'CNY')}' : ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: palette.mono(size: 11, color: palette.text3),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: T.s2),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  hidden ? Formats.masked() : Formats.money(net, 'CNY'),
-                  style: palette.mono(
-                    size: 13,
-                    weight: FontWeight.w600,
+    return TerminalCard(
+      onTap: () => context.push('/accounts/${account.id}'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  account.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
                     color: palette.text1,
                   ),
                 ),
-                if (debt > 0) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    '总资产 ${hidden ? '****' : Formats.money(assets, 'CNY')}',
-                    style: palette.mono(size: 11, color: palette.text3),
+              ),
+              Flexible(
+                child: Text(
+                  status ??
+                      (hidden
+                          ? '****'
+                          : '${Formats.money(assets)} · ${list.length} 项'),
+                  style: palette.mono(
+                    size: 12,
+                    weight: FontWeight.w600,
+                    color: status != null ? palette.warning : palette.text1,
                   ),
-                ],
+                  textAlign: TextAlign.end,
+                ),
+              ),
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  iconSize: 18,
+                  onSelected: (v) {
+                    if (v == 'edit') onEdit();
+                    if (v == 'delete') onDelete();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'edit', child: Text('编辑账户')),
+                    PopupMenuItem(value: 'delete', child: Text('删除账户')),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (account.note != null && account.note!.trim().isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              account.note!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: palette.label(size: 11, color: palette.text3),
+            ),
+          ],
+          if (liabilities > 0) ...[
+            const SizedBox(height: 3),
+            Text(
+              hidden
+                  ? '负债 **** · 净资产 ****'
+                  : '负债 ${Formats.money(liabilities)} · 净资产 ${Formats.money(net)}',
+              style: palette.mono(size: 11, color: palette.text2),
+            ),
+          ],
+          if (catEntries.isNotEmpty && assets > 0) ...[
+            const SizedBox(height: T.s2),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: SizedBox(
+                height: 6,
+                child: Row(
+                  children: [
+                    for (final e in catEntries)
+                      Expanded(
+                        flex: (e.value / assets * 1000).round().clamp(1, 1000),
+                        child: Container(color: e.key.color),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: T.s3,
+              runSpacing: 2,
+              children: [
+                for (final e in catEntries)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: e.key.color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${e.key.label} ${Formats.pct(e.value / assets)}',
+                        style: palette.mono(size: 11, color: palette.text2),
+                      ),
+                      if (!hidden) ...[
+                        const SizedBox(width: T.s1),
+                        Text(
+                          '· ${Formats.amountCompact(e.value)}',
+                          style: palette.mono(size: 11, color: palette.text3),
+                        ),
+                      ],
+                    ],
+                  ),
               ],
             ),
-            const SizedBox(width: 2),
-            Icon(Icons.chevron_right, size: 16, color: palette.text3),
           ],
-        ),
+        ],
       ),
     );
   }
