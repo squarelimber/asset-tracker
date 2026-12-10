@@ -32,7 +32,28 @@ class _BalanceCalibrationSheet extends ConsumerStatefulWidget {
 class _BalanceCalibrationSheetState
     extends ConsumerState<_BalanceCalibrationSheet> {
   final Map<int, TextEditingController> _controllers = {};
+
+  /// Per-transaction attribution override for the current calibration pass:
+  /// `true` = 日常收支 (adjusts principal, zero investment P/L),
+  /// `false` = 结息/收益 (keeps principal fixed, delta counts as yield).
+  final Map<int, bool> _operatingOverride = {};
   bool _submitting = false;
+
+  /// Smart per-transaction default based on asset type and movement direction:
+  /// - Liabilities always reconcile debt balance only (no investment P/L).
+  /// - Any balance decrease on cash/deposit/MMF defaults to 日常收支 so
+  ///   spending or transfers never create fake investment losses.
+  /// - Balance increases on liquid wealth / bank deposit default to 结息/收益;
+  ///   plain cash increases default to 日常收支 (e.g. income/salary).
+  static bool _autoOperatingFor(HoldingRow h, double delta) {
+    final type = AssetType.fromStorage(h.assetType);
+    if (type == AssetType.liability) return true;
+    if (delta < 0) return true;
+    return type == AssetType.cash;
+  }
+
+  bool _effectiveOperating(HoldingRow h, double delta) =>
+      _operatingOverride[h.id] ?? _autoOperatingFor(h, delta);
 
   @override
   void dispose() {
@@ -83,15 +104,18 @@ class _BalanceCalibrationSheetState
         );
         return;
       }
-      if ((parsed - h.quantity).abs() < 1e-6) continue;
+      final delta = parsed - h.quantity;
+      if (delta.abs() < 1e-6) continue;
+      final isLiability = AssetType.fromStorage(h.assetType) == AssetType.liability;
+      final operating = _effectiveOperating(h, delta);
       inputs.add(
         BalanceCalibrationInput(
           holdingId: h.id,
           newBalance: parsed,
-          isOperating: isOperatingHolding(
-            h,
-            account: accountMap[h.accountId],
-          ),
+          isOperating: isLiability ? true : operating,
+          note: isLiability
+              ? '负债余额校准'
+              : (operating ? '余额校准（日常收支）' : '余额校准（结息/收益）'),
         ),
       );
     }
@@ -212,20 +236,19 @@ class _BalanceCalibrationSheetState
                     final h = calibratable[index];
                     final type = AssetType.fromStorage(h.assetType);
                     final isLiability = type == AssetType.liability;
-                    final operating = isOperatingHolding(
-                      h,
-                      account: accountMap[h.accountId],
-                    );
                     final controller = _controllerFor(h);
                     final parsed = double.tryParse(controller.text.trim());
                     final delta = parsed == null ? 0.0 : parsed - h.quantity;
                     final changed = parsed != null && delta.abs() >= 1e-6;
+                    final operating = _effectiveOperating(h, delta);
                     final signedNet = isLiability ? -delta : delta;
                     final hint = isLiability
                         ? '负债校准：仅更新欠款，不影响投资收益'
+                        : !changed
+                        ? '填写最新余额后自动识别收支或收益，也可按笔切换'
                         : (operating
-                              ? '日常收支：差额动本金 → 投资盈亏 0 干扰'
-                              : '生息理财：本金不变 → 差额计入收益');
+                              ? '日常收支：同步调本金，不计入投资盈亏'
+                              : '结息/收益：本金不变，差额计入投资收益');
                     final accName = accountMap[h.accountId]?.name;
 
                     return Padding(
@@ -292,18 +315,21 @@ class _BalanceCalibrationSheetState
                               ),
                             ],
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 6),
                           Row(
                             children: [
                               Expanded(
                                 child: Text(
                                   hint,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: palette.label(
-                                    size: 10,
+                                    size: 10.5,
                                     color: palette.text3,
                                   ),
                                 ),
                               ),
+                              const SizedBox(width: 6),
                               Text(
                                 changed
                                     ? '${delta >= 0 ? '+' : ''}${Formats.amount(delta)}'
@@ -317,6 +343,28 @@ class _BalanceCalibrationSheetState
                               ),
                             ],
                           ),
+                          if (changed && !isLiability) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                _CalibrationModeChip(
+                                  label: '日常收支',
+                                  selected: operating,
+                                  onTap: () => setState(
+                                    () => _operatingOverride[h.id] = true,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                _CalibrationModeChip(
+                                  label: '结息/收益',
+                                  selected: !operating,
+                                  onTap: () => setState(
+                                    () => _operatingOverride[h.id] = false,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     );
@@ -371,6 +419,45 @@ class _BalanceCalibrationSheetState
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CalibrationModeChip extends StatelessWidget {
+  const _CalibrationModeChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return InkWell(
+      borderRadius: BorderRadius.circular(T.rInput),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected ? palette.accent.withValues(alpha: 0.16) : palette.bg,
+          borderRadius: BorderRadius.circular(T.rInput),
+          border: Border.all(
+            color: selected ? palette.accent : palette.borderSoft,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            color: selected ? palette.accent : palette.text3,
+          ),
         ),
       ),
     );

@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,7 +19,7 @@ import 'instrument_detail_page.dart';
 
 /// Unified Assets view combining:
 /// - Tab 0: Cross-account merged Instruments view (M3) with collapsible closed/archived rows
-/// - Tab 1: Accounts view with inline `日常收支` operating toggle & Solution A batch calibration
+/// - Tab 1: Accounts view with net worth breakdown & Solution A batch calibration
 class AssetsPage extends ConsumerStatefulWidget {
   const AssetsPage({super.key, this.initialTab = 0});
 
@@ -336,24 +335,6 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                       .toList(),
                   rates: rates,
                   hidden: hidden,
-                  onToggleOperating: (val) async {
-                    await ref
-                        .read(daoProvider)
-                        .updateAccount(
-                          accounts[i].copyWith(isOperating: Value(val)),
-                        );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              '「${accounts[i].name}」已设为${val ? '日常收支账户（校准动本金）' : '生息/投资账户（校准计收益）'}',
-                            ),
-                          ),
-                        );
-                    }
-                  },
                   onTap: () => context.push('/accounts/${accounts[i].id}'),
                 ),
               ],
@@ -529,7 +510,6 @@ class _AccountRowTile extends StatelessWidget {
     required this.holdings,
     required this.rates,
     required this.hidden,
-    required this.onToggleOperating,
     required this.onTap,
   });
 
@@ -537,7 +517,6 @@ class _AccountRowTile extends StatelessWidget {
   final List<HoldingRow> holdings;
   final Map<String, double> rates;
   final bool hidden;
-  final ValueChanged<bool> onToggleOperating;
   final VoidCallback onTap;
 
   @override
@@ -557,42 +536,32 @@ class _AccountRowTile extends StatelessWidget {
             h.quantity * (h.latestPrice > 0 ? h.latestPrice : h.costPrice) * rate;
       }
     }
-    final isOperating = account.isOperating ?? false;
+    final net = assets - debt;
 
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(
           children: [
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 3,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        account.name,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: palette.text1,
-                        ),
-                      ),
-                      _MiniTag(
-                        label: isOperating ? '日常收支' : '投资/理财',
-                        accent: isOperating,
-                      ),
-                    ],
+                  Text(
+                    account.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: palette.text1,
+                    ),
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    '资产 ${hidden ? '****' : Formats.money(assets, 'CNY')}'
-                    '${debt > 0 ? ' · 负债 ${hidden ? '****' : Formats.money(debt, 'CNY')}' : ''}'
-                    ' · ${holdings.length} 项',
+                    '${holdings.length} 项持仓'
+                    '${debt > 0 ? ' · 负债 ${hidden ? '****' : Formats.money(debt, 'CNY')}' : ''}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: palette.mono(size: 11, color: palette.text3),
@@ -605,18 +574,24 @@ class _AccountRowTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  '日常收支',
-                  style: palette.label(size: 10, color: palette.text3),
-                ),
-                SizedBox(
-                  height: 28,
-                  child: Switch.adaptive(
-                    value: isOperating,
-                    onChanged: onToggleOperating,
+                  hidden ? Formats.masked() : Formats.money(net, 'CNY'),
+                  style: palette.mono(
+                    size: 13.5,
+                    weight: FontWeight.w600,
+                    color: palette.text1,
                   ),
                 ),
+                if (debt > 0) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    '总资产 ${hidden ? '****' : Formats.money(assets, 'CNY')}',
+                    style: palette.mono(size: 10.5, color: palette.text3),
+                  ),
+                ],
               ],
             ),
+            const SizedBox(width: 2),
+            Icon(Icons.chevron_right, size: 16, color: palette.text3),
           ],
         ),
       ),

@@ -173,6 +173,22 @@ class _SelectedMarketTarget {
   final WatchlistItem? watchlistItem;
 }
 
+bool _isExchangeTradedHolding(HoldingRow h) {
+  final type = AssetType.fromStorage(h.assetType);
+  final source = MarketSource.fromStorage(h.marketSource);
+  return switch (type) {
+    AssetType.stock ||
+    AssetType.etf ||
+    AssetType.futures ||
+    AssetType.crypto => true,
+    AssetType.bond => source == MarketSource.sina,
+    AssetType.mutualFund =>
+      source == MarketSource.sina ||
+          (h.symbol != null && exchangeFundSymbol(h.symbol!) != null),
+    _ => false,
+  };
+}
+
 String? _klineSymbolForHolding(HoldingRow h) {
   final sym = cacheSymbolFor(h);
   if (sym == null) return null;
@@ -235,8 +251,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
       final active = entry.value.where((h) => h.quantity > 0).toList();
       if (active.isEmpty) continue;
       final first = active.first;
+      if (!_isExchangeTradedHolding(first)) continue;
       final type = AssetType.fromStorage(first.assetType);
-      if (type.isAmountBased || type == AssetType.liability) continue;
 
       final cached = cachedQuoteForHolding(priceCache, first);
       final price = cached != null && cached.price > 0
@@ -580,12 +596,12 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
   }) {
     final p = context.palette;
     return [
-      // Section A: Held instruments (privacy-safe, no stars)
+      // Section A: Exchange-traded held instruments (privacy-safe, no stars)
       Row(
         children: [
           Expanded(
             child: Text(
-              '我的持仓 (${heldEntries.length})',
+              '场内持仓 (${heldEntries.length})',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -619,7 +635,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
       if (heldEntries.isEmpty)
         TerminalCard(
           child: Text(
-            '暂无证券类持仓，添加股票、ETF 或基金后将自动同步行情。',
+            '暂无场内持仓，添加股票、ETF 等场内标的后将自动同步行情。',
             style: p.label(size: 12),
           ),
         )

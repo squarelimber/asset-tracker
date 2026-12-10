@@ -144,7 +144,7 @@ void main() {
     }
   });
 
-  testWidgets('AssetsPage merges cross-account instruments and toggles isOperating inline', (
+  testWidgets('AssetsPage merges cross-account instruments and keeps accounts clean without operating switches', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -222,17 +222,12 @@ void main() {
     Navigator.of(tester.element(find.byType(InstrumentDetailPage))).pop();
     await tester.pumpAndSettle();
 
-    // Switch to 按账户视图 and toggle 日常收支 switch.
+    // Switch to 按账户视图: no account-level operating switches should clutter it.
     await tester.tap(find.text('按账户视图'));
     await tester.pumpAndSettle();
     expect(find.text('招商银行'), findsOneWidget);
-    final switches = find.byType(Switch);
-    expect(switches, findsWidgets);
-    await tester.tap(switches.last);
-    await tester.pumpAndSettle();
-
-    final accounts = await dao.getAccounts();
-    expect(accounts.any((a) => a.isOperating == true), isTrue);
+    expect(find.byType(Switch), findsNothing);
+    expect(find.text('日常收支'), findsNothing);
 
     expect(tester.takeException(), isNull);
     await db.close();
@@ -251,16 +246,15 @@ void main() {
 
     final bankAcc = await dao.createAccount(
       AccountsCompanion.insert(
-        name: '日常招行',
-        type: 'bank',
-        isOperating: const Value(true),
+        name: '支付宝',
+        type: 'general',
       ),
     );
     final depositId = await dao.createHolding(
       HoldingsCompanion.insert(
         accountId: bankAcc,
-        name: '活期余额',
-        assetType: 'bank_deposit',
+        name: '余额宝',
+        assetType: 'liquid_wealth',
         quantity: const Value(10000),
         costPrice: const Value(10000),
         latestPrice: const Value(1),
@@ -291,22 +285,34 @@ void main() {
     await tester.tap(find.text('打开校准'));
     await tester.pumpAndSettle();
     expect(find.text('批量余额校准（对账模式）'), findsOneWidget);
-    expect(find.textContaining('活期余额'), findsOneWidget);
+    expect(find.textContaining('余额宝'), findsOneWidget);
 
+    // Decreasing liquid wealth auto-selects 日常收支 (no fake investment loss).
+    await tester.enterText(find.byType(TextField).first, '8500');
+    await tester.pump();
+    expect(find.textContaining('日常收支：同步调本金'), findsOneWidget);
+
+    // Increasing liquid wealth auto-selects 结息/收益, and user can toggle to 日常收支 per transaction.
     await tester.enterText(find.byType(TextField).first, '12500');
     await tester.pump();
     expect(find.textContaining('+2,500.00'), findsWidgets);
+    expect(find.textContaining('结息/收益：本金不变'), findsOneWidget);
+    await tester.tap(find.text('日常收支'));
+    await tester.pump();
+    expect(find.textContaining('日常收支：同步调本金'), findsOneWidget);
 
     await tester.tap(find.text('确认校准'));
     await tester.pumpAndSettle();
 
     final updated = await dao.getHolding(depositId);
     expect(updated?.quantity, closeTo(12500, 1e-6));
+    expect(updated?.costPrice, closeTo(12500, 1e-6));
 
     final txns = await dao.getTransactions();
     expect(txns, hasLength(1));
     expect(txns.first.type, TransactionType.calibration.storageName);
     expect(txns.first.quantity, closeTo(2500, 1e-6));
+    expect(txns.first.costMoved, isTrue);
 
     // Verify TransactionTile shows '+' for positive calibration delta.
     await tester.pumpWidget(
@@ -389,6 +395,40 @@ void main() {
         latestPrice: const Value(8.8),
       ),
     );
+    // Non-exchange-traded assets must be excluded from MarketsPage held list.
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc,
+        name: '招银稳健理财',
+        assetType: 'bank_wealth',
+        marketSource: const Value('manual'),
+        quantity: const Value(10000),
+        costPrice: const Value(1.0),
+        latestPrice: const Value(1.02),
+      ),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc,
+        name: '易方达场外基金',
+        assetType: 'mutual_fund',
+        symbol: const Value('110011'),
+        marketSource: const Value('eastmoney'),
+        quantity: const Value(500),
+        costPrice: const Value(2.0),
+        latestPrice: const Value(2.1),
+      ),
+    );
+    await dao.createHolding(
+      HoldingsCompanion.insert(
+        accountId: acc,
+        name: '银行积存金',
+        assetType: 'gold',
+        quantity: const Value(10),
+        costPrice: const Value(550),
+        latestPrice: const Value(610),
+      ),
+    );
 
     await tester.pumpWidget(
       ProviderScope(
@@ -412,8 +452,11 @@ void main() {
     expect(find.byIcon(Icons.star), findsNothing);
     expect(find.byIcon(Icons.star_border), findsNothing);
 
-    // Held instrument visible & pill cycles pct -> amount -> costDistance (+10.00%)
+    // Exchange-traded holding visible; OTC/bank wealth/gold excluded
     expect(find.text('黄金ETF'), findsOneWidget);
+    expect(find.text('招银稳健理财'), findsNothing);
+    expect(find.text('易方达场外基金'), findsNothing);
+    expect(find.text('银行积存金'), findsNothing);
     expect(find.text('今日涨跌%'), findsOneWidget);
     await tester.tap(find.text('今日涨跌%'));
     await tester.pump();
