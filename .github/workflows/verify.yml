@@ -69,7 +69,7 @@ jobs:
           docker run -d --name sync-test -e ASSET_SYNC_TOKEN -p 127.0.0.1:8787:8787 asset-sync-server
           auth="Authorization: Bearer $ASSET_SYNC_TOKEN"
           base=http://127.0.0.1:8787
-          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -H "$auth" "$base/health"
+          curl -fsS --retry 10 --retry-all-errors --retry-connrefused --retry-delay 1 -H "$auth" "$base/health"
           test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/sync")" = 401
           curl -fsS -X PUT -H "$auth" -H 'Content-Type: application/json' \
             -d '{"snapshot":{"accounts":[{"id":1,"name":"ci"}]},"tombstones":[]}' "$base/api/sync"
