@@ -454,7 +454,10 @@ void main() {
         snap('2026-01-05', 210000, 200000),
       ];
 
-      final summary = const PerformanceCalculator().compute(snapshots);
+      final summary = const PerformanceCalculator().compute(
+        snapshots,
+        minAnnualizeDays: 0,
+      );
       // Cumulative TWR = (1.10) * (1.00) * (0.90) * (210/189) - 1 = +10.0%
       expect(summary.twr, closeTo(0.10, 1e-6));
       expect(summary.maxDrawdown, closeTo(-0.10, 1e-6));

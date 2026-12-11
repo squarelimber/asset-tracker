@@ -163,7 +163,18 @@ void main() {
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }
-        await tester.tap(find.byTooltip('收益日历'));
+        // Earnings calendar is now embedded inline on ReviewPage (AppBar button removed).
+        expect(find.byTooltip('收益日历'), findsNothing);
+        expect(find.byType(EarningsCalendarCard), findsOneWidget);
+        final router = GoRouter.of(
+          tester.element(find.byType(EarningsCalendarCard)),
+        );
+        router.push(
+          Uri(
+            path: '/earnings-calendar',
+            queryParameters: {'date': Formats.date(now)},
+          ).toString(),
+        );
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(milliseconds: 300));
         }
@@ -171,9 +182,6 @@ void main() {
         expect(find.text('${Formats.date(now)} 当日收益明细'), findsOneWidget);
         expect(find.text('日历收益 +¥10.00'), findsOneWidget);
         expect(find.textContaining('明细合计 +¥10.00'), findsOneWidget);
-        final router = GoRouter.of(
-          tester.element(find.byType(EarningsCalendarPage)),
-        );
         if (width < 1100) {
           expect(find.byTooltip('设置'), findsNothing);
           expect(find.byTooltip('提醒'), findsNothing);

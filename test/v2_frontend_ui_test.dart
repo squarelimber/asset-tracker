@@ -512,7 +512,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('组合绩效引擎'), findsOneWidget);
+    expect(find.text('组合绩效'), findsOneWidget);
 
     await tester.tap(find.text('账户健康度'));
     await tester.pumpAndSettle();

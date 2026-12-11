@@ -114,7 +114,7 @@ void main() {
         await tester.tap(find.text('复盘').first);
         await _pumpNavigation(tester);
         expect(find.byType(ReviewPage), findsOneWidget);
-        final catBtn = find.text('分类收益归因');
+        final catBtn = find.text('分类收益');
         await tester.scrollUntilVisible(
           catBtn,
           300,
