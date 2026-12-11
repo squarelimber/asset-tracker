@@ -16,6 +16,387 @@ import '../../tokens.dart';
 
 final earningsProvider = dailyEarningsProvider;
 
+/// Embeddable monthly/yearly earnings calendar card for inline use on ReviewPage.
+class EarningsCalendarCard extends ConsumerStatefulWidget {
+  const EarningsCalendarCard({super.key, this.initialDate});
+
+  final DateTime? initialDate;
+
+  @override
+  ConsumerState<EarningsCalendarCard> createState() =>
+      _EarningsCalendarCardState();
+}
+
+class _EarningsCalendarCardState extends ConsumerState<EarningsCalendarCard> {
+  final _calc = const DailyEarningsCalculator();
+  late int _year;
+  late int _month;
+  _CalView _view = _CalView.month;
+  DateTime? _selectedDate;
+
+  static const _weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+
+  @override
+  void initState() {
+    super.initState();
+    final now = widget.initialDate ?? DateTime.now();
+    _year = now.year;
+    _month = now.month;
+  }
+
+  void _shift(int delta) {
+    setState(() {
+      _selectedDate = null;
+      if (_view == _CalView.month) {
+        _month += delta;
+        if (_month < 1) {
+          _month = 12;
+          _year--;
+        } else if (_month > 12) {
+          _month = 1;
+          _year++;
+        }
+      } else {
+        _year += delta;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final earnings = ref.watch(earningsProvider);
+    final hidden = ref.watch(hideAmountsProvider);
+    ref.watch(historySyncProvider);
+
+    return TerminalCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      margin: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Header row: title left, compact 月/年 pill switcher right
+          Row(
+            children: [
+              Text(
+                '收益日历',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: p.text1,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: p.surface2,
+                  borderRadius: BorderRadius.circular(T.rInput),
+                  border: Border.all(color: p.borderSoft),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final entry in [
+                      (_CalView.month, '月'),
+                      (_CalView.year, '年'),
+                    ])
+                      InkWell(
+                        borderRadius: BorderRadius.circular(T.rInput - 2),
+                        onTap: () => setState(() {
+                          _view = entry.$1;
+                          _selectedDate = null;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _view == entry.$1
+                                ? p.surface
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(T.rInput - 2),
+                            border: _view == entry.$1
+                                ? Border.all(color: p.borderSoft)
+                                : null,
+                          ),
+                          child: Text(
+                            entry.$2,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: _view == entry.$1
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: _view == entry.$1 ? p.text1 : p.text3,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: T.s2),
+          earnings.when(
+            loading: () => const SizedBox(
+              height: 180,
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (_, _) => ErrorState(
+              message: '收益日历加载失败，请重试',
+              onRetry: () => ref.invalidate(earningsProvider),
+            ),
+            data: (list) {
+              final byDate = {for (final e in list) e.date: e};
+              final isYear = _view == _CalView.year;
+              final monthSummary = _calc.monthOf(list, _year, _month);
+              final yearSummary = isYear ? _calc.yearOf(list, _year) : null;
+              final firstDay = DateTime(_year, _month, 1);
+              final daysInMonth = DateTime(_year, _month + 1, 0).day;
+              final leadingBlanks = firstDay.weekday - 1;
+              final prefix =
+                  '$_year-${_month.toString().padLeft(2, '0')}';
+              final profits = list
+                  .where((e) => e.date.startsWith(prefix))
+                  .map((e) => e.profit)
+                  .whereType<double>()
+                  .where((profit) => profit != 0)
+                  .toList();
+              final minProfit =
+                  profits.isEmpty ? 0.0 : profits.reduce(math.min);
+              final maxProfit =
+                  profits.isEmpty ? 0.0 : profits.reduce(math.max);
+
+              final totalAmt = isYear ? yearSummary!.total : monthSummary.total;
+              final totalRate = isYear ? yearSummary!.rate : monthSummary.rate;
+              final unallocated = isYear
+                  ? yearSummary!.hasUnallocatedProfit
+                  : monthSummary.hasUnallocatedProfit;
+              final emptyPeriod = isYear
+                  ? yearSummary!.months.isEmpty
+                  : monthSummary.days == 0;
+              final hasVal = !unallocated && !emptyPeriod && totalAmt != 0;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Inline summary + period nav strip
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.surface2.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(T.rInput),
+                      border: Border.all(color: p.borderSoft),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isYear ? '$_year年累计收益' : '$_month月累计收益',
+                                style: p.label(size: 11, color: p.text3),
+                              ),
+                              const SizedBox(height: 2),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  unallocated
+                                      ? '待核对'
+                                      : emptyPeriod
+                                      ? '暂无快照'
+                                      : hidden
+                                      ? Formats.masked()
+                                      : '${totalAmt >= 0 ? '+' : ''}${Formats.amount(totalAmt)}',
+                                  style: p.mono(
+                                    size: 18,
+                                    weight: FontWeight.w700,
+                                    color: unallocated
+                                        ? p.warning
+                                        : hasVal
+                                        ? p.changeColor(totalAmt)
+                                        : p.text3,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              isYear ? '年收益率' : '月收益率',
+                              style: p.label(size: 11, color: p.text3),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              totalRate == null
+                                  ? '--'
+                                  : '${totalRate >= 0 ? '+' : ''}${Formats.pct(totalRate)}',
+                              style: p.mono(
+                                size: 15,
+                                weight: FontWeight.w700,
+                                color: totalRate == null
+                                    ? p.text3
+                                    : p.changeColor(totalRate),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: T.s2),
+                  // Month / year navigation
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _shift(-1),
+                        icon: const Icon(Icons.chevron_left, size: 20),
+                      ),
+                      SizedBox(
+                        width: 100,
+                        child: Center(
+                          child: Text(
+                            isYear ? '$_year年' : '$_year年$_month月',
+                            style: p.mono(
+                              size: 13,
+                              weight: FontWeight.w600,
+                              color: p.text1,
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _shift(1),
+                        icon: const Icon(Icons.chevron_right, size: 20),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: T.s1),
+                  if (isYear)
+                    _YearGrid(
+                      year: _year,
+                      earnings: list,
+                      onTapMonth: (m) => setState(() {
+                        _month = m;
+                        _view = _CalView.month;
+                        _selectedDate = null;
+                      }),
+                    )
+                  else ...[
+                    Row(
+                      children: [
+                        for (final w in _weekdays)
+                          Expanded(
+                            child: Center(
+                              child: Text(
+                                w,
+                                style: p.label(size: 11, color: p.text3),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: T.s1),
+                    _buildMonthTable(
+                      leadingBlanks: leadingBlanks,
+                      daysInMonth: daysInMonth,
+                      byDate: byDate,
+                      minProfit: minProfit,
+                      maxProfit: maxProfit,
+                    ),
+                    if (_selectedDate != null) ...[
+                      const SizedBox(height: T.s3),
+                      DayEarningsPanel(date: _selectedDate!),
+                    ] else ...[
+                      const SizedBox(height: T.s2),
+                      Text(
+                        '点击日期格可查看当日标的盈亏明细',
+                        style: p.label(size: 11, color: p.text3),
+                      ),
+                    ],
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMonthTable({
+    required int leadingBlanks,
+    required int daysInMonth,
+    required Map<String, DailyEarning> byDate,
+    required double minProfit,
+    required double maxProfit,
+  }) {
+    final rows = <TableRow>[];
+    var day = 1;
+    final cellCount = leadingBlanks + daysInMonth;
+    final weekCount = (cellCount + 6) ~/ 7;
+    for (var w = 0; w < weekCount; w++) {
+      final cells = <Widget>[];
+      for (var c = 0; c < 7; c++) {
+        final index = w * 7 + c;
+        if (index < leadingBlanks || day > daysInMonth) {
+          cells.add(const SizedBox.shrink());
+        } else {
+          final date = DateTime(_year, _month, day);
+          final dateStr = date.toIso8601String().substring(0, 10);
+          final earning = byDate[dateStr];
+          cells.add(
+            _DayCell(
+              day: day,
+              earning: earning,
+              date: date,
+              minProfit: minProfit,
+              maxProfit: maxProfit,
+              selected:
+                  _selectedDate != null &&
+                  _selectedDate!.year == date.year &&
+                  _selectedDate!.month == date.month &&
+                  _selectedDate!.day == date.day,
+              onTap: earning == null
+                  ? null
+                  : () => setState(() {
+                      if (_selectedDate != null &&
+                          _selectedDate!.year == date.year &&
+                          _selectedDate!.month == date.month &&
+                          _selectedDate!.day == date.day) {
+                        _selectedDate = null;
+                      } else {
+                        _selectedDate = date;
+                      }
+                    }),
+            ),
+          );
+          day++;
+        }
+      }
+      rows.add(TableRow(children: cells));
+    }
+    return Table(
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      columnWidths: {for (var i = 0; i < 7; i++) i: const FlexColumnWidth()},
+      children: rows,
+    );
+  }
+}
+
 class EarningsCalendarPage extends ConsumerStatefulWidget {
   const EarningsCalendarPage({super.key, this.initialDate, this.initialMonth});
 

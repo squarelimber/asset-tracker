@@ -805,61 +805,124 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
     });
   }
 
+  void _showReturnMethodDialog(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('收益率口径'),
+        content: const Text(
+          '用相邻快照之间的盈亏除以该段期初资产，再逐段复利。'
+          '收益率估算将本金变化视为发生在每段期末，并与指数同起点对比。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final snapshots = ref.watch(snapshotsProvider);
+    final p = context.palette;
     return TerminalCard(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       margin: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          OverflowBar(
-            alignment: MainAxisAlignment.spaceBetween,
-            overflowAlignment: OverflowBarAlignment.start,
-            spacing: T.s2,
+          // Row 1: Title + compact info icon on left, crisp pill switcher on right
+          Row(
             children: [
-              const Text(
+              Text(
                 '净值趋势',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: p.text1,
+                ),
               ),
-              Wrap(
-                spacing: T.s1,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  TextButton.icon(
-                    onPressed: _showBenchmarkPanel,
-                    icon: const Icon(Icons.compare_arrows, size: 16),
-                    label: Text(
-                      _benchSelected.isEmpty
-                          ? '指数对比'
-                          : '指数对比 (${_benchSelected.length})',
-                    ),
-                  ),
-                  for (final view in _TrendView.values)
-                    TerminalChoice(
-                      label: view == _TrendView.returnRate ? '收益率' : '净值',
-                      selected: _view == view,
-                      onPressed: () => setState(() => _view = view),
-                    ),
-                ],
+              const SizedBox(width: 4),
+              InkWell(
+                borderRadius: BorderRadius.circular(T.rPill),
+                onTap: () => _showReturnMethodDialog(context),
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: Icon(Icons.info_outline, size: 14, color: p.text3),
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: p.surface2,
+                  borderRadius: BorderRadius.circular(T.rInput),
+                  border: Border.all(color: p.borderSoft),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final view in _TrendView.values)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(T.rInput - 2),
+                        onTap: () => setState(() => _view = view),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _view == view ? p.surface : Colors.transparent,
+                            borderRadius: BorderRadius.circular(T.rInput - 2),
+                            border: _view == view
+                                ? Border.all(color: p.borderSoft)
+                                : null,
+                          ),
+                          child: Text(
+                            view == _TrendView.returnRate ? '收益率' : '净值',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: _view == view
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: _view == view ? p.text1 : p.text3,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ],
           ),
           const SizedBox(height: T.s2),
-          Wrap(
-            spacing: T.s1,
-            runSpacing: T.s1,
-            children: [
-              for (final option in RangeOption.values)
-                TerminalChoice(
-                  label: option.label,
-                  selected: _range == option,
-                  onPressed: option == RangeOption.custom
-                      ? _pickCustomRange
-                      : () => setState(() => _range = option),
-                ),
-            ],
+          // Row 2: Compact pill range bar (single row on standard phones, clean wrap on ultra-narrow screens)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: p.surface2.withValues(alpha: 0.6),
+              borderRadius: BorderRadius.circular(T.rInput + 2),
+              border: Border.all(color: p.borderSoft),
+            ),
+            child: Wrap(
+              spacing: 2,
+              runSpacing: 2,
+              children: [
+                for (final option in RangeOption.values)
+                  TerminalChoice(
+                    label: option.label,
+                    selected: _range == option,
+                    compact: true,
+                    onPressed: option == RangeOption.custom
+                        ? _pickCustomRange
+                        : () => setState(() => _range = option),
+                  ),
+              ],
+            ),
           ),
           const SizedBox(height: T.s2),
           if (_range == RangeOption.custom)
@@ -867,7 +930,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
               padding: const EdgeInsets.only(bottom: T.s2),
               child: Text(
                 '${Formats.date(_customFrom!)} 至 ${Formats.date(_customTo!)}',
-                style: context.palette.mono(size: 11, color: context.palette.text2),
+                style: p.mono(size: 11, color: p.text2),
               ),
             ),
           snapshots.when(
@@ -890,7 +953,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                   child: Center(
                     child: Text(
                       all.isEmpty ? '暂无净值记录' : '所选区间没有净值记录',
-                      style: TextStyle(color: context.palette.text3),
+                      style: TextStyle(color: p.text3),
                     ),
                   ),
                 );
@@ -912,7 +975,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
               final mainPct = isRate
                   ? (rateDelta ?? 0) / 100
                   : (stats?.profitPct ?? 0);
-              final color = context.palette.changeColor(mainValue);
+              final color = p.changeColor(mainValue);
               final hideAmounts = ref.watch(hideAmountsProvider);
               String moneyText(double v) =>
                   hideAmounts ? Formats.masked() : Formats.money(v);
@@ -920,74 +983,62 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (stats != null) ...[
-                    // 布局：左侧纵向说明（区间收益 → 年化/天数），右侧主金额
-                    // 右对齐，与趋势图右缘对齐；ⓘ 挂在收益率旁。
+                    // Hero readout row: primary metric left, benchmark compare action right
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // 左列：区间收益说明（纵向）
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    isRate ? '区间收益' : '区间年化',
-                                    style: context.palette.mono(size: 11, color: context.palette.text3),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Tooltip(
-                                    message:
-                                        '按每段期初资产和扣除本金后的盈亏估算，逐段复利，与指数同起点对比。',
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(
-                                        T.rPill,
-                                      ),
-                                      onTap: () => showDialog<void>(
-                                        context: context,
-                                        builder: (context) => AlertDialog(
-                                          title: const Text('收益率口径'),
-                                          content: const Text(
-                                            '用相邻快照之间的盈亏除以该段期初资产，再逐段复利。'
-                                            '收益率估算将本金变化视为发生在每段期末。',
-                                          ),
-                                          actions: [
-                                            TextButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(context),
-                                              child: const Text('知道了'),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      child: Padding(
-                                        padding: EdgeInsets.all(2),
-                                        child: Icon(
-                                          Icons.info_outline,
-                                          size: 13,
-                                          color: context.palette.text3,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                isRate ? '区间收益率' : '区间盈亏',
+                                style: p.label(size: 11, color: p.text3),
                               ),
                               const SizedBox(height: 2),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    Text(
+                                      isRate
+                                          ? '${mainValue >= 0 ? '+' : ''}${Formats.pct(mainPct)}'
+                                          : '${mainValue >= 0 ? '+' : ''}${moneyText(mainValue)}',
+                                      style: p.mono(
+                                        size: 22,
+                                        weight: FontWeight.w700,
+                                        color: color,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      isRate
+                                          ? '${stats.profit >= 0 ? '+' : ''}${moneyText(stats.profit)}'
+                                          : '${stats.profitPct >= 0 ? '+' : ''}${Formats.pct(stats.profitPct)}',
+                                      style: p.mono(
+                                        size: 12,
+                                        color: isRate ? p.text2 : color,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 3),
                               Text(
                                 isRate
                                     ? '年化 ${rateAnnualized == null ? '--' : Formats.pct(rateAnnualized)}'
                                           ' · ${stats.days} 天'
-                                    : '${stats.days} 天',
-                                style: context.palette.mono(size: 11, color: context.palette.text3),
+                                    : '统计区间 ${stats.days} 天',
+                                style: p.mono(size: 11, color: p.text3),
                               ),
-                              // 方案①：已选指数的区间收益率（与资产同区间、
-                              // 同起点），一眼对比「我的收益率 vs 指数」。
                               if (showBenchmarks)
                                 Padding(
-                                  padding: const EdgeInsets.only(top: 3),
+                                  padding: const EdgeInsets.only(top: 4),
                                   child: Wrap(
                                     spacing: 10,
                                     runSpacing: 2,
@@ -1002,32 +1053,51 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        // 右列：主数值 + 次级小字，右对齐趋势图右缘
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              isRate
-                                  ? '${mainValue >= 0 ? '+' : ''}${Formats.pct(mainPct)}'
-                                  : '${mainValue >= 0 ? '+' : ''}${moneyText(mainValue)}',
-                              style: context.palette.mono(
-                                size: 22,
-                                weight: FontWeight.w700,
-                                color: color,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(T.rPill),
+                          onTap: _showBenchmarkPanel,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _benchSelected.isNotEmpty
+                                  ? p.accent.withValues(alpha: 0.14)
+                                  : p.surface2,
+                              borderRadius: BorderRadius.circular(T.rPill),
+                              border: Border.all(
+                                color: _benchSelected.isNotEmpty
+                                    ? p.accent.withValues(alpha: 0.45)
+                                    : p.borderSoft,
                               ),
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              isRate
-                                  ? '${stats.profit >= 0 ? '+' : ''}${moneyText(stats.profit)}'
-                                  : '${stats.profitPct >= 0 ? '+' : ''}${Formats.pct(stats.profitPct)}',
-                              style: context.palette.mono(
-                                size: 12,
-                                color: isRate ? context.palette.text2 : color,
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.compare_arrows,
+                                  size: 13,
+                                  color: _benchSelected.isNotEmpty
+                                      ? p.accent
+                                      : p.text2,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _benchSelected.isEmpty
+                                      ? '指数对比'
+                                      : '对比 (${_benchSelected.length})',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: _benchSelected.isNotEmpty
+                                        ? p.accent
+                                        : p.text2,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ],
                     ),
@@ -1293,7 +1363,7 @@ class _TrendChartState extends State<_TrendChart> {
         final xInterval = (list.length / labelCount).ceilToDouble();
         // 横向优先：趋势图的价值在于横向长度，纵向保持紧凑（扁矩形）。
         // 手机 ~150px、桌面 ~210px 高度，配合窄 Y 刻度让「长」感更突出。
-        final chartHeight = isPhone ? 150.0 : 210.0;
+        final chartHeight = isPhone ? 168.0 : 216.0;
         final plotSize = Size(
           (constraints.maxWidth - plotLeft).clamp(0.0, double.infinity),
           (chartHeight - plotBottom).clamp(0.0, double.infinity),
@@ -1333,6 +1403,18 @@ class _TrendChartState extends State<_TrendChart> {
                           ),
                         ),
                         borderData: FlBorderData(show: false),
+                        extraLinesData: isRate && axisMin < 0 && axisMax > 0
+                            ? ExtraLinesData(
+                                horizontalLines: [
+                                  HorizontalLine(
+                                    y: 0,
+                                    color: palette.text3.withValues(alpha: 0.45),
+                                    strokeWidth: 1,
+                                    dashArray: const [3, 3],
+                                  ),
+                                ],
+                              )
+                            : const ExtraLinesData(),
                         titlesData: FlTitlesData(
                           leftTitles: AxisTitles(
                             sideTitles: SideTitles(
@@ -1442,7 +1524,7 @@ class _TrendChartState extends State<_TrendChart> {
                             spots: points,
                             isCurved: false,
                             color: palette.trendFrom,
-                            barWidth: 1.6,
+                            barWidth: 2.0,
                             dotData: const FlDotData(show: false),
                             belowBarData: BarAreaData(
                               show: true,

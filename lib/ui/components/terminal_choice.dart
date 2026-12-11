@@ -10,11 +10,13 @@ class TerminalChoice extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onPressed,
+    this.compact = false,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onPressed;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -23,24 +25,34 @@ class TerminalChoice extends StatelessWidget {
       onPressed: onPressed,
       style:
           TextButton.styleFrom(
-            minimumSize: Size(44, Responsive.isPhone(context) ? 44 : 32),
+            minimumSize: compact
+                ? const Size(34, 28)
+                : Size(44, Responsive.isPhone(context) ? 44 : 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            foregroundColor: selected ? context.palette.text1 : context.palette.text2,
-            backgroundColor: selected ? context.palette.surface2 : Colors.transparent,
+            padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 10),
+            foregroundColor: selected
+                ? context.palette.text1
+                : context.palette.text2,
+            backgroundColor: selected
+                ? (compact ? context.palette.surface : context.palette.surface2)
+                : Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(T.rInput),
             ),
-            textStyle: const TextStyle(
+            textStyle: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w500,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             ),
           ).copyWith(
             overlayColor: Theme.of(context).textButtonTheme.style?.overlayColor,
             side: WidgetStateBorderSide.fromMap({
               WidgetState.focused: BorderSide(color: context.palette.accent),
               WidgetState.any: selected
-                  ? BorderSide(color: context.palette.border)
+                  ? BorderSide(
+                      color: compact
+                          ? context.palette.borderSoft
+                          : context.palette.border,
+                    )
                   : BorderSide.none,
             }),
           ),

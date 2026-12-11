@@ -6,23 +6,25 @@ import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
+import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/holding_cost.dart';
-import '../../../core/symbols.dart';
 import '../../../domain/performance_metrics.dart';
 import '../../../domain/target_allocation.dart';
 import '../../components/overview_app_bar_actions.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
+import '../calendar/earnings_calendar_page.dart' show EarningsCalendarCard;
 import '../portfolio/portfolio_analysis_page.dart';
 import '../portfolio/portfolio_page.dart' show summaryProvider;
 import '../portfolio/portfolio_widgets.dart' show NetWorthChart;
 import '../portfolio/target_allocation_dialog.dart';
-import '../stats/risk_metrics_card.dart';
+import '../stats/risk_metrics_card.dart' show showRiskFreeRateDialog;
 
 /// Unified Review hub ("复盘") combining:
-/// - Tab 0: 收益与绩效 (Long-term Net Worth / TWR trend + M2 Performance metrics + Earnings Calendar links)
+/// - Tab 0: 收益与绩效 (Net Worth / Return trend + Unified Portfolio Performance +
+///   Inline Earnings Calendar + Side-by-side Category & Instrument attribution cards)
 /// - Tab 1: 账户健康度 (Concentration, target allocation deviation, debt leverage, cash buffer + alerts)
 /// - Tab 2: AI 投顾 (Directly embeds PortfolioAnalysisPage — zero second-level jump)
 class ReviewPage extends ConsumerStatefulWidget {
@@ -45,22 +47,7 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text('复盘'),
-        actions: [
-          Tooltip(
-            message: '收益日历',
-            child: TextButton.icon(
-              onPressed: () => context.push(
-                Uri(
-                  path: '/earnings-calendar',
-                  queryParameters: {'date': Formats.date(DateTime.now())},
-                ).toString(),
-              ),
-              icon: const Icon(Icons.calendar_month_outlined, size: 17),
-              label: const Text('收益日历'),
-            ),
-          ),
-          const OverviewAppBarActions(),
-        ],
+        actions: const [OverviewAppBarActions()],
       ),
       body: ResponsiveShell(
         padding: EdgeInsets.zero,
@@ -108,9 +95,32 @@ class _PerformanceTab extends ConsumerWidget {
 
   final AppPalette palette;
 
+  void _showPerformanceMethodDialog(BuildContext context, double rfRate) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('组合绩效口径'),
+        content: Text(
+          '• 时间加权收益 (TWR)：按每日净值分段复利，剔除充提与余额校准干扰，衡量策略本身表现。\n'
+          '• 资金加权年化 (XIRR)：计入资金进出时点与金额权重，反映你的真实资金年化回报。\n'
+          '• 最大回撤：基于 TWR 曲线计算高点至低点最大跌幅及修复天数。\n'
+          '• 夏普比率与波动率：按 252 个交易日年化波动率，并结合当前无风险年利率（${Formats.pct(rfRate)}）估算。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final perfAsync = ref.watch(performanceSummaryProvider);
+    final rfRate =
+        ref.watch(riskFreeRateProvider).valueOrNull ?? defaultRiskFreeRate;
     final hidden = ref.watch(hideAmountsProvider);
     final perf = perfAsync.valueOrNull;
 
@@ -124,116 +134,161 @@ class _PerformanceTab extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Long-term asset trend chart (moved cleanly from Overview -> Review)
-        NetWorthChart(),
+        // 1. Long-term net worth & return trend chart
+        const NetWorthChart(),
         const SizedBox(height: T.s3),
-        // M2 Performance summary card (TWR, XIRR, Max Drawdown, Volatility, Sharpe)
+        // 2. Unified Portfolio Performance card (merges TWR/XIRR/Drawdown + Sharpe/Volatility/RF rate)
         TerminalCard(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          margin: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Expanded(child: SectionHeader(label: '组合绩效引擎')),
-                  if (perf != null && perf.days > 0)
+                  Text(
+                    '组合绩效',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: palette.text1,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(T.rPill),
+                    onTap: () => _showPerformanceMethodDialog(context, rfRate),
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: Icon(
+                        Icons.info_outline,
+                        size: 14,
+                        color: palette.text3,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (perf != null && perf.days > 0) ...[
                     Text(
-                      '样本 ${perf.days} 天',
+                      '${perf.days}天',
                       style: palette.mono(size: 11, color: palette.text3),
                     ),
+                    const SizedBox(width: 8),
+                  ],
+                  InkWell(
+                    borderRadius: BorderRadius.circular(T.rPill),
+                    onTap: () => showRiskFreeRateDialog(context, rfRate),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.surface2,
+                        borderRadius: BorderRadius.circular(T.rPill),
+                        border: Border.all(color: palette.borderSoft),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.tune, size: 12, color: palette.text2),
+                          const SizedBox(width: 4),
+                          Text(
+                            '无风险 ${Formats.pct(rfRate)}',
+                            style: palette.mono(
+                              size: 10.5,
+                              weight: FontWeight.w500,
+                              color: palette.text2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: T.s3),
+              Row(
+                children: [
+                  Expanded(
+                    child: _PerfBox(
+                      label: '时间加权收益 (TWR)',
+                      value: fmtPct(perf?.twr),
+                      sub: '剔除充提与对账干扰',
+                      color: perf?.twr == null
+                          ? palette.text2
+                          : palette.changeColor(perf!.twr!),
+                    ),
+                  ),
+                  const SizedBox(width: T.s2),
+                  Expanded(
+                    child: _PerfBox(
+                      label: '资金加权年化 (XIRR)',
+                      value: fmtPct(perf?.xirr),
+                      sub: '计入资金进出时点',
+                      color: perf?.xirr == null
+                          ? palette.text2
+                          : palette.changeColor(perf!.xirr!),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: T.s2),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final cols = constraints.maxWidth >= 680 ? 4 : 2;
-                  return GridView.count(
-                    crossAxisCount: cols,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: T.s2,
-                    crossAxisSpacing: T.s2,
-                    childAspectRatio: cols == 4 ? 1.85 : 1.75,
-                    children: [
-                      _PerfBox(
-                        label: '时间加权收益 (TWR)',
-                        value: fmtPct(perf?.twr),
-                        sub: '剔除充提与对账干扰',
-                        color: perf?.twr == null
-                            ? palette.text2
-                            : palette.changeColor(perf!.twr!),
-                      ),
-                      _PerfBox(
-                        label: '资金加权年化 (XIRR)',
-                        value: fmtPct(perf?.xirr),
-                        sub: '计入资金进出时点权重',
-                        color: perf?.xirr == null
-                            ? palette.text2
-                            : palette.changeColor(perf!.xirr!),
-                      ),
-                      _PerfBox(
-                        label: '最大回撤',
-                        value: fmtPct(perf?.maxDrawdown, signed: false),
-                        sub: _drawdownSub(perf),
-                        color: perf?.maxDrawdown == null
-                            ? palette.text2
-                            : palette.down,
-                      ),
-                      _PerfBox(
-                        label: '夏普比率 / 波动',
-                        value: hidden
-                            ? '****'
-                            : (perf?.sharpeRatio?.toStringAsFixed(2) ?? '--'),
-                        sub: perf?.annualizedVolatility == null
-                            ? '样本不足'
-                            : '年化波动 ${Formats.pct(perf!.annualizedVolatility!)}',
-                        color: palette.text1,
-                      ),
-                    ],
-                  );
-                },
+              Row(
+                children: [
+                  Expanded(
+                    child: _PerfBox(
+                      label: '最大回撤',
+                      value: fmtPct(perf?.maxDrawdown, signed: false),
+                      sub: _drawdownSub(perf),
+                      color: perf?.maxDrawdown == null
+                          ? palette.text2
+                          : palette.down,
+                    ),
+                  ),
+                  const SizedBox(width: T.s2),
+                  Expanded(
+                    child: _PerfBox(
+                      label: '夏普比率',
+                      value: hidden
+                          ? '****'
+                          : (perf?.sharpeRatio?.toStringAsFixed(2) ?? '--'),
+                      sub: perf?.annualizedVolatility == null
+                          ? '样本不足'
+                          : '年化波动 ${Formats.pct(perf!.annualizedVolatility!)}',
+                      color: palette.text1,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
         const SizedBox(height: T.s3),
-        // Preserve existing RiskMetricsCard (with customizable risk-free rate)
-        const RiskMetricsCard(),
+        // 3. Inline Earnings Calendar (month/year heatmap + tap date for daily breakdown)
+        const EarningsCalendarCard(),
         const SizedBox(height: T.s3),
-        // Quick links to detailed earnings views
-        TerminalCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionHeader(label: '收益明细与统计'),
-              const SizedBox(height: T.s2),
-              Wrap(
-                spacing: T.s2,
-                runSpacing: T.s2,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => context.push('/earnings-calendar'),
-                    icon: const Icon(Icons.calendar_month_outlined, size: 16),
-                    label: const Text('每日收益日历'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => context.push('/product-earnings'),
-                    icon: const Icon(Icons.leaderboard_outlined, size: 16),
-                    label: const Text('标的收益排行'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => context.push('/category-earnings'),
-                    icon: const Icon(Icons.pie_chart_outline, size: 16),
-                    label: const Text('分类收益归因'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => context.push('/stats'),
-                    icon: const Icon(Icons.assessment_outlined, size: 16),
-                    label: const Text('交易统计报表'),
-                  ),
-                ],
+        // 4. Side-by-side attribution entry cards: 分类收益 | 标的收益
+        Row(
+          children: [
+            Expanded(
+              child: _AttributionEntryCard(
+                icon: Icons.pie_chart_outline,
+                title: '分类收益',
+                subtitle: '按资产大类归因',
+                onTap: () => context.push('/category-earnings'),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: T.s2),
+            Expanded(
+              child: _AttributionEntryCard(
+                icon: Icons.leaderboard_outlined,
+                title: '标的收益',
+                subtitle: '单标的红黑排行',
+                onTap: () => context.push('/product-earnings'),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -249,7 +304,7 @@ class _PerformanceTab extends ConsumerWidget {
     final end = p.maxDrawdownEnd!.length >= 10
         ? p.maxDrawdownEnd!.substring(5)
         : p.maxDrawdownEnd!;
-    final rec = p.recoveryDays == null ? '未完全修复' : '${p.recoveryDays}天修复';
+    final rec = p.recoveryDays == null ? '未修复' : '${p.recoveryDays}天修复';
     return '$start→$end · $rec';
   }
 }
@@ -271,42 +326,105 @@ class _PerfBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
-        color: palette.bg,
+        color: palette.surface2.withValues(alpha: 0.55),
         border: Border.all(color: palette.borderSoft),
         borderRadius: BorderRadius.circular(T.rInput),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: palette.label(size: 10, color: palette.text3),
+            style: palette.label(size: 11, color: palette.text3),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 5),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               value,
               style: palette.mono(
-                size: 16,
+                size: 18,
                 weight: FontWeight.w700,
                 color: color,
               ),
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 4),
           Text(
             sub,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: palette.mono(size: 9, color: palette.text3),
+            style: palette.mono(size: 10, color: palette.text3),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AttributionEntryCard extends StatelessWidget {
+  const _AttributionEntryCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return TerminalCard(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: p.accent.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(T.rInput),
+            ),
+            child: Icon(icon, size: 18, color: p.accent),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.text1,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: p.label(size: 11, color: p.text3),
+                ),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right, size: 17, color: p.text3),
         ],
       ),
     );
@@ -386,6 +504,8 @@ class _HealthTab extends ConsumerWidget {
     if (cashRatio < 0.05 && totalAssets > 0) score -= 10;
     score = score.clamp(0, 100);
 
+    final scoreColor = score >= 80 ? palette.down : palette.warning;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -398,22 +518,22 @@ class _HealthTab extends ConsumerWidget {
                   const Expanded(child: SectionHeader(label: '账户健康度体检')),
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
+                      horizontal: 10,
+                      vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: palette.surface2,
+                      color: scoreColor.withValues(alpha: 0.14),
                       border: Border.all(
-                        color: score >= 80 ? palette.down : palette.warning,
+                        color: scoreColor.withValues(alpha: 0.42),
                       ),
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(T.rPill),
                     ),
                     child: Text(
                       '$score 分 · ${score >= 80 ? '良好' : '建议关注'}',
                       style: palette.mono(
                         size: 11,
                         weight: FontWeight.w600,
-                        color: score >= 80 ? palette.down : palette.warning,
+                        color: scoreColor,
                       ),
                     ),
                   ),
@@ -422,7 +542,8 @@ class _HealthTab extends ConsumerWidget {
               const SizedBox(height: T.s3),
               _HealthItem(
                 title: '单一标的集中度（$topName）',
-                trailing: '${Formats.pct(topPct)} · ${topPct > 0.25 ? '偏高 (>25%)' : '健康'}',
+                trailing:
+                    '${Formats.pct(topPct)} · ${topPct > 0.25 ? '偏高 (>25%)' : '健康'}',
                 ratio: (topPct / 0.40).clamp(0.0, 1.0),
                 warn: topPct > 0.25,
               ),
@@ -448,14 +569,16 @@ class _HealthTab extends ConsumerWidget {
               const SizedBox(height: T.s3),
               _HealthItem(
                 title: '资产负债率（总负债 / 总资产）',
-                trailing: '${Formats.pct(debtRatio)} · ${debtRatio > 0.30 ? '偏高' : '健康'}',
+                trailing:
+                    '${Formats.pct(debtRatio)} · ${debtRatio > 0.30 ? '偏高' : '健康'}',
                 ratio: (debtRatio / 0.50).clamp(0.0, 1.0),
                 warn: debtRatio > 0.30,
               ),
               const SizedBox(height: T.s3),
               _HealthItem(
                 title: '高流动性现金与活期缓冲',
-                trailing: '${Formats.pct(cashRatio)} · ${cashRatio >= 0.10 ? '充裕' : '偏紧'}',
+                trailing:
+                    '${Formats.pct(cashRatio)} · ${cashRatio >= 0.10 ? '充裕' : '偏紧'}',
                 ratio: (cashRatio / 0.30).clamp(0.0, 1.0),
                 warn: cashRatio < 0.05 && totalAssets > 0,
               ),
@@ -560,7 +683,7 @@ class _HealthItem extends StatelessWidget {
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: palette.text1),
+                style: TextStyle(fontSize: 12.5, color: palette.text1),
               ),
             ),
             const SizedBox(width: T.s2),
@@ -570,13 +693,13 @@ class _HealthItem extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 5),
+        const SizedBox(height: 6),
         ClipRRect(
-          borderRadius: BorderRadius.circular(2),
+          borderRadius: BorderRadius.circular(T.rPill),
           child: LinearProgressIndicator(
             value: ratio,
-            minHeight: 5,
-            backgroundColor: palette.bg,
+            minHeight: 6,
+            backgroundColor: palette.surface2,
             color: barColor,
           ),
         ),

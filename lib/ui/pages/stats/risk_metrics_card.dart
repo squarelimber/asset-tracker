@@ -1,7 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../app/providers.dart';
+import '../../../app/providers.dart'
+    show
+        daoProvider,
+        defaultRiskFreeRate,
+        hideAmountsProvider,
+        historyDirtyFlagProvider,
+        historyFullRebuildFlagProvider,
+        holdingsProvider,
+        riskFreeRateProvider,
+        riskFreeRateSettingKey,
+        riskHistoryTombstonesProvider,
+        snapshotsProvider,
+        transactionsProvider;
 import '../../../core/formats.dart';
 import '../../../core/history_sync.dart';
 import '../../../data/database.dart';
@@ -10,18 +22,15 @@ import '../../../domain/risk_metrics.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
 
-const riskFreeRateSettingKey = 'risk_free_rate_annual';
-const defaultRiskFreeRate = 0.01;
+export '../../../app/providers.dart'
+    show defaultRiskFreeRate, riskFreeRateProvider, riskFreeRateSettingKey;
 
-/// The persisted value is a fraction: 0.01 represents 1% per year.
-final riskFreeRateProvider = StreamProvider<double>((ref) {
-  return ref.watch(daoProvider).watchSetting(riskFreeRateSettingKey).map((raw) {
-    final value = double.tryParse(raw ?? '');
-    return value != null && value.isFinite && value >= -0.05 && value <= 1
-        ? value
-        : defaultRiskFreeRate;
-  });
-});
+Future<void> showRiskFreeRateDialog(BuildContext context, double current) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _RiskFreeRateDialog(current: current),
+  );
+}
 
 class RiskMetricsCard extends ConsumerWidget {
   const RiskMetricsCard({super.key});

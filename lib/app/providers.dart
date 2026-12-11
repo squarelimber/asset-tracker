@@ -473,13 +473,28 @@ final productEarningsServiceProvider = Provider<ProductEarningsService>(
   ),
 );
 
+const riskFreeRateSettingKey = 'risk_free_rate_annual';
+const defaultRiskFreeRate = 0.01;
+
+/// Persisted annual risk-free rate fraction (e.g. 0.01 = 1% / year).
+final riskFreeRateProvider = StreamProvider<double>((ref) {
+  return ref.watch(daoProvider).watchSetting(riskFreeRateSettingKey).map((raw) {
+    final value = double.tryParse(raw ?? '');
+    return value != null && value.isFinite && value >= -0.05 && value <= 1
+        ? value
+        : defaultRiskFreeRate;
+  });
+});
+
 /// Standard portfolio performance summary (TWR, XIRR, Max Drawdown,
 /// Volatility, Sharpe ratio) derived from daily CNY snapshots.
 final performanceSummaryProvider = FutureProvider<PerformanceSummary>((
   ref,
 ) async {
   final snapshots = await ref.watch(snapshotsProvider.future);
-  return const PerformanceCalculator().compute(snapshots);
+  final rf =
+      ref.watch(riskFreeRateProvider).valueOrNull ?? defaultRiskFreeRate;
+  return const PerformanceCalculator().compute(snapshots, riskFreeRate: rf);
 });
 
 /// Cross-account grouped positions keyed by canonical instrument identity.
