@@ -10,7 +10,9 @@ import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../domain/performance_metrics.dart';
+import '../../../domain/range_stats.dart';
 import '../../../domain/target_allocation.dart';
+import '../../components/modern_dialog.dart';
 import '../../components/overview_app_bar_actions.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
@@ -20,7 +22,6 @@ import '../portfolio/portfolio_analysis_page.dart';
 import '../portfolio/portfolio_page.dart' show summaryProvider;
 import '../portfolio/portfolio_widgets.dart' show NetWorthChart;
 import '../portfolio/target_allocation_dialog.dart';
-import '../stats/risk_metrics_card.dart' show showRiskFreeRateDialog;
 
 /// Unified Review hub ("复盘") combining:
 /// - Tab 0: 收益与绩效 (Net Worth / Return trend + Unified Portfolio Performance +
@@ -90,21 +91,38 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
   }
 }
 
-class _PerformanceTab extends ConsumerWidget {
+class _PerformanceTab extends ConsumerStatefulWidget {
   const _PerformanceTab({required this.palette});
 
   final AppPalette palette;
 
-  void _showPerformanceMethodDialog(BuildContext context, double rfRate) {
+  @override
+  ConsumerState<_PerformanceTab> createState() => _PerformanceTabState();
+}
+
+class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
+  RangeOption _range = RangeOption.ytd;
+  DateTime? _customFrom;
+  DateTime? _customTo;
+
+  void _showPerformanceMethodDialog(
+    BuildContext context, {
+    required double rfRate,
+    required String? effectiveStartDate,
+  }) {
+    final startNote = effectiveStartDate == null
+        ? '未设置起始日限制'
+        : '已设定从 $effectiveStartDate 起算（更早快照不计入）';
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('组合绩效口径'),
         content: Text(
+          '• 统计区间与上方净值趋势图实时联动；$startNote。\n'
           '• 时间加权收益 (TWR)：按每日净值分段复利，剔除充提与余额校准干扰，衡量策略本身表现。\n'
-          '• 资金加权年化 (XIRR)：计入资金进出时点与金额权重，反映你的真实资金年化回报。\n'
-          '• 最大回撤：基于 TWR 曲线计算高点至低点最大跌幅及修复天数。\n'
-          '• 夏普比率与波动率：按 252 个交易日年化波动率，并结合当前无风险年利率（${Formats.pct(rfRate)}）估算。',
+          '• 资金加权年化 (XIRR)：计入资金进出时点与金额权重，反映真实资金年化回报（区间满 30 天展示）。\n'
+          '• 最大回撤：基于 TWR 曲线计算区间内高点至低点最大跌幅及修复天数。\n'
+          '• 夏普比率与波动率：按 252 个交易日年化波动率，并结合无风险年利率（${Formats.pct(rfRate)}）估算（区间满 30 天展示）。',
         ),
         actions: [
           TextButton(
@@ -116,13 +134,46 @@ class _PerformanceTab extends ConsumerWidget {
     );
   }
 
+  Future<void> _openSettings(
+    BuildContext context, {
+    required String? startDate,
+    required double rfRate,
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _PerformanceSettingsDialog(
+        currentStartDate: startDate,
+        currentRiskFreeRate: rfRate,
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final perfAsync = ref.watch(performanceSummaryProvider);
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final allSnapshots =
+        ref.watch(snapshotsProvider).valueOrNull ?? const <SnapshotRow>[];
     final rfRate =
         ref.watch(riskFreeRateProvider).valueOrNull ?? defaultRiskFreeRate;
+    final effectiveStartDate =
+        ref.watch(performanceStartDateProvider).valueOrNull;
     final hidden = ref.watch(hideAmountsProvider);
-    final perf = perfAsync.valueOrNull;
+
+    final filteredSnapshots = const RangeStatsCalculator().filterForRange(
+      allSnapshots,
+      range: _range,
+      now: DateTime.now(),
+      customFrom: _customFrom,
+      customTo: _customTo,
+      effectiveStartDate: effectiveStartDate,
+    );
+    final perf = const PerformanceCalculator().compute(
+      filteredSnapshots,
+      riskFreeRate: rfRate,
+    );
+    final shortWindow =
+        perf.days >= 2 &&
+        perf.spanDays < PerformanceCalculator.defaultMinAnnualizeDays;
 
     String fmtPct(double? v, {bool signed = true}) {
       if (v == null || !v.isFinite) return '--';
@@ -131,13 +182,29 @@ class _PerformanceTab extends ConsumerWidget {
       return '$prefix${Formats.pct(v)}';
     }
 
+    final rangeLabel = _range == RangeOption.custom &&
+            _customFrom != null &&
+            _customTo != null
+        ? '自定义'
+        : _range.label;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Long-term net worth & return trend chart
-        const NetWorthChart(),
+        // 1. Long-term net worth & return trend chart (range-linked with performance below)
+        NetWorthChart(
+          range: _range,
+          customFrom: _customFrom,
+          customTo: _customTo,
+          effectiveStartDate: effectiveStartDate,
+          onRangeChanged: (next, from, to) => setState(() {
+            _range = next;
+            _customFrom = from;
+            _customTo = to;
+          }),
+        ),
         const SizedBox(height: T.s3),
-        // 2. Unified Portfolio Performance card (merges TWR/XIRR/Drawdown + Sharpe/Volatility/RF rate)
+        // 2. Unified Portfolio Performance card (synced with trend range + persisted start date)
         TerminalCard(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           margin: EdgeInsets.zero,
@@ -157,7 +224,11 @@ class _PerformanceTab extends ConsumerWidget {
                   const SizedBox(width: 4),
                   InkWell(
                     borderRadius: BorderRadius.circular(T.rPill),
-                    onTap: () => _showPerformanceMethodDialog(context, rfRate),
+                    onTap: () => _showPerformanceMethodDialog(
+                      context,
+                      rfRate: rfRate,
+                      effectiveStartDate: effectiveStartDate,
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.all(3),
                       child: Icon(
@@ -168,37 +239,57 @@ class _PerformanceTab extends ConsumerWidget {
                     ),
                   ),
                   const Spacer(),
-                  if (perf != null && perf.days > 0) ...[
-                    Text(
-                      '${perf.days}天',
+                  Flexible(
+                    child: Text(
+                      perf.days > 0 ? '$rangeLabel · ${perf.days}天' : rangeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: palette.mono(size: 11, color: palette.text3),
                     ),
-                    const SizedBox(width: 8),
-                  ],
+                  ),
+                  const SizedBox(width: 8),
                   InkWell(
                     borderRadius: BorderRadius.circular(T.rPill),
-                    onTap: () => showRiskFreeRateDialog(context, rfRate),
+                    onTap: () => _openSettings(
+                      context,
+                      startDate: effectiveStartDate,
+                      rfRate: rfRate,
+                    ),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: palette.surface2,
+                        color: effectiveStartDate != null
+                            ? palette.accent.withValues(alpha: 0.14)
+                            : palette.surface2,
                         borderRadius: BorderRadius.circular(T.rPill),
-                        border: Border.all(color: palette.borderSoft),
+                        border: Border.all(
+                          color: effectiveStartDate != null
+                              ? palette.accent.withValues(alpha: 0.45)
+                              : palette.borderSoft,
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.tune, size: 12, color: palette.text2),
+                          Icon(
+                            Icons.tune,
+                            size: 12,
+                            color: effectiveStartDate != null
+                                ? palette.accent
+                                : palette.text2,
+                          ),
                           const SizedBox(width: 4),
                           Text(
-                            '无风险 ${Formats.pct(rfRate)}',
-                            style: palette.mono(
-                              size: 10.5,
-                              weight: FontWeight.w500,
-                              color: palette.text2,
+                            '口径设置',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: effectiveStartDate != null
+                                  ? palette.accent
+                                  : palette.text2,
                             ),
                           ),
                         ],
@@ -207,28 +298,82 @@ class _PerformanceTab extends ConsumerWidget {
                   ),
                 ],
               ),
+              if (effectiveStartDate != null) ...[
+                const SizedBox(height: T.s2),
+                InkWell(
+                  borderRadius: BorderRadius.circular(T.rInput),
+                  onTap: () => _openSettings(
+                    context,
+                    startDate: effectiveStartDate,
+                    rfRate: rfRate,
+                  ),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.accent.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(T.rInput),
+                      border: Border.all(
+                        color: palette.accent.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.event_available_outlined,
+                          size: 13,
+                          color: palette.accent,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '统计起始日 $effectiveStartDate（更早数据已排除）',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: palette.label(
+                              size: 11,
+                              color: palette.text2,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '修改',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: palette.accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: T.s3),
               Row(
                 children: [
                   Expanded(
                     child: _PerfBox(
                       label: '时间加权收益 (TWR)',
-                      value: fmtPct(perf?.twr),
+                      value: fmtPct(perf.twr),
                       sub: '剔除充提与对账干扰',
-                      color: perf?.twr == null
+                      color: perf.twr == null
                           ? palette.text2
-                          : palette.changeColor(perf!.twr!),
+                          : palette.changeColor(perf.twr!),
                     ),
                   ),
                   const SizedBox(width: T.s2),
                   Expanded(
                     child: _PerfBox(
                       label: '资金加权年化 (XIRR)',
-                      value: fmtPct(perf?.xirr),
-                      sub: '计入资金进出时点',
-                      color: perf?.xirr == null
+                      value: fmtPct(perf.xirr),
+                      sub: shortWindow ? '不足30天暂不年化' : '计入资金进出时点',
+                      color: perf.xirr == null
                           ? palette.text2
-                          : palette.changeColor(perf!.xirr!),
+                          : palette.changeColor(perf.xirr!),
                     ),
                   ),
                 ],
@@ -239,9 +384,9 @@ class _PerformanceTab extends ConsumerWidget {
                   Expanded(
                     child: _PerfBox(
                       label: '最大回撤',
-                      value: fmtPct(perf?.maxDrawdown, signed: false),
+                      value: fmtPct(perf.maxDrawdown, signed: false),
                       sub: _drawdownSub(perf),
-                      color: perf?.maxDrawdown == null
+                      color: perf.maxDrawdown == null
                           ? palette.text2
                           : palette.down,
                     ),
@@ -252,10 +397,12 @@ class _PerformanceTab extends ConsumerWidget {
                       label: '夏普比率',
                       value: hidden
                           ? '****'
-                          : (perf?.sharpeRatio?.toStringAsFixed(2) ?? '--'),
-                      sub: perf?.annualizedVolatility == null
+                          : (perf.sharpeRatio?.toStringAsFixed(2) ?? '--'),
+                      sub: shortWindow
+                          ? '不足30天暂不年化'
+                          : perf.annualizedVolatility == null
                           ? '样本不足'
-                          : '年化波动 ${Formats.pct(perf!.annualizedVolatility!)}',
+                          : '波动 ${Formats.pct(perf.annualizedVolatility!)} · 无风险 ${Formats.pct(rfRate)}',
                       color: palette.text1,
                     ),
                   ),
@@ -294,8 +441,8 @@ class _PerformanceTab extends ConsumerWidget {
     );
   }
 
-  static String _drawdownSub(PerformanceSummary? p) {
-    if (p == null || p.maxDrawdownStart == null || p.maxDrawdownEnd == null) {
+  static String _drawdownSub(PerformanceSummary p) {
+    if (p.maxDrawdownStart == null || p.maxDrawdownEnd == null) {
       return '暂无回撤区间';
     }
     final start = p.maxDrawdownStart!.length >= 10
@@ -306,6 +453,200 @@ class _PerformanceTab extends ConsumerWidget {
         : p.maxDrawdownEnd!;
     final rec = p.recoveryDays == null ? '未修复' : '${p.recoveryDays}天修复';
     return '$start→$end · $rec';
+  }
+}
+
+class _PerformanceSettingsDialog extends ConsumerStatefulWidget {
+  const _PerformanceSettingsDialog({
+    required this.currentStartDate,
+    required this.currentRiskFreeRate,
+  });
+
+  final String? currentStartDate;
+  final double currentRiskFreeRate;
+
+  @override
+  ConsumerState<_PerformanceSettingsDialog> createState() =>
+      _PerformanceSettingsDialogState();
+}
+
+class _PerformanceSettingsDialogState
+    extends ConsumerState<_PerformanceSettingsDialog> {
+  late String? _startDate = widget.currentStartDate;
+  late final TextEditingController _rfCtrl = TextEditingController(
+    text: Formats.plainNum(widget.currentRiskFreeRate * 100, decimals: 4),
+  );
+  String? _rfError;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _rfCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickStartDate() async {
+    final now = DateTime.now();
+    final initial =
+        (_startDate != null ? DateTime.tryParse(_startDate!) : null) ??
+        DateTime(now.year, 1, 1);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isAfter(now) ? now : initial,
+      firstDate: DateTime(2000),
+      lastDate: now,
+      helpText: '选择有效统计起始日',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _startDate = Formats.date(picked));
+  }
+
+  Future<void> _save() async {
+    final pct = double.tryParse(_rfCtrl.text.trim());
+    if (pct == null || !pct.isFinite || pct < -5 || pct > 100) {
+      setState(() => _rfError = '请输入 -5 到 100 之间的年利率');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _rfError = null;
+    });
+    try {
+      final dao = ref.read(daoProvider);
+      await dao.setSetting(performanceStartDateSettingKey, _startDate ?? '');
+      await dao.setSetting(riskFreeRateSettingKey, '${pct / 100}');
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _rfError = '保存失败，请重试';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final thisYearStart = '${DateTime.now().year}-01-01';
+    return ModernDialog(
+      icon: Icons.tune,
+      iconColor: p.accent,
+      title: '绩效口径设置',
+      subtitle: '屏蔽早年不完整账本，并调整夏普比率无风险利率',
+      closeDisabled: _saving,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DialogSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '有效统计起始日（可选）',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: p.text2,
+                  ),
+                ),
+                const SizedBox(height: T.s2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _startDate ?? '未限制（统计全部历史快照）',
+                        style: p.mono(
+                          size: 13.5,
+                          weight: FontWeight.w600,
+                          color: _startDate != null ? p.text1 : p.text3,
+                        ),
+                      ),
+                    ),
+                    if (_startDate != null)
+                      TextButton(
+                        onPressed: _saving
+                            ? null
+                            : () => setState(() => _startDate = null),
+                        child: const Text('清空'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: T.s2),
+                Wrap(
+                  spacing: T.s2,
+                  runSpacing: T.s1,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _saving
+                          ? null
+                          : () => setState(() => _startDate = thisYearStart),
+                      icon: const Icon(Icons.today_outlined, size: 15),
+                      label: Text('今年初 ($thisYearStart)'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _saving ? null : _pickStartDate,
+                      icon: const Icon(Icons.calendar_month_outlined, size: 15),
+                      label: const Text('自选日期…'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: T.s2),
+                Text(
+                  '设定后，净值趋势图与组合绩效（含「全部」区间）都会自动过滤该日期之前的快照，跨年仍持续生效。',
+                  style: p.label(size: 11, color: p.text3),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: T.s3),
+          DialogSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '夏普比率无风险年利率',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: p.text2,
+                  ),
+                ),
+                const SizedBox(height: T.s2),
+                TextField(
+                  controller: _rfCtrl,
+                  enabled: !_saving,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: '年利率（%）',
+                    suffixText: '%',
+                    errorText: _rfError,
+                    helperText: '默认 1.0%，可参考国债或货币基金年化收益',
+                  ),
+                  onSubmitted: (_) {
+                    if (!_saving) _save();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(_saving ? '保存中…' : '保存'),
+        ),
+      ],
+    );
   }
 }
 

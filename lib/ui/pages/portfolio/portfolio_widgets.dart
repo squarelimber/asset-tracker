@@ -614,9 +614,29 @@ class _AllocationCardState extends ConsumerState<AllocationCard> {
 
 /// Net worth and return trends with range statistics and benchmark overlays.
 class NetWorthChart extends ConsumerStatefulWidget {
-  const NetWorthChart({super.key, this.clock = DateTime.now});
+  const NetWorthChart({
+    super.key,
+    this.clock = DateTime.now,
+    this.range,
+    this.customFrom,
+    this.customTo,
+    this.effectiveStartDate,
+    this.onRangeChanged,
+  });
 
   final DateTime Function() clock;
+  final RangeOption? range;
+  final DateTime? customFrom;
+  final DateTime? customTo;
+
+  /// Optional lower-bound date (`yyyy-MM-dd`) that filters out incomplete
+  /// pre-start historical snapshots across all preset ranges.
+  final String? effectiveStartDate;
+
+  /// Notifies parent when the user changes the range or custom dates so
+  /// sibling cards (such as Portfolio Performance) stay in sync.
+  final void Function(RangeOption range, DateTime? customFrom, DateTime? customTo)?
+      onRangeChanged;
 
   @override
   ConsumerState<NetWorthChart> createState() => _NetWorthChartState();
@@ -628,6 +648,23 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
   DateTime? _customFrom;
   DateTime? _customTo;
   _TrendView _view = _TrendView.returnRate;
+
+  RangeOption get _activeRange => widget.range ?? _range;
+  DateTime? get _activeCustomFrom =>
+      widget.range != null ? widget.customFrom : _customFrom;
+  DateTime? get _activeCustomTo =>
+      widget.range != null ? widget.customTo : _customTo;
+
+  void _selectRange(RangeOption next, {DateTime? from, DateTime? to}) {
+    final nextFrom = from ?? _activeCustomFrom;
+    final nextTo = to ?? _activeCustomTo;
+    setState(() {
+      _range = next;
+      _customFrom = nextFrom;
+      _customTo = nextTo;
+    });
+    widget.onRangeChanged?.call(next, nextFrom, nextTo);
+  }
 
   /// Benchmark indexes: symbol, label, line color.
   static const _benchIndexes = [
@@ -781,13 +818,13 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
     final now = widget.clock();
     final from = await showDatePicker(
       context: context,
-      initialDate: _customFrom ?? now.subtract(const Duration(days: 90)),
+      initialDate: _activeCustomFrom ?? now.subtract(const Duration(days: 90)),
       firstDate: DateTime(2000),
       lastDate: now,
       helpText: '选择起始日期',
     );
     if (from == null || !mounted) return;
-    final previousTo = _customTo;
+    final previousTo = _activeCustomTo;
     final to = await showDatePicker(
       context: context,
       initialDate: previousTo != null && !previousTo.isBefore(from)
@@ -798,11 +835,7 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
       helpText: '选择结束日期',
     );
     if (to == null || !mounted) return;
-    setState(() {
-      _customFrom = from;
-      _customTo = to;
-      _range = RangeOption.custom;
-    });
+    _selectRange(RangeOption.custom, from: from, to: to);
   }
 
   void _showReturnMethodDialog(BuildContext context) {
@@ -915,37 +948,36 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                 for (final option in RangeOption.values)
                   TerminalChoice(
                     label: option.label,
-                    selected: _range == option,
+                    selected: _activeRange == option,
                     compact: true,
                     onPressed: option == RangeOption.custom
                         ? _pickCustomRange
-                        : () => setState(() => _range = option),
+                        : () => _selectRange(option),
                   ),
               ],
             ),
           ),
           const SizedBox(height: T.s2),
-          if (_range == RangeOption.custom)
+          if (_activeRange == RangeOption.custom &&
+              _activeCustomFrom != null &&
+              _activeCustomTo != null)
             Padding(
               padding: const EdgeInsets.only(bottom: T.s2),
               child: Text(
-                '${Formats.date(_customFrom!)} 至 ${Formats.date(_customTo!)}',
+                '${Formats.date(_activeCustomFrom!)} 至 ${Formats.date(_activeCustomTo!)}',
                 style: p.mono(size: 11, color: p.text2),
               ),
             ),
           snapshots.when(
             data: (all) {
               final now = widget.clock();
-              final startDate = _range == RangeOption.custom
-                  ? _customFrom
-                  : _range.startDate(now);
-              final endDate = _range == RangeOption.custom
-                  ? _customTo
-                  : (_range == RangeOption.all ? null : now);
-              final list = const RangeStatsCalculator().filter(
+              final list = const RangeStatsCalculator().filterForRange(
                 all,
-                from: startDate == null ? null : Formats.date(startDate),
-                to: endDate == null ? null : Formats.date(endDate),
+                range: _activeRange,
+                now: now,
+                customFrom: _activeCustomFrom,
+                customTo: _activeCustomTo,
+                effectiveStartDate: widget.effectiveStartDate,
               );
               if (list.isEmpty) {
                 return Padding(

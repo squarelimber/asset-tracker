@@ -125,4 +125,35 @@ class RangeStatsCalculator {
       return true;
     }).toList();
   }
+
+  /// Resolves the effective `[from, to]` window for [range] clamped by an
+  /// optional persisted [effectiveStartDate] (yyyy-MM-dd), and filters
+  /// [snapshots] accordingly.
+  List<SnapshotRow> filterForRange(
+    List<SnapshotRow> snapshots, {
+    required RangeOption range,
+    required DateTime now,
+    DateTime? customFrom,
+    DateTime? customTo,
+    String? effectiveStartDate,
+  }) {
+    String fmt(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    final startDate = range == RangeOption.custom
+        ? customFrom
+        : range.startDate(now);
+    final endDate = range == RangeOption.custom
+        ? customTo
+        : (range == RangeOption.all ? null : now);
+
+    var from = startDate == null ? null : fmt(startDate);
+    if (effectiveStartDate != null && effectiveStartDate.isNotEmpty) {
+      if (from == null || effectiveStartDate.compareTo(from) > 0) {
+        from = effectiveStartDate;
+      }
+    }
+    final to = endDate == null ? null : fmt(endDate);
+    return filter(snapshots, from: from, to: to);
+  }
 }

@@ -475,6 +475,7 @@ final productEarningsServiceProvider = Provider<ProductEarningsService>(
 
 const riskFreeRateSettingKey = 'risk_free_rate_annual';
 const defaultRiskFreeRate = 0.01;
+const performanceStartDateSettingKey = 'performance_start_date';
 
 /// Persisted annual risk-free rate fraction (e.g. 0.01 = 1% / year).
 final riskFreeRateProvider = StreamProvider<double>((ref) {
@@ -486,6 +487,19 @@ final riskFreeRateProvider = StreamProvider<double>((ref) {
   });
 });
 
+/// Optional persisted effective start date (`yyyy-MM-dd`) for portfolio trend
+/// and performance statistics, ignoring earlier incomplete historical records.
+final performanceStartDateProvider = StreamProvider<String?>((ref) {
+  return ref
+      .watch(daoProvider)
+      .watchSetting(performanceStartDateSettingKey)
+      .map((raw) {
+        final trimmed = raw?.trim() ?? '';
+        if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed)) return null;
+        return DateTime.tryParse(trimmed) == null ? null : trimmed;
+      });
+});
+
 /// Standard portfolio performance summary (TWR, XIRR, Max Drawdown,
 /// Volatility, Sharpe ratio) derived from daily CNY snapshots.
 final performanceSummaryProvider = FutureProvider<PerformanceSummary>((
@@ -494,7 +508,11 @@ final performanceSummaryProvider = FutureProvider<PerformanceSummary>((
   final snapshots = await ref.watch(snapshotsProvider.future);
   final rf =
       ref.watch(riskFreeRateProvider).valueOrNull ?? defaultRiskFreeRate;
-  return const PerformanceCalculator().compute(snapshots, riskFreeRate: rf);
+  final startDate = ref.watch(performanceStartDateProvider).valueOrNull;
+  final filtered = startDate == null
+      ? snapshots
+      : snapshots.where((s) => s.date.compareTo(startDate) >= 0).toList();
+  return const PerformanceCalculator().compute(filtered, riskFreeRate: rf);
 });
 
 /// Cross-account grouped positions keyed by canonical instrument identity.

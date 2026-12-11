@@ -13,6 +13,7 @@ import 'daily_earnings.dart';
 class PerformanceSummary {
   const PerformanceSummary({
     required this.days,
+    this.spanDays = 0,
     required this.twr,
     required this.xirr,
     required this.maxDrawdown,
@@ -25,6 +26,9 @@ class PerformanceSummary {
   });
 
   final int days;
+
+  /// Calendar days between the first and last snapshot in the evaluated window.
+  final int spanDays;
   final double? twr;
   final double? xirr;
   final double? maxDrawdown;
@@ -86,11 +90,15 @@ CurrencyAttribution attributeCurrencyReturn({
 class PerformanceCalculator {
   const PerformanceCalculator();
 
+  /// Minimum calendar day span required before annualizing XIRR / Sharpe.
+  static const defaultMinAnnualizeDays = 30;
+
   /// Computes TWR, XIRR, drawdown, volatility, and Sharpe ratio from CNY
   /// daily snapshots.
   PerformanceSummary compute(
     List<SnapshotRow> snapshots, {
     double riskFreeRate = 0.02,
+    int minAnnualizeDays = defaultMinAnnualizeDays,
   }) {
     final ordered = snapshots
         .where((s) => s.currency.toUpperCase() == 'CNY' && s.totalValue > 0)
@@ -99,6 +107,7 @@ class PerformanceCalculator {
     if (ordered.length < 2) {
       return PerformanceSummary(
         days: ordered.length,
+        spanDays: 0,
         twr: null,
         xirr: null,
         maxDrawdown: null,
@@ -192,6 +201,11 @@ class PerformanceCalculator {
       }
     }
 
+    final spanDays = DateTime.parse(ordered.last.date)
+        .difference(DateTime.parse(ordered.first.date))
+        .inDays;
+    final canAnnualize = spanDays >= minAnnualizeDays;
+
     double? annVol;
     double? sharpe;
     if (dailyReturns.length >= 2) {
@@ -203,10 +217,7 @@ class PerformanceCalculator {
           (dailyReturns.length - 1);
       final std = sqrt(variance);
       annVol = std * sqrt(252);
-      if (annVol > 1e-9) {
-        final spanDays = DateTime.parse(ordered.last.date)
-            .difference(DateTime.parse(ordered.first.date))
-            .inDays;
+      if (canAnnualize && annVol > 1e-9) {
         final annReturn = spanDays > 0 && nav > 0
             ? pow(nav, 365.0 / spanDays).toDouble() - 1
             : mean * 252;
@@ -218,8 +229,9 @@ class PerformanceCalculator {
 
     return PerformanceSummary(
       days: ordered.length,
+      spanDays: spanDays,
       twr: nav - 1,
-      xirr: computeXirr(xirrFlows),
+      xirr: canAnnualize ? computeXirr(xirrFlows) : null,
       maxDrawdown: maxDd,
       maxDrawdownStart: ddStart,
       maxDrawdownEnd: ddEnd,
