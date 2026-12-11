@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/enums.dart';
 import '../../core/formats.dart';
+import '../../core/market_session.dart';
 import '../../core/symbols.dart';
 import '../../data/asset_dao.dart';
 import '../../data/database.dart';
@@ -134,16 +135,43 @@ class MarketService {
   /// (quantity <= 0) are skipped: they have no live position to price.
   /// Concurrent callers share the ongoing refresh.
   Future<MarketRefreshResult> refreshAll() =>
-      _refreshInFlight ??= _refreshAll().whenComplete(() {
+      _refreshInFlight ??= _refreshAll(liveOnly: false).whenComplete(() {
         _refreshInFlight = null;
       });
 
-  Future<MarketRefreshResult> _refreshAll() async {
+  /// Fast intraday refresh that fetches only markets currently trading at [now]
+  /// (skipping off-market mutual funds whose official NAV publishes once after
+  /// close and exchanges currently closed). Subclasses overriding [refreshAll]
+  /// in tests delegate through [refreshAll].
+  Future<MarketRefreshResult> refreshLive({DateTime? now}) {
+    if (runtimeType != MarketService) return refreshAll();
+    return _refreshInFlight ??= _refreshAll(
+      liveOnly: true,
+      now: now ?? DateTime.now(),
+    ).whenComplete(() {
+      _refreshInFlight = null;
+    });
+  }
+
+  Future<MarketRefreshResult> _refreshAll({
+    required bool liveOnly,
+    DateTime? now,
+  }) async {
+    final clock = now ?? DateTime.now();
     final allHoldings = await _dao.getHoldings();
-    final holdings = allHoldings
-        .where((h) =>
-            AssetType.fromStorage(h.assetType).isMarketLinked && h.quantity > 0)
-        .toList();
+    final holdings = allHoldings.where((h) {
+      if (!AssetType.fromStorage(h.assetType).isMarketLinked ||
+          h.quantity <= 0) {
+        return false;
+      }
+      if (!liveOnly) return true;
+      return isHoldingMarketActive(
+        clock,
+        source: MarketSource.fromStorage(h.marketSource),
+        symbol: h.symbol,
+        currency: h.currency,
+      );
+    }).toList();
     final fxCurrencies = allHoldings
         .where((h) => h.quantity != 0 && h.currency.toUpperCase() != 'CNY')
         .map((h) => h.currency)
@@ -151,13 +179,18 @@ class MarketService {
         .toList();
 
     if (holdings.isEmpty) {
-      if (fxCurrencies.isNotEmpty) await loadCnyRates(fxCurrencies);
-      return MarketRefreshResult(updated: 0, failed: 0, fetchedAt: DateTime.now());
+      if (!liveOnly && fxCurrencies.isNotEmpty) await loadCnyRates(fxCurrencies);
+      return MarketRefreshResult(
+        updated: 0,
+        failed: 0,
+        fetchedAt: DateTime.now(),
+      );
     }
 
-    // Group symbols by source. Holdings without a code use the type's
-    // default symbol (e.g. gold -> AU99.99) so they stay auto-synced.
-    final bySource = <MarketSource, List<String>>{};
+    // Group symbols and holdings by source. Holdings without a code use the
+    // type's default symbol (e.g. gold -> AU99.99) so they stay auto-synced.
+    final symbolsBySource = <MarketSource, List<String>>{};
+    final holdingsBySource = <MarketSource, List<HoldingRow>>{};
     final symbolOf = <int, String>{};
     for (final h in holdings) {
       final type = AssetType.fromStorage(h.assetType);
@@ -170,53 +203,69 @@ class MarketService {
       if (source == MarketSource.sina) {
         symbol = normalizeSinaSymbol(symbol);
       }
-      bySource.putIfAbsent(source, () => []).add(symbol);
+      symbolsBySource.putIfAbsent(source, () => []).add(symbol);
+      holdingsBySource.putIfAbsent(source, () => []).add(h);
       symbolOf[h.id] = symbol;
     }
 
-    final quoteMap = <MarketSource, Map<String, MarketQuote>>{};
-    final futures = <Future<List<MarketQuote>>>[];
-    for (final entry in bySource.entries) {
-      futures.add(_fetchFromSource(entry.key, entry.value));
-    }
-    final batches = await Future.wait(futures);
-    for (var i = 0; i < batches.length; i++) {
-      final source = bySource.keys.elementAt(i);
-      final sourceQuotes = quoteMap.putIfAbsent(source, () => {});
-      for (final q in batches[i]) {
-        sourceQuotes[_quoteKey(source, q.symbol)] = q;
-      }
-    }
-
-    // Write quotes back.
+    // Fetch every source in parallel and persist each source's batch as soon as
+    // it arrives so fast live sources (e.g. Sina A-shares/ETFs in ~300ms) update
+    // the Overview P&L immediately instead of blocking on slower fallback sources.
     var updated = 0;
     var failed = 0;
-    await _dao.transaction(() async {
-      final cached = await _dao.getCachedPrices(
-        holdingQuoteCacheKeys(holdings).toSet().toList(),
-      );
-      for (final h in holdings) {
-        final symbol = symbolOf[h.id];
-        if (symbol == null) continue;
-        final source = MarketSource.fromStorage(h.marketSource);
-        final quote = quoteMap[source]?[_quoteKey(source, symbol)];
-        if (quote == null || !quote.isSuccess) {
-          failed++;
-          continue;
-        }
-        if (!await _writeQuote(h, source, symbol, quote, cachedQuoteForHolding(cached, h))) {
-          failed++;
-          continue;
-        }
-        updated++;
-      }
-    });
+    await Future.wait([
+      for (final entry in symbolsBySource.entries)
+        () async {
+          final source = entry.key;
+          final quotes = await _fetchFromSource(source, entry.value);
+          final sourceQuotes = <String, MarketQuote>{
+            for (final q in quotes) _quoteKey(source, q.symbol): q,
+          };
+          final sourceHoldings = holdingsBySource[source] ?? const [];
+          if (sourceHoldings.isEmpty) return;
+          var batchUpdated = 0;
+          var batchFailed = 0;
+          await _dao.transaction(() async {
+            final cached = await _dao.getCachedPrices(
+              holdingQuoteCacheKeys(sourceHoldings).toSet().toList(),
+            );
+            for (final h in sourceHoldings) {
+              final symbol = symbolOf[h.id];
+              if (symbol == null) continue;
+              final quote = sourceQuotes[_quoteKey(source, symbol)];
+              if (quote == null || !quote.isSuccess) {
+                batchFailed++;
+                continue;
+              }
+              if (!await _writeQuote(
+                h,
+                source,
+                symbol,
+                quote,
+                cachedQuoteForHolding(cached, h),
+              )) {
+                batchFailed++;
+                continue;
+              }
+              batchUpdated++;
+            }
+          });
+          updated += batchUpdated;
+          failed += batchFailed;
+        }(),
+    ]);
 
     // Refresh FX rates for any non-CNY currency in use, including
     // non-market-linked holdings such as foreign-currency cash or deposits.
-    await loadCnyRates(fxCurrencies);
+    if (fxCurrencies.isNotEmpty) {
+      await loadCnyRates(fxCurrencies);
+    }
 
-    return MarketRefreshResult(updated: updated, failed: failed, fetchedAt: DateTime.now());
+    return MarketRefreshResult(
+      updated: updated,
+      failed: failed,
+      fetchedAt: DateTime.now(),
+    );
   }
 
   Future<List<MarketQuote>> _fetchFromSource(MarketSource source, List<String> symbols) {

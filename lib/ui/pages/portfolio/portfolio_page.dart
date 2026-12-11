@@ -84,8 +84,8 @@ class PortfolioPage extends ConsumerStatefulWidget {
 
 class _PortfolioPageState extends ConsumerState<PortfolioPage> {
   final _refreshing = ValueNotifier<bool>(false);
-  static const _liveRefreshInterval = Duration(seconds: 30);
-  static const _intradayChartInterval = Duration(minutes: 2);
+  static const _liveRefreshInterval = Duration(seconds: 15);
+  static const _intradayChartInterval = Duration(minutes: 1);
   late final Timer _sessionTimer;
   late final AppLifecycleListener _lifecycle;
   late MarketSession _session;
@@ -116,7 +116,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       unawaited(_refreshPrices(showSnack: false, rebuildHistory: rebuildHistory));
     });
     _sessionTimer = Timer.periodic(
-      const Duration(seconds: 10),
+      const Duration(seconds: 5),
       (_) => _updateMarketSession(),
     );
   }
@@ -207,7 +207,10 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
     }
     MarketRefreshResult? result;
     try {
-      result = await ref.read(marketServiceProvider).refreshAll();
+      final market = ref.read(marketServiceProvider);
+      result = intradayOnly
+          ? await market.refreshLive(now: widget.clock())
+          : await market.refreshAll();
       if (!mounted) return;
       // Refresh quotes only — DO NOT rewrite today's snapshot here. Today's
       // row is owned by the history backfill, which prices it from these

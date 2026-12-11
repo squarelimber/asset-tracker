@@ -191,6 +191,39 @@ bool _isGlobalEquityOpen(QuoteMarket market, DateTime now) {
   return minutes >= 9 * 60 + 30 && minutes < 16 * 60;
 }
 
+/// Whether a single holding's market is actively quoting live ticks at [now].
+///
+/// Off-market mutual funds (`eastmoney`) publish official NAV once after close
+/// and are excluded from high-frequency intraday live polling.
+bool isHoldingMarketActive(
+  DateTime now, {
+  required MarketSource source,
+  required String? symbol,
+  required String currency,
+}) {
+  final cnTime = now.toUtc().add(const Duration(hours: 8));
+  switch (source) {
+    case MarketSource.manual:
+    case MarketSource.eastmoney:
+      return false;
+    case MarketSource.coingecko:
+      return true;
+    case MarketSource.sge:
+    case MarketSource.forex:
+      return !isWeekend(cnTime);
+    case MarketSource.sina:
+      final sym = (symbol ?? '').trim().toLowerCase();
+      final curr = currency.trim().toUpperCase();
+      if (sym.startsWith('hk') || curr == 'HKD') {
+        return _isGlobalEquityOpen(QuoteMarket.hongKong, now);
+      }
+      if (sym.startsWith('us') || sym.startsWith('gb_') || curr == 'USD') {
+        return _isGlobalEquityOpen(QuoteMarket.us, now);
+      }
+      return aShareSession(cnTime) == MarketSession.open;
+  }
+}
+
 /// Whether any non-zero holding belongs to a market currently trading at [now].
 ///
 /// Covers A-shares/CN funds, HK stocks, US stocks, weekday gold/FX, and 24/7
@@ -205,25 +238,13 @@ bool hasActiveMarketForHoldings(
     return true;
   }
   for (final h in holdings) {
-    switch (h.source) {
-      case MarketSource.manual:
-      case MarketSource.eastmoney:
-        continue;
-      case MarketSource.coingecko:
-        return true;
-      case MarketSource.sge:
-      case MarketSource.forex:
-        if (!isWeekend(cnTime)) return true;
-      case MarketSource.sina:
-        final sym = (h.symbol ?? '').trim().toLowerCase();
-        final curr = h.currency.trim().toUpperCase();
-        if (sym.startsWith('hk') || curr == 'HKD') {
-          if (_isGlobalEquityOpen(QuoteMarket.hongKong, now)) return true;
-        } else if (sym.startsWith('us') ||
-            sym.startsWith('gb_') ||
-            curr == 'USD') {
-          if (_isGlobalEquityOpen(QuoteMarket.us, now)) return true;
-        }
+    if (isHoldingMarketActive(
+      now,
+      source: h.source,
+      symbol: h.symbol,
+      currency: h.currency,
+    )) {
+      return true;
     }
   }
   return false;

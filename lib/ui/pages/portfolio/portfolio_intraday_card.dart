@@ -46,10 +46,16 @@ class PortfolioIntradayTrend extends ConsumerWidget {
     final history = ref.watch(portfolioIntradayHistoryProvider(day));
     final samples = ref.watch(portfolioIntradayProvider(day));
     final rebuilt = history.valueOrNull;
+    final samplePoints = samples.valueOrNull ?? const [];
     final hasHistory = rebuilt != null && rebuilt.points.isNotEmpty;
     final points = hasHistory
-        ? rebuilt.points
-        : samples.valueOrNull ?? const [];
+        ? [
+            ...rebuilt.points,
+            if (rebuilt.covered == rebuilt.eligible)
+              for (final s in samplePoints)
+                if (s.minute > rebuilt.points.last.minute) s,
+          ]
+        : samplePoints;
     final hidden = ref.watch(hideAmountsProvider);
 
     final latestProfit = points.isEmpty ? null : points.last.profit;

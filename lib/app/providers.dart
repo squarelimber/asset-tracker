@@ -15,6 +15,7 @@ import '../domain/holding_details.dart';
 import '../domain/holding_trade_cost.dart';
 import '../domain/instrument_registry.dart';
 import '../domain/performance_metrics.dart';
+import '../domain/portfolio_intraday.dart';
 import '../domain/product_monthly_earnings.dart';
 import '../domain/transaction_service.dart';
 import '../domain/transaction_identity.dart';
@@ -273,68 +274,113 @@ final todayEarningProvider =
     });
 
 /// Real-time today's P&L that keeps the hero card's profit figure synchronized
-/// with 30-second live quote refreshes without rewriting historical snapshots.
+/// with live quote refreshes without waiting for background history backfill.
 ///
-/// Falls back to exact [todayEarningProvider] whenever a transaction/rebuild
-/// is in progress or no market-quoted price has moved since the last snapshot.
+/// - When today's snapshot exists, overlays [liveTodayPriceDelta] on top of
+///   [todayEarningProvider] as soon as any market source commits fresh quotes
+///   (blocked only when a local ledger edit set the dirty flag).
+/// - When today's snapshot has not been written yet (e.g. first launch of the
+///   day while history backfill is still running), computes today's live P&L
+///   directly against yesterday's snapshot via [intradayPortfolioProfit].
 final liveTodayEarningProvider =
     Provider<({double profit, double? pct, DateTime updatedAt, bool live})?>((
       ref,
     ) {
       final base = ref.watch(todayEarningProvider);
-      if (base == null) return null;
       final snapshots = ref.watch(snapshotsProvider).valueOrNull;
-      if (snapshots == null || snapshots.isEmpty) {
-        return (
-          profit: base.profit,
-          pct: base.pct,
-          updatedAt: base.updatedAt,
-          live: false,
-        );
-      }
       final dirty = ref.watch(historyDirtyFlagProvider).valueOrNull;
-      final syncing = ref.watch(historySyncProvider).isLoading;
-      if (dirty != null || syncing) {
-        return (
-          profit: base.profit,
-          pct: base.pct,
-          updatedAt: base.updatedAt,
-          live: false,
-        );
-      }
       final holdings = ref.watch(holdingsProvider).valueOrNull;
-      final cnyRates = ref.watch(cnyRatesProvider).valueOrNull;
-      if (holdings == null || cnyRates == null) {
-        return (
-          profit: base.profit,
-          pct: base.pct,
-          updatedAt: base.updatedAt,
-          live: false,
-        );
+      final rawRates = ref.watch(cnyRatesProvider).valueOrNull;
+
+      Map<String, double>? effectiveRates() {
+        if (rawRates != null) return rawRates;
+        if (holdings != null &&
+            holdings.every(
+              (h) => h.quantity == 0 || h.currency.toUpperCase() == 'CNY',
+            )) {
+          return const <String, double>{};
+        }
+        return null;
       }
-      final delta = liveTodayPriceDelta(
-        todaySnapshot: snapshots.last,
-        holdings: holdings,
-        cnyRates: cnyRates,
+
+      if (base != null) {
+        if (snapshots == null || snapshots.isEmpty || dirty != null) {
+          return (
+            profit: base.profit,
+            pct: base.pct,
+            updatedAt: base.updatedAt,
+            live: false,
+          );
+        }
+        final cnyRates = effectiveRates();
+        if (holdings == null || cnyRates == null) {
+          return (
+            profit: base.profit,
+            pct: base.pct,
+            updatedAt: base.updatedAt,
+            live: false,
+          );
+        }
+        final delta = liveTodayPriceDelta(
+          todaySnapshot: snapshots.last,
+          holdings: holdings,
+          cnyRates: cnyRates,
+        );
+        if (delta.abs() < 0.005) {
+          return (
+            profit: base.profit,
+            pct: base.pct,
+            updatedAt: base.updatedAt,
+            live: false,
+          );
+        }
+        final profit = base.profit + delta;
+        final yesterdayBase = snapshots.length >= 2
+            ? snapshotAssets(snapshots[snapshots.length - 2])
+            : 0.0;
+        final pct = yesterdayBase > 0 ? profit / yesterdayBase : base.pct;
+        var latestAt = base.updatedAt;
+        for (final h in holdings) {
+          if (h.updatedAt.isAfter(latestAt)) latestAt = h.updatedAt;
+        }
+        return (profit: profit, pct: pct, updatedAt: latestAt, live: true);
+      }
+
+      // Today's snapshot is not yet written: if yesterday's snapshot is on
+      // disk (no multi-day gap) and there are no pending dirty ledger edits,
+      // compute live P&L immediately using the same intraday formula.
+      if (dirty != null ||
+          snapshots == null ||
+          snapshots.isEmpty ||
+          holdings == null ||
+          holdings.isEmpty) {
+        return null;
+      }
+      final cnyRates = effectiveRates();
+      if (cnyRates == null) return null;
+      final now = DateTime.now();
+      final yesterdayKey = todayKey(
+        chinaMarketTime(now).subtract(const Duration(days: 1)),
       );
-      if (delta.abs() < 0.005) {
-        return (
-          profit: base.profit,
-          pct: base.pct,
-          updatedAt: base.updatedAt,
-          live: false,
-        );
-      }
-      final profit = base.profit + delta;
-      final yesterdayBase = snapshots.length >= 2
-          ? snapshotAssets(snapshots[snapshots.length - 2])
-          : 0.0;
-      final pct = yesterdayBase > 0 ? profit / yesterdayBase : base.pct;
-      var latestAt = base.updatedAt;
+      final baseline = snapshots.last;
+      if (baseline.date != yesterdayKey) return null;
+      final transactions = ref.watch(transactionsProvider).valueOrNull;
+      if (transactions == null) return null;
+      final liveProfit = intradayPortfolioProfit(
+        baseline: baseline,
+        holdings: holdings,
+        transactions: transactions,
+        rates: cnyRates,
+        now: now,
+      );
+      if (liveProfit == null) return null;
+      final yesterdayBase = snapshotAssets(baseline);
+      final pct = yesterdayBase > 0 ? liveProfit / yesterdayBase : null;
+      var latestAt = baseline.createdAt;
       for (final h in holdings) {
         if (h.updatedAt.isAfter(latestAt)) latestAt = h.updatedAt;
       }
-      return (profit: profit, pct: pct, updatedAt: latestAt, live: true);
+      return (profit: liveProfit, pct: pct, updatedAt: latestAt, live: true);
     });
 
 /// Emits whenever the history dirty flag flips (settings row watch), so
