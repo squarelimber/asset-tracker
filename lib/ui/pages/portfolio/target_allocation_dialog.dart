@@ -5,6 +5,7 @@ import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../domain/portfolio_calculator.dart';
 import '../../../domain/target_allocation.dart';
+import '../../components/modern_dialog.dart';
 import '../../tokens.dart';
 
 /// Edit the same allocation plan displayed in the overview card.
@@ -105,46 +106,22 @@ class _TargetAllocationDialogState
     );
     final canSave = valid && total <= 100.000000001 && !_saving;
 
-    return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      actionsPadding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-      title: Row(
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: context.palette.accent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(T.rInput),
-            ),
-            child: Icon(Icons.tune_rounded, color: context.palette.accent, size: 17),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  '资产品类目标占比',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  '设定各类资产目标占比，用于总览偏离提醒与健康度评估',
-                  style: context.palette.label(size: 11),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 540,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
+    return PopScope(
+      canPop: !_saving,
+      child: ModernDialog(
+        icon: Icons.tune_rounded,
+        iconColor: context.palette.accent,
+        title: '资产品类目标占比',
+        subtitle: '设定各类资产目标占比，用于总览偏离提醒与健康度评估',
+        maxWidth: 520,
+        closeDisabled: _saving,
+        scrollableBody: false,
+        contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        body: _loading
+            ? const SizedBox(
+                height: 160,
+                child: Center(child: CircularProgressIndicator()),
+              )
             : _controllers.isEmpty
             ? Text(_error ?? '加载失败')
             : Column(
@@ -152,7 +129,7 @@ class _TargetAllocationDialogState
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _planSummary(total: total, valid: valid, dirty: dirty),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   Flexible(
                     child: SingleChildScrollView(
                       child: Column(
@@ -160,19 +137,25 @@ class _TargetAllocationDialogState
                         children: [
                           if (_defaultPlan)
                             Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.only(bottom: 8),
                               child: Text(
                                 '当前为默认参考配置，请按自己的计划调整。',
-                                style: context.palette.label(color: context.palette.accent),
+                                style: context.palette.label(
+                                  size: 11.5,
+                                  color: context.palette.accent,
+                                ),
                               ),
                             ),
                           for (final category in AssetCategory.values)
                             _categoryRow(category, values[category]),
                           Padding(
-                            padding: const EdgeInsets.only(top: 4, bottom: 8),
+                            padding: const EdgeInsets.only(top: 4, bottom: 4),
                             child: Text(
                               '实际占比按总资产计算，不包含负债。目标仅保存在本机，可通过备份转移，不随设备同步。',
-                              style: context.palette.label(color: context.palette.text3),
+                              style: context.palette.label(
+                                size: 11,
+                                color: context.palette.text3,
+                              ),
                             ),
                           ),
                         ],
@@ -182,57 +165,64 @@ class _TargetAllocationDialogState
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Text(_error!, style: context.palette.label(color: context.palette.warning)),
+                      child: Text(
+                        _error!,
+                        style: context.palette.label(
+                          color: context.palette.warning,
+                        ),
+                      ),
                     ),
                 ],
               ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: !canSave
-              ? null
-              : () async {
-                  setState(() {
-                    _saving = true;
-                    _error = null;
-                  });
-                  try {
-                    final dao = ref.read(daoProvider);
-                    await dao.transaction(() async {
-                      // A restore or another local edit must not be silently
-                      // overwritten by a dialog that was already open.
-                      final current = await dao.getSetting(targetAllocationKey);
-                      if (current != _loadedRaw) throw const _PlanChanged();
-                      await saveExactTargetAllocation(dao, {
-                        for (final entry in values.entries)
-                          entry.key: entry.value!,
-                      });
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: !canSave
+                ? null
+                : () async {
+                    setState(() {
+                      _saving = true;
+                      _error = null;
                     });
-                    ref.invalidate(targetAllocationProvider);
-                    if (context.mounted) Navigator.pop(context);
-                  } on _PlanChanged {
-                    if (mounted) {
-                      setState(() {
-                        _saving = false;
-                        _error = '目标配置已被其他操作更改，请关闭后重新打开';
+                    try {
+                      final dao = ref.read(daoProvider);
+                      await dao.transaction(() async {
+                        // A restore or another local edit must not be silently
+                        // overwritten by a dialog that was already open.
+                        final current = await dao.getSetting(
+                          targetAllocationKey,
+                        );
+                        if (current != _loadedRaw) throw const _PlanChanged();
+                        await saveExactTargetAllocation(dao, {
+                          for (final entry in values.entries)
+                            entry.key: entry.value!,
+                        });
                       });
+                      ref.invalidate(targetAllocationProvider);
+                      if (context.mounted) Navigator.pop(context);
+                    } on _PlanChanged {
+                      if (mounted) {
+                        setState(() {
+                          _saving = false;
+                          _error = '目标配置已被其他操作更改，请关闭后重新打开';
+                        });
+                      }
+                    } catch (_) {
+                      if (mounted) {
+                        setState(() {
+                          _saving = false;
+                          _error = '保存失败，请重试';
+                        });
+                      }
                     }
-                  } catch (_) {
-                    if (mounted) {
-                      setState(() {
-                        _saving = false;
-                        _error = '保存失败，请重试';
-                      });
-                    }
-                  }
-                },
-          child: Text(_saving ? '保存中…' : '保存'),
-        ),
-      ],
+                  },
+            child: Text(_saving ? '保存中…' : '保存'),
+          ),
+        ],
+      ),
     );
   }
 

@@ -78,12 +78,16 @@ void main() {
     await tester.pumpAndSettle();
 
     // Reset risk level to 自动（按资产类型）.
+    await tester.ensureVisible(find.text(RiskLevel.high.label));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(RiskLevel.high.label));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自动（按资产类型）').last);
     await tester.pumpAndSettle();
 
     // Reset category override from 黄金 to 自动（按资产类型）.
+    await tester.ensureVisible(find.text(AssetCategory.gold.label));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(AssetCategory.gold.label));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自动（按资产类型）').last);

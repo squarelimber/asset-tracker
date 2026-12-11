@@ -13,6 +13,7 @@ import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/holding_type_conversion.dart';
 import '../../../services/market/history_lookup.dart';
 import '../../components/form_fields.dart';
+import '../../components/modern_dialog.dart';
 import '../../tokens.dart';
 import 'holding_identity_fields.dart';
 import 'invested_profit_field.dart';
@@ -1512,261 +1513,457 @@ Future<void> showEditHoldingDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) {
+        final palette = context.palette;
         final type = typeNotifier.value;
         final isAmountBased = type.isAmountBased;
         final isAmount = isAmountBased || type == AssetType.liability;
         final isLiability = type == AssetType.liability;
-        return AlertDialog(
-          constraints: _dialogConstraints(context),
-          title: const Text('编辑持仓'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TerminalTextField(controller: nameCtrl, label: '名称'),
-                const SizedBox(height: 12),
-                ValueListenableBuilder<int>(
-                  valueListenable: accountIdNotifier,
-                  builder: (context, accountId, _) =>
-                      DropdownButtonFormField<int>(
-                    initialValue: accountId,
-                    decoration: terminalDecoration('所属账户'),
-                    items: [
-                      for (final a in accounts)
-                        DropdownMenuItem(value: a.id, child: Text(a.name)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) {
-                        setState(() => accountIdNotifier.value = v);
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (unknownType)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      '⚠️ 持仓类型「${holding.assetType}」来自更新版本的 App，'
-                      '当前版本无法识别。已锁定类型，以免保存时数据被降级。',
-                      style: context.palette.label(size: 12, color: context.palette.warning),
-                    ),
-                  ),
-                DropdownButtonFormField<AssetType>(
-                  initialValue: type,
-                  decoration: terminalDecoration('资产类型'),
-                  items: [
-                    for (final t in AssetType.values)
-                      DropdownMenuItem(value: t, child: Text(t.label)),
-                  ],
-                  onChanged: unknownType
-                      ? null
-                      : (v) {
-                          if (v != null) {
-                            setState(() => applyTypeSwitch(v));
-                          }
-                        },
-                ),
-                if (conversionNotice != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8, bottom: 4),
-                    child: Text(
-                      '⚠️ $conversionNotice',
-                      style: context.palette.label(size: 12, color: context.palette.warning),
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: validRiskLevel ?? 'auto',
-                  decoration: terminalDecoration('风险等级'),
-                  items: [
-                    const DropdownMenuItem(
-                      value: 'auto',
-                      child: Text('自动（按资产类型）'),
-                    ),
-                    for (final r in RiskLevel.values)
-                      DropdownMenuItem(
-                        value: r.storageName,
-                        child: Text(r.label),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() {
-                    riskLevelEdited = true;
-                    riskLevelNotifier.value = v == 'auto' ? null : v;
-                  }),
-                ),
-                if (!isLiability) ...[
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue:
-                        categoryNotifier.value?.storageName ?? 'auto',
-                    decoration: terminalDecoration('配置归类'),
-                    items: [
-                      const DropdownMenuItem(
-                        value: 'auto',
-                        child: Text('自动（按资产类型）'),
-                      ),
-                      for (final c in AssetCategory.values)
-                        DropdownMenuItem(
-                          value: c.storageName,
-                          child: Text(c.label),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() {
-                      categoryNotifier.value = v == 'auto'
-                          ? null
-                          : AssetCategory.fromStorageOrNull(v);
-                    }),
-                  ),
-                  Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Text(
-                      '决定资产配置、配置比例告警与品类筛选里的归类。'
-                      '黄金ETF / 商品ETF 等请在此指定标的归类。',
-                      style: TextStyle(fontSize: 11.5, color: context.palette.text3),
-                    ),
-                  ),
-                ],
-                if (!isAmount) ...[
-                  const SizedBox(height: 12),
-                  HoldingSymbolLookupField(
-                    type: type,
-                    symbol: symbolCtrl,
-                    name: nameCtrl,
-                    source: searchSource,
-                  ),
-                ],
-                const SizedBox(height: 12),
-                TerminalTextField(
-                  controller: quantityCtrl,
-                  label: isLiability
-                      ? '当前欠款金额'
-                      : (isAmount ? '当前金额' : '数量 / 份额 / 克数'),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  onChanged: (v) {
-                    if (isAmount) {
-                      amount.value = double.tryParse(v.trim()) ?? 0;
-                    }
-                  },
-                ),
-                if (isLiability) ...[
-                  const SizedBox(height: 12),
-                  _CreditCardCycleFields(
-                    statementCtrl: statementDayCtrl,
-                    repaymentCtrl: repaymentDayCtrl,
-                  ),
-                ],
-                if (isAmountBased) ...[
-                  const SizedBox(height: 12),
-                  InvestedProfitField(
-                    // Remount on every conversion so the field re-reads the
-                    // converted principal (its controllers are internal).
-                    key: ValueKey('invested-$conversionCount'),
-                    amount: amount,
-                    initialInvested: investedResult,
-                    onChanged: (v) => investedResult = v,
-                  ),
-                ] else if (!isLiability) ...[
-                  const SizedBox(height: 12),
-                  TerminalTextField(
-                    controller: costCtrl,
-                    label: '成本单价',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  ),
-                  const SizedBox(height: 12),
-                  TerminalTextField(
-                    controller: priceCtrl,
-                    label: '最新单价',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                PurchaseDateField(
-                  value: purchaseDate,
-                  label: type == AssetType.liability ? '开卡日期' : '买入日期',
-                  daysLabel: type == AssetType.liability
-                      ? '开卡天数（选填，与日期二选一）'
-                      : '持有天数（选填，与日期二选一）',
-                  daysHint: type == AssetType.liability
-                      ? '如 400 = 400 天前开卡'
-                      : '如 400 = 400 天前买入',
-                ),
-                const SizedBox(height: 12),
-                // Rate-linked bank wealth (the *code* is a currency, e.g.
-                // USD) embeds the live rate in its unit price, so the
-                // currency field is a free label — always editable, no
-                // forced CNY, and switching it never needs number
-                // conversion (the quantity is the foreign amount already).
-                // A product code (Y05A9W10006A) is NOT rate-linked: it is an
-                // ordinary foreign-currency holding that converts by FX.
-                ListenableBuilder(
-                  listenable: Listenable.merge([
-                    typeNotifier,
-                    symbolCtrl,
-                    currencyCtrl,
-                  ]),
-                  builder: (context, _) {
-                    final forexLinked =
-                        typeNotifier.value == AssetType.bankWealth &&
-                            isFxCurrencyCode(symbolCtrl.text);
-                    final ccy = currencyCtrl.text.trim().toUpperCase();
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TerminalTextField(
-                          controller: currencyCtrl,
-                          label: forexLinked
-                              ? '币种 (ISO 代码) · 汇率联动'
-                              : '币种 (ISO 代码)',
-                          hint: forexLinked
-                              ? '单价将随汇率自动更新（单价=汇率）；币种为标记，市值=数量×汇率'
-                              : '默认人民币 CNY；外币请填 ISO 代码（如 USD），市值将按汇率折算',
-                          onChanged: (v) {
-                            final nextCcy = v.trim().toUpperCase();
-                            final rate = fxRates[nextCcy];
-                            fxRateCtrl.text = (rate == null || rate <= 0)
-                                ? ''
-                                : Formats.plainNum(rate, decimals: 4);
-                          },
-                        ),
-                        if (!forexLinked && ccy.isNotEmpty && ccy != 'CNY')
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: TerminalTextField(
-                              controller: fxRateCtrl,
-                              label: '买入时汇率（$ccy/CNY）',
-                              hint: (fxRates[ccy] == null || (fxRates[ccy] ?? 0) <= 0)
-                                  ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
-                                  : '默认已填当前汇率，可改为真实买入汇率',
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                decimal: true,
+        final cat = categoryNotifier.value ?? type.category;
+        final headerColor = isLiability
+            ? palette.warning
+            : palette.dataColor(cat.color);
+        final headerIcon = isLiability
+            ? Icons.credit_card_outlined
+            : cat.icon;
+        final symbolTag = symbolCtrl.text.trim();
+        final headerSubtitle = isLiability
+            ? '负债 · 账单日与免息期配置'
+            : symbolTag.isNotEmpty
+            ? '${type.label} · ${symbolTag.toUpperCase()}'
+            : '${type.label} · ${cat.label}';
+
+        return ModernDialog(
+          icon: headerIcon,
+          iconColor: headerColor,
+          title: '编辑持仓',
+          subtitle: headerSubtitle,
+          onClose: () => Navigator.pop(context, false),
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Section 1: Core identity (name, account, type, symbol)
+              DialogSectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TerminalTextField(controller: nameCtrl, label: '名称'),
+                    const SizedBox(height: 12),
+                    ValueListenableBuilder<int>(
+                      valueListenable: accountIdNotifier,
+                      builder: (context, accountId, _) =>
+                          DropdownButtonFormField<int>(
+                        initialValue: accountId,
+                        isExpanded: true,
+                        style: TextStyle(fontSize: 13, color: palette.text1),
+                        decoration: terminalDecoration('所属账户'),
+                        items: [
+                          for (final a in accounts)
+                            DropdownMenuItem(
+                              value: a.id,
+                              child: Text(
+                                a.name,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) {
+                            setState(() => accountIdNotifier.value = v);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (unknownType)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          '⚠️ 持仓类型「${holding.assetType}」来自更新版本的 App，'
+                          '当前版本无法识别。已锁定类型，以免保存时数据被降级。',
+                          style: palette.label(
+                            size: 11.5,
+                            color: palette.warning,
                           ),
-                        if (!forexLinked &&
-                            ccy.isNotEmpty &&
-                            ccy != holding.currency.toUpperCase()) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            '⚠️ 仅切换币种标签：数量 / 成本单价 / 最新净值不会自动换算，'
-                            '请确认这些字段已按新币种填写',
-                            style: context.palette.label(size: 12, color: context.palette.warning),
+                        ),
+                      ),
+                    DropdownButtonFormField<AssetType>(
+                      initialValue: type,
+                      isExpanded: true,
+                      style: TextStyle(fontSize: 13, color: palette.text1),
+                      decoration: terminalDecoration('资产类型'),
+                      items: [
+                        for (final t in AssetType.values)
+                          DropdownMenuItem(value: t, child: Text(t.label)),
+                      ],
+                      onChanged: unknownType
+                          ? null
+                          : (v) {
+                              if (v != null) {
+                                setState(() => applyTypeSwitch(v));
+                              }
+                            },
+                    ),
+                    if (conversionNotice != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          '⚠️ $conversionNotice',
+                          style: palette.label(
+                            size: 11.5,
+                            color: palette.warning,
+                          ),
+                        ),
+                      ),
+                    if (!isAmount) ...[
+                      const SizedBox(height: 12),
+                      HoldingSymbolLookupField(
+                        type: type,
+                        symbol: symbolCtrl,
+                        name: nameCtrl,
+                        source: searchSource,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Section 2: Quantity / Prices / Balance / Credit card cycle
+              DialogSectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TerminalTextField(
+                      controller: quantityCtrl,
+                      label: isLiability
+                          ? '当前欠款金额'
+                          : (isAmount ? '当前金额' : '数量 / 份额 / 克数'),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (v) {
+                        if (isAmount) {
+                          amount.value = double.tryParse(v.trim()) ?? 0;
+                        }
+                      },
+                    ),
+                    if (isLiability) ...[
+                      const SizedBox(height: 12),
+                      _CreditCardCycleFields(
+                        statementCtrl: statementDayCtrl,
+                        repaymentCtrl: repaymentDayCtrl,
+                      ),
+                    ],
+                    if (isAmountBased) ...[
+                      const SizedBox(height: 12),
+                      InvestedProfitField(
+                        // Remount on every conversion so the field re-reads the
+                        // converted principal (its controllers are internal).
+                        key: ValueKey('invested-$conversionCount'),
+                        amount: amount,
+                        initialInvested: investedResult,
+                        onChanged: (v) => investedResult = v,
+                      ),
+                    ] else if (!isLiability) ...[
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TerminalTextField(
+                              controller: costCtrl,
+                              label: '成本单价',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TerminalTextField(
+                              controller: priceCtrl,
+                              label: '最新单价',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                            ),
                           ),
                         ],
-                      ],
-                    );
-                  },
+                      ),
+                      ListenableBuilder(
+                        listenable: Listenable.merge([
+                          quantityCtrl,
+                          costCtrl,
+                          priceCtrl,
+                          currencyCtrl,
+                        ]),
+                        builder: (context, _) {
+                          final q = double.tryParse(quantityCtrl.text.trim());
+                          final c = double.tryParse(costCtrl.text.trim());
+                          final p = double.tryParse(priceCtrl.text.trim());
+                          if (q == null ||
+                              p == null ||
+                              !q.isFinite ||
+                              !p.isFinite ||
+                              q <= 0 ||
+                              p <= 0) {
+                            return const SizedBox.shrink();
+                          }
+                          final mv = q * p;
+                          final ccy = currencyCtrl.text.trim().toUpperCase();
+                          final effectiveCcy = ccy.isEmpty ? 'CNY' : ccy;
+                          final hasCost = c != null && c.isFinite && c > 0;
+                          final pnl = hasCost ? mv - q * c : null;
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(
+                              children: [
+                                Text(
+                                  '市值 ${Formats.money(mv, effectiveCcy)}',
+                                  style: palette.mono(
+                                    size: 11.5,
+                                    color: palette.text2,
+                                  ),
+                                ),
+                                if (pnl != null) ...[
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    '浮盈 ${pnl >= 0 ? '+' : '-'}${Formats.money(pnl.abs(), effectiveCcy)}',
+                                    style: palette.mono(
+                                      size: 11.5,
+                                      weight: FontWeight.w600,
+                                      color: palette.changeColor(pnl),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 12),
-                TerminalTextField(controller: noteCtrl, label: '备注'),
-                if (validationError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(validationError!, style: context.palette.label(color: context.palette.up)),
+              ),
+              const SizedBox(height: 12),
+              // Section 3: Allocation classification, date, currency & note
+              DialogSectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!isLiability) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue:
+                                  categoryNotifier.value?.storageName ?? 'auto',
+                              isExpanded: true,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: palette.text1,
+                              ),
+                              decoration: terminalDecoration('配置归类'),
+                              items: [
+                                const DropdownMenuItem(
+                                  value: 'auto',
+                                  child: Text(
+                                    '自动（按资产类型）',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                for (final c in AssetCategory.values)
+                                  DropdownMenuItem(
+                                    value: c.storageName,
+                                    child: Text(
+                                      c.label,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (v) => setState(() {
+                                categoryNotifier.value = v == 'auto'
+                                    ? null
+                                    : AssetCategory.fromStorageOrNull(v);
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: validRiskLevel ?? 'auto',
+                              isExpanded: true,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: palette.text1,
+                              ),
+                              decoration: terminalDecoration('风险等级'),
+                              items: [
+                                const DropdownMenuItem(
+                                  value: 'auto',
+                                  child: Text(
+                                    '自动（按资产类型）',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                for (final r in RiskLevel.values)
+                                  DropdownMenuItem(
+                                    value: r.storageName,
+                                    child: Text(
+                                      r.label,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (v) => setState(() {
+                                riskLevelEdited = true;
+                                riskLevelNotifier.value =
+                                    v == 'auto' ? null : v;
+                              }),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '决定资产配置、配置比例告警与品类筛选里的归类。'
+                          '黄金ETF / 商品ETF 等请在此指定标的归类。',
+                          style: palette.label(size: 11, color: palette.text3),
+                        ),
+                      ),
+                    ] else
+                      DropdownButtonFormField<String>(
+                        initialValue: validRiskLevel ?? 'auto',
+                        isExpanded: true,
+                        style: TextStyle(fontSize: 13, color: palette.text1),
+                        decoration: terminalDecoration('风险等级'),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'auto',
+                            child: Text('自动（按资产类型）'),
+                          ),
+                          for (final r in RiskLevel.values)
+                            DropdownMenuItem(
+                              value: r.storageName,
+                              child: Text(r.label),
+                            ),
+                        ],
+                        onChanged: (v) => setState(() {
+                          riskLevelEdited = true;
+                          riskLevelNotifier.value = v == 'auto' ? null : v;
+                        }),
+                      ),
+                    const SizedBox(height: 12),
+                    PurchaseDateField(
+                      value: purchaseDate,
+                      label: type == AssetType.liability ? '开卡日期' : '买入日期',
+                      daysLabel: type == AssetType.liability
+                          ? '开卡天数（选填，与日期二选一）'
+                          : '持有天数（选填，与日期二选一）',
+                      daysHint: type == AssetType.liability
+                          ? '如 400 = 400 天前开卡'
+                          : '如 400 = 400 天前买入',
+                    ),
+                    const SizedBox(height: 12),
+                    // Rate-linked bank wealth (the *code* is a currency, e.g.
+                    // USD) embeds the live rate in its unit price, so the
+                    // currency field is a free label — always editable, no
+                    // forced CNY, and switching it never needs number
+                    // conversion (the quantity is the foreign amount already).
+                    // A product code (Y05A9W10006A) is NOT rate-linked: it is an
+                    // ordinary foreign-currency holding that converts by FX.
+                    ListenableBuilder(
+                      listenable: Listenable.merge([
+                        typeNotifier,
+                        symbolCtrl,
+                        currencyCtrl,
+                      ]),
+                      builder: (context, _) {
+                        final forexLinked =
+                            typeNotifier.value == AssetType.bankWealth &&
+                            isFxCurrencyCode(symbolCtrl.text);
+                        final ccy = currencyCtrl.text.trim().toUpperCase();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TerminalTextField(
+                              controller: currencyCtrl,
+                              label: forexLinked
+                                  ? '币种 (ISO 代码) · 汇率联动'
+                                  : '币种 (ISO 代码)',
+                              hint: forexLinked
+                                  ? '单价将随汇率自动更新（单价=汇率）；币种为标记，市值=数量×汇率'
+                                  : '默认人民币 CNY；外币请填 ISO 代码（如 USD），市值将按汇率折算',
+                              onChanged: (v) {
+                                final nextCcy = v.trim().toUpperCase();
+                                final rate = fxRates[nextCcy];
+                                fxRateCtrl.text = (rate == null || rate <= 0)
+                                    ? ''
+                                    : Formats.plainNum(rate, decimals: 4);
+                              },
+                            ),
+                            if (!forexLinked && ccy.isNotEmpty && ccy != 'CNY')
+                              Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: TerminalTextField(
+                                  controller: fxRateCtrl,
+                                  label: '买入时汇率（$ccy/CNY）',
+                                  hint:
+                                      (fxRates[ccy] == null ||
+                                          (fxRates[ccy] ?? 0) <= 0)
+                                      ? '该币种暂无自动汇率，市值将按 1:1 折算；请填写买入时汇率'
+                                      : '默认已填当前汇率，可改为真实买入汇率',
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                ),
+                              ),
+                            if (!forexLinked &&
+                                ccy.isNotEmpty &&
+                                ccy != holding.currency.toUpperCase()) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                '⚠️ 仅切换币种标签：数量 / 成本单价 / 最新净值不会自动换算，'
+                                '请确认这些字段已按新币种填写',
+                                style: palette.label(
+                                  size: 11.5,
+                                  color: palette.warning,
+                                ),
+                              ),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TerminalTextField(controller: noteCtrl, label: '备注'),
+                  ],
+                ),
+              ),
+              if (validationError != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
                   ),
+                  decoration: BoxDecoration(
+                    color: palette.up.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(T.rInput),
+                    border: Border.all(
+                      color: palette.up.withValues(alpha: 0.30),
+                    ),
+                  ),
+                  child: Text(
+                    validationError!,
+                    style: palette.label(size: 12, color: palette.up),
+                  ),
+                ),
               ],
-            ),
+            ],
           ),
           actions: [
             TextButton(
@@ -1781,15 +1978,28 @@ Future<void> showEditHoldingDialog(
                 }
                 final balance = fieldsConverted
                     ? _parseFinite(quantityCtrl.text)
-                    : _parseEditable(quantityCtrl.text, quantityText, holding.quantity);
+                    : _parseEditable(
+                        quantityCtrl.text,
+                        quantityText,
+                        holding.quantity,
+                      );
                 final cost = fieldsConverted
                     ? _parseFinite(costCtrl.text)
                     : _parseEditable(costCtrl.text, costText, holding.costPrice);
                 final price = fieldsConverted
                     ? _parseFinite(priceCtrl.text)
-                    : _parseEditable(priceCtrl.text, priceText, holding.latestPrice);
-                if (balance == null || (!isAmount && (cost == null || price == null))) {
-                  setState(() => validationError = isAmount ? '请填写有效金额' : '请填写有效的数量、成本单价和最新单价');
+                    : _parseEditable(
+                        priceCtrl.text,
+                        priceText,
+                        holding.latestPrice,
+                      );
+                if (balance == null ||
+                    (!isAmount && (cost == null || price == null))) {
+                  setState(
+                    () => validationError = isAmount
+                        ? '请填写有效金额'
+                        : '请填写有效的数量、成本单价和最新单价',
+                  );
                   return;
                 }
                 if (isLiability) {
@@ -1811,7 +2021,8 @@ Future<void> showEditHoldingDialog(
                 final fx = double.tryParse(fxInput);
                 final currency = currencyCtrl.text.trim().toUpperCase();
                 final forexLinked =
-                    type == AssetType.bankWealth && isFxCurrencyCode(symbolCtrl.text);
+                    type == AssetType.bankWealth &&
+                    isFxCurrencyCode(symbolCtrl.text);
                 if (!forexLinked &&
                     currency.isNotEmpty &&
                     currency != 'CNY' &&

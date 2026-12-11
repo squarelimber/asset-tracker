@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
 import '../core/ui_prefs.dart';
@@ -51,6 +52,21 @@ class AppTheme {
       fontFamily: 'Segoe UI',
       fontFamilyFallback: const ['Microsoft YaHei', 'Noto Sans SC', 'Arial'],
       scaffoldBackgroundColor: palette.bg,
+      // Use FadeForwardsPageTransitionsBuilder on Android instead of Flutter's
+      // default PredictiveBackPageTransitionsBuilder: inside GoRouter's
+      // ShellRoute, the default predictive back detector checks only the inner
+      // shell route's isCurrent flag, so an Android edge back swipe steals the
+      // gesture and pops the underlying page while a root-navigator dialog or
+      // bottom sheet stays stuck on screen.
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: ZoomPageTransitionsBuilder(),
+          TargetPlatform.linux: ZoomPageTransitionsBuilder(),
+        },
+      ),
       hoverColor: palette.text1.withValues(alpha: 0.04),
       focusColor: palette.accent.withValues(alpha: 0.12),
       splashFactory: NoSplash.splashFactory,

@@ -9,17 +9,8 @@ import '../../core/formats.dart';
 import '../../core/history_sync.dart';
 import '../../data/database.dart';
 import '../components/form_fields.dart';
+import '../components/modern_dialog.dart';
 import '../tokens.dart';
-
-/// Caps an AlertDialog's total height so it always fits on screen (long
-/// forms + keyboard): pass as `constraints:`. Title/actions stay visible,
-/// the content scrolls in the remaining space.
-BoxConstraints _dialogConstraints(BuildContext context) {
-  final view = MediaQuery.viewInsetsOf(context);
-  final available =
-      MediaQuery.sizeOf(context).height - view.vertical - 48.0; // insetPadding ×2
-  return BoxConstraints(maxHeight: available.clamp(240.0, double.infinity));
-}
 
 /// Dialog for recording a transaction against a specific holding.
 /// Available types follow the holding's nature:
@@ -185,334 +176,518 @@ Future<void> showHoldingTransactionDialog(
   await showDialog<void>(
     context: context,
     builder: (context) => StatefulBuilder(
-      builder: (context, setState) => PopScope(
-        canPop: !saving,
-        child: AlertDialog(
-          constraints: _dialogConstraints(context),
-          title: Text('记一笔 · ${holding.name}'),
-          content: AbsorbPointer(
-            absorbing: saving,
-            child: SingleChildScrollView(
+      builder: (context, setState) {
+        final palette = context.palette;
+        final currentType = txnType.value;
+        final (headerIcon, headerColor) = switch (currentType) {
+          TransactionType.buy => (Icons.add_shopping_cart_outlined, palette.up),
+          TransactionType.sell => (Icons.sell_outlined, palette.down),
+          TransactionType.dividend => (Icons.payments_outlined, palette.accent),
+          TransactionType.split => (Icons.call_split_outlined, palette.accent),
+          TransactionType.income => (Icons.south_west_rounded, palette.up),
+          TransactionType.expense ||
+          TransactionType.consume => (Icons.north_east_rounded, palette.down),
+          TransactionType.transferIn => (
+            Icons.call_received_rounded,
+            palette.accent,
+          ),
+          TransactionType.transferOut => (
+            Icons.call_made_rounded,
+            palette.warning,
+          ),
+          TransactionType.calibration => (Icons.tune, palette.accent),
+        };
+        final holdingHint = isShare
+            ? (hidden
+                  ? '${type.label} · 份额已隐藏'
+                  : '持有 ${Formats.smartNum(holding.quantity)} · 最新价 ${Formats.smartNum(holding.latestPrice > 0 ? holding.latestPrice : holding.costPrice)} ${holding.currency}')
+            : isLiability
+            ? (hidden
+                  ? '负债 · 欠款已隐藏'
+                  : '当前欠款 ${Formats.money(holding.quantity, holding.currency)}')
+            : (hidden
+                  ? '${type.label} · 余额已隐藏'
+                  : '当前余额 ${Formats.money(holding.quantity, holding.currency)}');
+        final needsCounterparty = isShare
+            ? currentType != TransactionType.split
+            : currentType == TransactionType.transferIn ||
+                  currentType == TransactionType.transferOut;
+
+        return PopScope(
+          canPop: !saving,
+          child: ModernDialog(
+            icon: headerIcon,
+            iconColor: headerColor,
+            title: '记一笔 · ${holding.name}',
+            subtitle: holdingHint,
+            closeDisabled: saving,
+            body: AbsorbPointer(
+              absorbing: saving,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ValueListenableBuilder<TransactionType>(
-                    valueListenable: txnType,
-                    builder: (context, value, _) => SegmentedButton<TransactionType>(
-                      segments: [
-                        for (final t in available)
-                          ButtonSegment(value: t, label: Text(t.label)),
-                      ],
-                      selected: {value},
-                      onSelectionChanged: (s) => setState(() {
-                        if (txnType.value != s.first) cashId.value = null;
-                        txnType.value = s.first;
-                      }),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (isShare &&
-                      txnType.value != TransactionType.dividend &&
-                      txnType.value != TransactionType.split) ...[
-                    if (txnType.value == TransactionType.sell) ...[
-                      ValueListenableBuilder<TransactionType>(
-                        valueListenable: txnType,
-                        builder: (context, t, _) => Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: () {
-                              // 全部卖出：数量 = 当前持仓，单价 = 最新价（无则成本价）。
-                              // 省去赎回大额份额时手动查净值/份额的麻烦。
-                              final unit = holding.latestPrice > 0
-                                  ? holding.latestPrice
-                                  : holding.costPrice;
-                              // Keep the exact quantity so selling all leaves no fractional balance.
-                              qtyCtrl.text = holding.quantity.toString();
-                              priceCtrl.text = unit.toString();
-                              syncAmount(qtyCtrl, priceCtrl, amountCtrl);
-                            },
-                            icon: const Icon(Icons.select_all, size: 18),
-                            label: const Text('全部卖出'),
-                            style: TextButton.styleFrom(
+                  // Section 1: Transaction type & numeric inputs
+                  DialogSectionCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ValueListenableBuilder<TransactionType>(
+                          valueListenable: txnType,
+                          builder: (context, value, _) =>
+                              SegmentedButton<TransactionType>(
+                            showSelectedIcon: false,
+                            style: ButtonStyle(
                               visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              textStyle: WidgetStatePropertyAll(
+                                const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                             ),
+                            segments: [
+                              for (final t in available)
+                                ButtonSegment(value: t, label: Text(t.label)),
+                            ],
+                            selected: {value},
+                            onSelectionChanged: (s) => setState(() {
+                              if (txnType.value != s.first) cashId.value = null;
+                              txnType.value = s.first;
+                            }),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                    ],
-                    TerminalTextField(
-                      controller: qtyCtrl,
-                      label: '数量 / 份额 / 克数',
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      onChanged: (_) => syncAmount(qtyCtrl, priceCtrl, amountCtrl),
-                    ),
-                    const SizedBox(height: 12),
-                    TerminalTextField(
-                      controller: priceCtrl,
-                      label: '单价',
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      onChanged: (_) => syncAmount(qtyCtrl, priceCtrl, amountCtrl),
-                    ),
-                    const SizedBox(height: 12),
-                    TerminalTextField(
-                      controller: amountCtrl,
-                      label: '金额（自动 = 数量 × 单价，可改）',
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    ),
-                    if (txnType.value == TransactionType.sell) ...[
-                      const SizedBox(height: 8),
-                      ListenableBuilder(
-                        listenable: Listenable.merge([txnType, qtyCtrl, priceCtrl]),
-                        builder: (context, _) => Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            '预计落袋收益：${hidden ? '****' : sellProfitText(qtyCtrl, priceCtrl, holding, costPrice: tradeCostPrice)}',
-                            style: context.palette.label(size: 12, color: context.palette.text2),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ] else ...[
-                    ValueListenableBuilder<TransactionType>(
-                      valueListenable: txnType,
-                      builder: (context, t, _) => TerminalTextField(
-                        controller: amountCtrl,
-                        label: switch (t) {
-                          TransactionType.dividend => '分红金额',
-                          TransactionType.income => '收入金额',
-                          TransactionType.expense => '支出金额',
-                          TransactionType.transferIn => '转入金额',
-                          TransactionType.transferOut => '转出金额',
-                          TransactionType.consume => '消费金额',
-                          TransactionType.split => '折算比例',
-                          _ => '金额',
-                        },
-                        hint: t == TransactionType.split
-                            ? '如 2 = 1 份拆成 2 份'
-                            : null,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  ValueListenableBuilder<TransactionType>(
-                    valueListenable: txnType,
-                    builder: (context, t, _) {
-                      // Counterparty picker: only transfer-type rows have a source
-                      // / destination. Income / expense (and consume / split) are
-                      // sourceless — the amount simply moves in or out of the
-                      // holding itself — so no dropdown is shown for them.
-                      final dropdownHoldings = isShare
-                          ? (t == TransactionType.buy ? fundSources : cashHoldings)
-                          : (t == TransactionType.transferIn ||
-                                  t == TransactionType.transferOut
-                              ? moneyHoldings
-                              : <HoldingRow>[]);
-                      final canUseExternal = isShare &&
-                          (t == TransactionType.buy || t == TransactionType.sell);
-                      final needsCounterparty = isShare
-                          ? t != TransactionType.split
-                          : t == TransactionType.transferIn || t == TransactionType.transferOut;
-                      if (!needsCounterparty) return const SizedBox.shrink();
-                      if (dropdownHoldings.isEmpty && !canUseExternal) {
-                        return Text('暂无可用的同币种持仓', style: context.palette.label(color: context.palette.warning));
-                      }
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ValueListenableBuilder<int?>(
-                            valueListenable: cashId,
-                            builder: (context, value, _) => DropdownButtonFormField<int>(
-                              key: ValueKey(t),
-                              initialValue: value,
-                              decoration: terminalDecoration(counterpartyLabel(t, isShare)),
-                              items: [
-                                if (canUseExternal)
-                                  DropdownMenuItem<int>(
-                                    value: externalFunding,
-                                    child: Text(t == TransactionType.buy
-                                        ? '不扣应用内余额'
-                                        : '回款不入账'),
-                                  ),
-                                for (final c in dropdownHoldings)
-                                  DropdownMenuItem(
-                                    value: c.id,
-                                    child: Text(
-                                      _sourceItemLabel(c, hidden),
-                                      overflow: TextOverflow.ellipsis,
+                        const SizedBox(height: 12),
+                        if (isShare &&
+                            currentType != TransactionType.dividend &&
+                            currentType != TransactionType.split) ...[
+                          if (currentType == TransactionType.sell) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '卖出份额与成交单价',
+                                    style: palette.label(
+                                      size: 11,
+                                      color: palette.text3,
                                     ),
                                   ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () {
+                                    // 全部卖出：数量 = 当前持仓，单价 = 最新价（无则成本价）。
+                                    // 省去赎回大额份额时手动查净值/份额的麻烦。
+                                    final unit = holding.latestPrice > 0
+                                        ? holding.latestPrice
+                                        : holding.costPrice;
+                                    // Keep the exact quantity so selling all leaves no fractional balance.
+                                    qtyCtrl.text = holding.quantity.toString();
+                                    priceCtrl.text = unit.toString();
+                                    syncAmount(qtyCtrl, priceCtrl, amountCtrl);
+                                  },
+                                  icon: const Icon(Icons.select_all, size: 15),
+                                  label: const Text(
+                                    '全部卖出',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                ),
                               ],
-                              onChanged: (v) => cashId.value = v,
+                            ),
+                            const SizedBox(height: 6),
+                          ],
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TerminalTextField(
+                                  controller: qtyCtrl,
+                                  label: '数量 / 份额 / 克数',
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  onChanged: (_) => syncAmount(
+                                    qtyCtrl,
+                                    priceCtrl,
+                                    amountCtrl,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TerminalTextField(
+                                  controller: priceCtrl,
+                                  label: '单价',
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  onChanged: (_) => syncAmount(
+                                    qtyCtrl,
+                                    priceCtrl,
+                                    amountCtrl,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          TerminalTextField(
+                            controller: amountCtrl,
+                            label: '金额（自动 = 数量 × 单价，可改）',
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
                             ),
                           ),
-                          if (isShare)
+                          if (currentType == TransactionType.sell) ...[
+                            const SizedBox(height: 8),
                             ListenableBuilder(
-                              listenable: Listenable.merge([cashId, amountCtrl]),
-                              builder: (context, _) => Align(
-                                alignment: Alignment.centerLeft,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: Text(
-                                    t == TransactionType.buy
-                                        ? _buySourceHint(
-                                            linkedCashId(), holdings, amountCtrl.text,
-                                            external: cashId.value == externalFunding,
-                                            hidden: hidden,
-                                          )
-                                        : t == TransactionType.sell && cashId.value == externalFunding
-                                        ? '本次卖出仅减少产品份额，钱款不会进入应用内持仓。'
-                                        : '',
-                                    style: context.palette.label(size: 12, color: context.palette.text2),
+                              listenable: Listenable.merge([
+                                txnType,
+                                qtyCtrl,
+                                priceCtrl,
+                              ]),
+                              builder: (context, _) => Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.surface,
+                                  borderRadius: BorderRadius.circular(T.rInput),
+                                  border: Border.all(color: palette.borderSoft),
+                                ),
+                                child: Text(
+                                  '预计落袋收益：${hidden ? '****' : sellProfitText(qtyCtrl, priceCtrl, holding, costPrice: tradeCostPrice)}',
+                                  style: palette.mono(
+                                    size: 11.5,
+                                    color: palette.text2,
                                   ),
                                 ),
                               ),
                             ),
+                          ],
+                        ] else ...[
+                          ValueListenableBuilder<TransactionType>(
+                            valueListenable: txnType,
+                            builder: (context, t, _) => TerminalTextField(
+                              controller: amountCtrl,
+                              label: switch (t) {
+                                TransactionType.dividend => '分红金额',
+                                TransactionType.income => '收入金额',
+                                TransactionType.expense => '支出金额',
+                                TransactionType.transferIn => '转入金额',
+                                TransactionType.transferOut => '转出金额',
+                                TransactionType.consume => '消费金额',
+                                TransactionType.split => '折算比例',
+                                _ => '金额',
+                              },
+                              hint: t == TransactionType.split
+                                  ? '如 2 = 1 份拆成 2 份'
+                                  : null,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                            ),
+                          ),
                         ],
-                      );
-                    },
+                      ],
+                    ),
                   ),
+                  // Section 2: Funding / counterparty account (when applicable)
+                  if (needsCounterparty) ...[
+                    const SizedBox(height: 12),
+                    DialogSectionCard(
+                      child: ValueListenableBuilder<TransactionType>(
+                        valueListenable: txnType,
+                        builder: (context, t, _) {
+                          final dropdownHoldings = isShare
+                              ? (t == TransactionType.buy
+                                    ? fundSources
+                                    : cashHoldings)
+                              : (t == TransactionType.transferIn ||
+                                        t == TransactionType.transferOut
+                                    ? moneyHoldings
+                                    : <HoldingRow>[]);
+                          final canUseExternal =
+                              isShare &&
+                              (t == TransactionType.buy ||
+                                  t == TransactionType.sell);
+                          if (dropdownHoldings.isEmpty && !canUseExternal) {
+                            return Text(
+                              '暂无可用的同币种持仓',
+                              style: palette.label(color: palette.warning),
+                            );
+                          }
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ValueListenableBuilder<int?>(
+                                valueListenable: cashId,
+                                builder: (context, value, _) =>
+                                    DropdownButtonFormField<int>(
+                                  key: ValueKey(t),
+                                  initialValue: value,
+                                  isExpanded: true,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: palette.text1,
+                                  ),
+                                  decoration: terminalDecoration(
+                                    counterpartyLabel(t, isShare),
+                                  ),
+                                  items: [
+                                    if (canUseExternal)
+                                      DropdownMenuItem<int>(
+                                        value: externalFunding,
+                                        child: Text(
+                                          t == TransactionType.buy
+                                              ? '不扣应用内余额'
+                                              : '回款不入账',
+                                        ),
+                                      ),
+                                    for (final c in dropdownHoldings)
+                                      DropdownMenuItem(
+                                        value: c.id,
+                                        child: Text(
+                                          _sourceItemLabel(c, hidden),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
+                                  onChanged: (v) => cashId.value = v,
+                                ),
+                              ),
+                              if (isShare)
+                                ListenableBuilder(
+                                  listenable: Listenable.merge([
+                                    cashId,
+                                    amountCtrl,
+                                  ]),
+                                  builder: (context, _) {
+                                    final hintText = t == TransactionType.buy
+                                        ? _buySourceHint(
+                                            linkedCashId(),
+                                            holdings,
+                                            amountCtrl.text,
+                                            external:
+                                                cashId.value == externalFunding,
+                                            hidden: hidden,
+                                          )
+                                        : t == TransactionType.sell &&
+                                              cashId.value == externalFunding
+                                        ? '本次卖出仅减少产品份额，钱款不会进入应用内持仓。'
+                                        : '';
+                                    if (hintText.isEmpty) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Text(
+                                        hintText,
+                                        style: palette.label(
+                                          size: 11.5,
+                                          color: palette.text2,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                  // Section 3: Date & note
                   const SizedBox(height: 12),
-                  _TransactionDateField(value: occurredAt),
-                  const SizedBox(height: 12),
-                  TerminalTextField(
-                    controller: noteCtrl,
-                    label: '备注（可选）',
+                  DialogSectionCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _TransactionDateField(value: occurredAt),
+                        const SizedBox(height: 12),
+                        TerminalTextField(
+                          controller: noteCtrl,
+                          label: '备注（可选）',
+                        ),
+                      ],
+                    ),
                   ),
                   if (saveError != null) ...[
-                    const SizedBox(height: 12),
-                    Text(saveError!, style: context.palette.label(color: context.palette.up)),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.up.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(T.rInput),
+                        border: Border.all(
+                          color: palette.up.withValues(alpha: 0.30),
+                        ),
+                      ),
+                      child: Text(
+                        saveError!,
+                        style: palette.label(size: 12, color: palette.up),
+                      ),
+                    ),
                   ],
                 ],
               ),
             ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final error = validate();
+                        if (error != null) {
+                          setState(() => saveError = error);
+                          return;
+                        }
+                        final amount =
+                            double.tryParse(amountCtrl.text.trim()) ?? 0;
+                        final qty = double.tryParse(qtyCtrl.text.trim());
+                        final price = double.tryParse(priceCtrl.text.trim());
+                        final t = txnType.value;
+                        if (t == TransactionType.split && amount <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('折算比例必须大于 0')),
+                          );
+                          return;
+                        }
+                        final service = ref.read(transactionServiceProvider);
+                        final sourceId = linkedCashId();
+                        HoldingRow? source;
+                        if (sourceId != null) {
+                          for (final h in holdings) {
+                            if (h.id == sourceId) {
+                              source = h;
+                              break;
+                            }
+                          }
+                        }
+                        final fundedByHolding =
+                            isShare &&
+                            t == TransactionType.buy &&
+                            source != null &&
+                            !AssetType.fromStorage(
+                              source.assetType,
+                            ).isAmountBased;
+                        // 补录历史日期的流水同样更新当前持仓并校验当前余额；
+                        // 日期用于后续历史回放。
+                        final when = occurredAt.value;
+                        final now = DateTime.now();
+                        final backdated =
+                            when.year != now.year ||
+                            when.month != now.month ||
+                            when.day != now.day;
+                        setState(() {
+                          saving = true;
+                          saveError = null;
+                        });
+                        try {
+                          final record = backdated
+                              ? service.recordHistorical
+                              : service.record;
+                          final result = fundedByHolding
+                              ? await service.recordBuyFundedByHolding(
+                                  sourceHoldingId: source.id,
+                                  targetHoldingId: holding.id,
+                                  targetQuantity: qty ?? 0,
+                                  targetPrice: price,
+                                  amount: amount,
+                                  currency: holding.currency,
+                                  occurredAt: when,
+                                  note: noteCtrl.text.trim(),
+                                )
+                              : await record(
+                                  accountId: holding.accountId,
+                                  holdingId:
+                                      (isShare || t == TransactionType.consume)
+                                      ? holding.id
+                                      : null,
+                                  type: t,
+                                  quantity:
+                                      isShare &&
+                                          t != TransactionType.dividend &&
+                                          t != TransactionType.split
+                                      ? qty
+                                      : null,
+                                  price:
+                                      isShare &&
+                                          t != TransactionType.dividend &&
+                                          t != TransactionType.split
+                                      ? price
+                                      : null,
+                                  amount: amount,
+                                  cashSourceId: switch (t) {
+                                    TransactionType.buy => linkedCashId(),
+                                    TransactionType.transferIn =>
+                                      linkedCashId(),
+                                    TransactionType.transferOut => holding.id,
+                                    _ => null,
+                                  },
+                                  cashTargetId: switch (t) {
+                                    TransactionType.sell ||
+                                    TransactionType.dividend => linkedCashId(),
+                                    TransactionType.income ||
+                                    TransactionType.expense => holding.id,
+                                    TransactionType.transferIn => holding.id,
+                                    TransactionType.transferOut =>
+                                      linkedCashId(),
+                                    _ => null,
+                                  },
+                                  note: noteCtrl.text.trim(),
+                                  currency: holding.currency,
+                                  occurredAt: when,
+                                );
+                          if (!context.mounted) return;
+                          if (!result.ok) {
+                            setState(() {
+                              saving = false;
+                              saveError = _transactionError(
+                                result.message,
+                                hidden,
+                              );
+                            });
+                            return;
+                          }
+                          final messenger = ScaffoldMessenger.of(context);
+                          setState(() => saving = false);
+                          Navigator.pop(context);
+                          _markTransactionHistory(ref, backdated);
+                          messenger.showSnackBar(
+                            const SnackBar(content: Text('已记录')),
+                          );
+                        } catch (_) {
+                          if (!context.mounted) return;
+                          setState(() {
+                            saving = false;
+                            saveError = '记录失败，请重试';
+                          });
+                        }
+                      },
+                child: Text(saving ? '保存中…' : '保存'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: saving ? null : () => Navigator.pop(context), child: const Text('取消')),
-            FilledButton(
-              onPressed: saving ? null : () async {
-                final error = validate();
-                if (error != null) {
-                  setState(() => saveError = error);
-                  return;
-                }
-                final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
-                final qty = double.tryParse(qtyCtrl.text.trim());
-                final price = double.tryParse(priceCtrl.text.trim());
-                final t = txnType.value;
-                if (t == TransactionType.split && amount <= 0) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('折算比例必须大于 0')),
-                  );
-                  return;
-                }
-                final service = ref.read(transactionServiceProvider);
-                final sourceId = linkedCashId();
-                HoldingRow? source;
-                if (sourceId != null) {
-                  for (final h in holdings) {
-                    if (h.id == sourceId) {
-                      source = h;
-                      break;
-                    }
-                  }
-                }
-                final fundedByHolding = isShare &&
-                    t == TransactionType.buy &&
-                    source != null &&
-                    !AssetType.fromStorage(source.assetType).isAmountBased;
-                // 补录历史日期的流水同样更新当前持仓并校验当前余额；
-                // 日期用于后续历史回放。
-                final when = occurredAt.value;
-                final now = DateTime.now();
-                final backdated =
-                    when.year != now.year ||
-                        when.month != now.month ||
-                        when.day != now.day;
-                setState(() {
-                  saving = true;
-                  saveError = null;
-                });
-                try {
-                  final record = backdated ? service.recordHistorical : service.record;
-                  final result = fundedByHolding
-                      ? await service.recordBuyFundedByHolding(
-                          sourceHoldingId: source.id,
-                          targetHoldingId: holding.id,
-                          targetQuantity: qty ?? 0,
-                          targetPrice: price,
-                          amount: amount,
-                          currency: holding.currency,
-                          occurredAt: when,
-                          note: noteCtrl.text.trim(),
-                        )
-                      : await record(
-                          accountId: holding.accountId,
-                          holdingId: (isShare || t == TransactionType.consume)
-                              ? holding.id
-                              : null,
-                          type: t,
-                          quantity: isShare &&
-                                  t != TransactionType.dividend &&
-                                  t != TransactionType.split
-                              ? qty
-                              : null,
-                          price: isShare &&
-                                  t != TransactionType.dividend &&
-                                  t != TransactionType.split
-                              ? price
-                              : null,
-                          amount: amount,
-                          cashSourceId: switch (t) {
-                            TransactionType.buy => linkedCashId(),
-                            TransactionType.transferIn => linkedCashId(),
-                            TransactionType.transferOut => holding.id,
-                            _ => null,
-                          },
-                          cashTargetId: switch (t) {
-                            TransactionType.sell ||
-                            TransactionType.dividend =>
-                              linkedCashId(),
-                            TransactionType.income ||
-                            TransactionType.expense =>
-                              holding.id,
-                            TransactionType.transferIn => holding.id,
-                            TransactionType.transferOut => linkedCashId(),
-                            _ => null,
-                          },
-                          note: noteCtrl.text.trim(),
-                          currency: holding.currency,
-                          occurredAt: when,
-                        );
-                  if (!context.mounted) return;
-                  if (!result.ok) {
-                    setState(() {
-                      saving = false;
-                      saveError = _transactionError(result.message, hidden);
-                    });
-                    return;
-                  }
-                  final messenger = ScaffoldMessenger.of(context);
-                  setState(() => saving = false);
-                  Navigator.pop(context);
-                  _markTransactionHistory(ref, backdated);
-                  messenger.showSnackBar(const SnackBar(content: Text('已记录')));
-                } catch (_) {
-                  if (!context.mounted) return;
-                  setState(() {
-                    saving = false;
-                    saveError = '记录失败，请重试';
-                  });
-                }
-              },
-              child: Text(saving ? '保存中…' : '保存'),
-            ),
-          ],
-        ),
-      ),
+        );
+      },
     ),
   );
   // Wait for the dialog's exit animation before releasing controllers,
@@ -712,229 +887,371 @@ Future<void> showAccountTransactionDialog(
 
   var saving = false;
   String? saveError;
+  final accountLabel = accountNames[accountId] ?? '账户 #$accountId';
   await showDialog<void>(
     context: context,
     builder: (context) => StatefulBuilder(
-      builder: (context, setState) => PopScope(
-        canPop: !saving,
-        child: AlertDialog(
-          constraints: _dialogConstraints(context),
-          title: const Text('记流水'),
-          content: AbsorbPointer(
-            absorbing: saving,
-            child: SingleChildScrollView(
+      builder: (context, setState) {
+        final palette = context.palette;
+        final currentType = txnType.value;
+        final (headerIcon, headerColor, headerSubtitle) = switch (currentType) {
+          TransactionType.income => (
+            Icons.south_west_rounded,
+            palette.up,
+            '$accountLabel · 记录资金收入',
+          ),
+          TransactionType.expense => (
+            Icons.north_east_rounded,
+            palette.down,
+            '$accountLabel · 记录资金支出',
+          ),
+          _ => (
+            Icons.compare_arrows_rounded,
+            palette.accent,
+            '$accountLabel · 跨账户划转与信用卡还款',
+          ),
+        };
+        return PopScope(
+          canPop: !saving,
+          child: ModernDialog(
+            icon: headerIcon,
+            iconColor: headerColor,
+            title: '记流水',
+            subtitle: headerSubtitle,
+            closeDisabled: saving,
+            body: AbsorbPointer(
+              absorbing: saving,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ValueListenableBuilder<TransactionType>(
-                    valueListenable: txnType,
-                    builder: (context, value, _) => SegmentedButton<TransactionType>(
-                      segments: const [
-                        ButtonSegment(value: TransactionType.transferOut, label: Text('转账/还款')),
-                        ButtonSegment(value: TransactionType.income, label: Text('收入')),
-                        ButtonSegment(value: TransactionType.expense, label: Text('支出')),
-                      ],
-                      selected: {value},
-                      onSelectionChanged: (s) => setState(() {
-                        final next = s.first;
-                        txnType.value = next;
-                        if (next == TransactionType.transferOut) {
-                          if (!accountHoldings.any((h) => h.id == sourceId.value)) {
-                            sourceId.value = accountHoldings.firstOrNull?.id;
-                          }
-                        } else {
-                          if (!cashAccountHoldings.any((h) => h.id == sourceId.value)) {
-                            sourceId.value = cashAccountHoldings.firstOrNull?.id;
-                          }
-                        }
-                      }),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  ValueListenableBuilder<TransactionType>(
-                    valueListenable: txnType,
-                    builder: (context, value, _) {
-                      if (value == TransactionType.transferOut) {
-                        return Column(
-                          children: [
-                            MoneyDropdown(
-                              label: '资金来源（现金转出 / 负债还款）',
-                              holdings: accountHoldings,
-                              accountNames: accountNames,
-                              value: sourceId,
-                            ),
-                            const SizedBox(height: 12),
-                            MoneyDropdown(
-                              label: '资金去向（现金转入 / 负债还款）',
-                              holdings: moneyHoldings,
-                              accountNames: accountNames,
-                              value: targetId,
-                            ),
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                '从现金转到负债 = 还款；从负债转到现金 = 借款',
-                                style: context.palette.label(size: 12, color: context.palette.text2),
+                  // Section 1: Flow type & accounts
+                  DialogSectionCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ValueListenableBuilder<TransactionType>(
+                          valueListenable: txnType,
+                          builder: (context, value, _) =>
+                              SegmentedButton<TransactionType>(
+                            showSelectedIcon: false,
+                            style: const ButtonStyle(
+                              visualDensity: VisualDensity.compact,
+                              textStyle: WidgetStatePropertyAll(
+                                TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
-                          ],
-                        );
-                      }
-                      if (cashAccountHoldings.isEmpty) {
-                        return Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            '当前账户暂无现金/存款类持仓，无法记录${value == TransactionType.income ? '收入' : '支出'}',
-                            style: context.palette.label(size: 12, color: context.palette.warning),
+                            segments: const [
+                              ButtonSegment(
+                                value: TransactionType.transferOut,
+                                label: Text('转账/还款'),
+                              ),
+                              ButtonSegment(
+                                value: TransactionType.income,
+                                label: Text('收入'),
+                              ),
+                              ButtonSegment(
+                                value: TransactionType.expense,
+                                label: Text('支出'),
+                              ),
+                            ],
+                            selected: {value},
+                            onSelectionChanged: (s) => setState(() {
+                              final next = s.first;
+                              txnType.value = next;
+                              if (next == TransactionType.transferOut) {
+                                if (!accountHoldings.any(
+                                  (h) => h.id == sourceId.value,
+                                )) {
+                                  sourceId.value = accountHoldings.firstOrNull?.id;
+                                }
+                              } else {
+                                if (!cashAccountHoldings.any(
+                                  (h) => h.id == sourceId.value,
+                                )) {
+                                  sourceId.value =
+                                      cashAccountHoldings.firstOrNull?.id;
+                                }
+                              }
+                            }),
                           ),
-                        );
-                      }
-                      return MoneyDropdown(
-                        label: value == TransactionType.income ? '收入入账持仓' : '支出扣款持仓',
-                        holdings: cashAccountHoldings,
-                        accountNames: accountNames,
-                        value: sourceId,
-                      );
-                    },
+                        ),
+                        const SizedBox(height: 12),
+                        ValueListenableBuilder<TransactionType>(
+                          valueListenable: txnType,
+                          builder: (context, value, _) {
+                            if (value == TransactionType.transferOut) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  MoneyDropdown(
+                                    label: '资金来源（现金转出 / 负债还款）',
+                                    holdings: accountHoldings,
+                                    accountNames: accountNames,
+                                    value: sourceId,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Divider(
+                                            height: 1,
+                                            color: palette.borderSoft,
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                          child: Icon(
+                                            Icons.arrow_downward_rounded,
+                                            size: 14,
+                                            color: palette.text3,
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Divider(
+                                            height: 1,
+                                            color: palette.borderSoft,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  MoneyDropdown(
+                                    label: '资金去向（现金转入 / 负债还款）',
+                                    holdings: moneyHoldings,
+                                    accountNames: accountNames,
+                                    value: targetId,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '从现金转到负债 = 还款；从负债转到现金 = 借款',
+                                    style: palette.label(
+                                      size: 11,
+                                      color: palette.text3,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }
+                            if (cashAccountHoldings.isEmpty) {
+                              return Text(
+                                '当前账户暂无现金/存款类持仓，无法记录${value == TransactionType.income ? '收入' : '支出'}',
+                                style: palette.label(
+                                  size: 12,
+                                  color: palette.warning,
+                                ),
+                              );
+                            }
+                            return MoneyDropdown(
+                              label: value == TransactionType.income
+                                  ? '收入入账持仓'
+                                  : '支出扣款持仓',
+                              holdings: cashAccountHoldings,
+                              accountNames: accountNames,
+                              value: sourceId,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  TerminalTextField(
-                    controller: amountCtrl,
-                    label: '金额',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  ),
-                  const SizedBox(height: 12),
-                  _TransactionDateField(value: occurredAt),
-                  const SizedBox(height: 12),
-                  TerminalTextField(
-                    controller: noteCtrl,
-                    label: '备注（可选）',
+                  // Section 2: Amount, date, note
+                  DialogSectionCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TerminalTextField(
+                          controller: amountCtrl,
+                          label: '金额',
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _TransactionDateField(value: occurredAt),
+                        const SizedBox(height: 12),
+                        TerminalTextField(
+                          controller: noteCtrl,
+                          label: '备注（可选）',
+                        ),
+                      ],
+                    ),
                   ),
                   if (saveError != null) ...[
-                    const SizedBox(height: 12),
-                    Text(saveError!, style: context.palette.label(color: context.palette.up)),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.up.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(T.rInput),
+                        border: Border.all(
+                          color: palette.up.withValues(alpha: 0.30),
+                        ),
+                      ),
+                      child: Text(
+                        saveError!,
+                        style: palette.label(size: 12, color: palette.up),
+                      ),
+                    ),
                   ],
                 ],
               ),
             ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final amount = double.tryParse(amountCtrl.text.trim());
+                        if (amount == null || amount <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('请填写有效金额')),
+                          );
+                          return;
+                        }
+                        final txnTypeValue = txnType.value;
+                        if (txnTypeValue == TransactionType.transferOut &&
+                            targetId.value == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('请选择资金去向')),
+                          );
+                          return;
+                        }
+                        if (txnTypeValue == TransactionType.transferOut &&
+                            sourceId.value == targetId.value) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('资金来源和去向不能相同')),
+                          );
+                          return;
+                        }
+                        // Upfront transfer checks (mirrors the service assertions so the
+                        // user gets a precise message before anything is written):
+                        // same-currency only, and a cash source cannot be overdrawn.
+                        if (txnTypeValue == TransactionType.transferOut) {
+                          HoldingRow? src;
+                          HoldingRow? tgt;
+                          for (final h in holdings) {
+                            if (h.id == sourceId.value) src = h;
+                            if (h.id == targetId.value) tgt = h;
+                          }
+                          if (src != null &&
+                              tgt != null &&
+                              src.currency != tgt.currency) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    '转账币种不一致：「${src.name}」(${src.currency}) 与「${tgt.name}」(${tgt.currency})',
+                                  ),
+                                  backgroundColor: context.palette.errorFill,
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          if (src != null) {
+                            final st = AssetType.fromStorage(src.assetType);
+                            if (st.isAmountBased &&
+                                src.quantity + 1e-6 < amount) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      '「${src.name}」余额不足'
+                                      '（可用 ${hidden ? '****' : Formats.amount(src.quantity)}）',
+                                    ),
+                                    backgroundColor: context.palette.errorFill,
+                                  ),
+                                );
+                              }
+                              return;
+                            }
+                          }
+                        }
+                        // Record the flow in the source holding's currency so foreign
+                        // income/expense rows no longer enter the stats as CNY amounts.
+                        HoldingRow? srcHolding;
+                        for (final h in holdings) {
+                          if (h.id == sourceId.value) {
+                            srcHolding = h;
+                            break;
+                          }
+                        }
+                        setState(() {
+                          saving = true;
+                          saveError = null;
+                        });
+                        try {
+                          final when = occurredAt.value;
+                          final backdated = todayKey(when) != todayKey();
+                          final service = ref.read(transactionServiceProvider);
+                          final record = backdated
+                              ? service.recordHistorical
+                              : service.record;
+                          final result = await record(
+                            accountId: accountId,
+                            occurredAt: when,
+                            type: txnTypeValue,
+                            amount: amount,
+                            cashSourceId:
+                                txnTypeValue == TransactionType.transferOut
+                                ? sourceId.value
+                                : null,
+                            cashTargetId:
+                                txnTypeValue == TransactionType.transferOut
+                                ? targetId.value
+                                : sourceId.value,
+                            note: noteCtrl.text.trim(),
+                            currency: srcHolding?.currency ?? 'CNY',
+                          );
+                          if (!context.mounted) return;
+                          if (!result.ok) {
+                            setState(() {
+                              saving = false;
+                              saveError = _transactionError(
+                                result.message,
+                                hidden,
+                              );
+                            });
+                            return;
+                          }
+                          final messenger = ScaffoldMessenger.of(context);
+                          setState(() => saving = false);
+                          Navigator.pop(context);
+                          _markTransactionHistory(ref, backdated);
+                          messenger.showSnackBar(
+                            const SnackBar(content: Text('已记录')),
+                          );
+                        } catch (_) {
+                          if (!context.mounted) return;
+                          setState(() {
+                            saving = false;
+                            saveError = '记录失败，请重试';
+                          });
+                        }
+                      },
+                child: Text(saving ? '保存中…' : '保存'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: saving ? null : () => Navigator.pop(context), child: const Text('取消')),
-            FilledButton(
-              onPressed: saving ? null : () async {
-                final amount = double.tryParse(amountCtrl.text.trim());
-                if (amount == null || amount <= 0) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('请填写有效金额')),
-                  );
-                  return;
-                }
-                final txnTypeValue = txnType.value;
-                if (txnTypeValue == TransactionType.transferOut && targetId.value == null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('请选择资金去向')),
-                  );
-                  return;
-                }
-                if (txnTypeValue == TransactionType.transferOut &&
-                    sourceId.value == targetId.value) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('资金来源和去向不能相同')),
-                  );
-                  return;
-                }
-                // Upfront transfer checks (mirrors the service assertions so the
-                // user gets a precise message before anything is written):
-                // same-currency only, and a cash source cannot be overdrawn.
-                if (txnTypeValue == TransactionType.transferOut) {
-                  HoldingRow? src;
-                  HoldingRow? tgt;
-                  for (final h in holdings) {
-                    if (h.id == sourceId.value) src = h;
-                    if (h.id == targetId.value) tgt = h;
-                  }
-                  if (src != null && tgt != null && src.currency != tgt.currency) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text(
-                            '转账币种不一致：「${src.name}」(${src.currency}) 与「${tgt.name}」(${tgt.currency})'),
-                        backgroundColor: context.palette.errorFill,
-                      ));
-                    }
-                    return;
-                  }
-                  if (src != null) {
-                    final st = AssetType.fromStorage(src.assetType);
-                    if (st.isAmountBased && src.quantity + 1e-6 < amount) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text('「${src.name}」余额不足'
-                              '（可用 ${hidden ? '****' : Formats.amount(src.quantity)}）'),
-                          backgroundColor: context.palette.errorFill,
-                        ));
-                      }
-                      return;
-                    }
-                  }
-                }
-                // Record the flow in the source holding's currency so foreign
-                // income/expense rows no longer enter the stats as CNY amounts.
-                HoldingRow? srcHolding;
-                for (final h in holdings) {
-                  if (h.id == sourceId.value) {
-                    srcHolding = h;
-                    break;
-                  }
-                }
-                setState(() {
-                  saving = true;
-                  saveError = null;
-                });
-                try {
-                  final when = occurredAt.value;
-                  final backdated = todayKey(when) != todayKey();
-                  final service = ref.read(transactionServiceProvider);
-                  final record = backdated ? service.recordHistorical : service.record;
-                  final result = await record(
-                    accountId: accountId,
-                    occurredAt: when,
-                    type: txnTypeValue,
-                    amount: amount,
-                    cashSourceId:
-                        txnTypeValue == TransactionType.transferOut ? sourceId.value : null,
-                    cashTargetId: txnTypeValue == TransactionType.transferOut
-                        ? targetId.value
-                        : sourceId.value,
-                    note: noteCtrl.text.trim(),
-                    currency: srcHolding?.currency ?? 'CNY',
-                  );
-                  if (!context.mounted) return;
-                  if (!result.ok) {
-                    setState(() {
-                      saving = false;
-                      saveError = _transactionError(result.message, hidden);
-                    });
-                    return;
-                  }
-                  final messenger = ScaffoldMessenger.of(context);
-                  setState(() => saving = false);
-                  Navigator.pop(context);
-                  _markTransactionHistory(ref, backdated);
-                  messenger.showSnackBar(const SnackBar(content: Text('已记录')));
-                } catch (_) {
-                  if (!context.mounted) return;
-                  setState(() {
-                    saving = false;
-                    saveError = '记录失败，请重试';
-                  });
-                }
-              },
-              child: Text(saving ? '保存中…' : '保存'),
-            ),
-          ],
-        ),
-      ),
+        );
+      },
     ),
   );
   // Same exit-animation guard as above (see showHoldingTransactionDialog).
@@ -967,6 +1284,8 @@ class MoneyDropdown extends StatelessWidget {
       valueListenable: value,
       builder: (context, current, _) => DropdownButtonFormField<int>(
         initialValue: current,
+        isExpanded: true,
+        style: TextStyle(fontSize: 13, color: context.palette.text1),
         decoration: terminalDecoration(label).copyWith(hintText: '请选择'),
         items: [
           for (final h in holdings)
