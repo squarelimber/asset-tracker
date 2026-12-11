@@ -75,7 +75,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('最近 K 线'), findsOneWidget);
+    expect(find.text('3,350'), findsOneWidget);
     expect(find.textContaining('2026-11-09'), findsWidgets);
     expect(requests.last, startsWith('sh000001,day,'));
 
@@ -85,6 +85,75 @@ void main() {
     await tester.tap(find.text('创业板指'));
     await tester.pumpAndSettle();
     expect(requests.last, startsWith('sz399006,week,'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('伦敦金与美元人民币展示完整 K 线页面与正确精度', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final client = MockClient((request) async {
+      if (request.url.host == 'push2his.eastmoney.com') {
+        return http.Response(
+          jsonEncode({
+            'rc': 0,
+            'data': {
+              'code': 'XAU',
+              'klines': [
+                '2026-12-09,3759.06,3832.58,3854.31,3718.24,0',
+                '2026-12-10,3832.58,3850.00,3860.00,3820.00,0',
+              ],
+            },
+          }),
+          200,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'code': 0,
+          'data': {
+            'whUSDCNY': {
+              'day': [
+                ['2026-12-09', '6.6630', '6.6700', '6.6750', '6.6600', '0'],
+                ['2026-12-10', '6.6700', '6.6746', '6.6780', '6.6680', '0'],
+              ],
+            },
+          },
+        }),
+        200,
+      );
+    });
+    addTearDown(client.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: KlinePage(
+          initialSymbol: 'hf_XAU',
+          initialName: '伦敦金',
+          source: KlineSource(client: client),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('伦敦金'), findsOneWidget);
+    expect(find.text('行情 K 线'), findsOneWidget);
+    expect(find.text('美元/盎司'), findsOneWidget);
+    expect(find.textContaining('东方财富行情'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: KlinePage(
+          initialSymbol: 'fx_susdcny',
+          initialName: '美元人民币',
+          source: KlineSource(client: client),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('美元人民币'), findsOneWidget);
+    expect(find.text('USD/CNY'), findsOneWidget);
+    expect(find.text('6.6746'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -113,12 +113,7 @@ String? _klineSymbolForHolding(HoldingRow h) {
   return null;
 }
 
-bool _supportsKlineCode(String code) {
-  final lower = code.toLowerCase();
-  return const {'sh000001', 'sz399001', 'sz399006'}.contains(lower) ||
-      supportsMarketIntraday(lower) ||
-      lower.startsWith('us');
-}
+bool _supportsKlineCode(String code) => supportsKlineSymbol(code);
 
 class MarketsPage extends ConsumerStatefulWidget {
   const MarketsPage({super.key});
@@ -266,50 +261,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
         appBar: AppBar(
           automaticallyImplyLeading: false,
           title: const Text('行情'),
-          actions: [
-            IconButton(
-              tooltip: '搜索股票和 ETF',
-              icon: const Icon(Icons.search),
-              onPressed: () => context.push('/markets/search'),
-            ),
-            IconButton(
-              tooltip: '指数 K 线',
-              icon: const Icon(Icons.candlestick_chart_outlined),
-              onPressed: () => context.push('/markets/kline'),
-            ),
-            ValueListenableBuilder<bool>(
-              valueListenable: _refreshing,
-              builder: (context, refreshing, _) {
-                final label = refreshing ? '正在刷新行情' : '刷新行情';
-                final icon = refreshing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh, size: 18);
-                final onPressed = refreshing
-                    ? null
-                    : () => _refresh(showSnack: true);
-                if (isDesktop) {
-                  return Padding(
-                    padding: const EdgeInsets.only(right: T.s3),
-                    child: TextButton.icon(
-                      onPressed: onPressed,
-                      icon: icon,
-                      label: Text(label),
-                    ),
-                  );
-                }
-                return IconButton(
-                  tooltip: label,
-                  icon: icon,
-                  onPressed: onPressed,
-                );
-              },
-            ),
-            const OverviewAppBarActions(),
-          ],
+          actions: const [OverviewAppBarActions()],
         ),
         body: isDesktop
             ? ResponsiveShell(
@@ -436,7 +388,6 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                     style: TextStyle(fontSize: 13, color: p.text3),
                   ),
                 ),
-                Text('K 线', style: p.label(size: 11, color: p.accent)),
               ],
             ),
           ),
@@ -823,10 +774,12 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
       setState(() => _selectedTarget = _targetFromGlobal(q));
       return;
     }
-    if (const {'sh000001', 'sz399001', 'sz399006'}.contains(q.code)) {
+    if (_supportsKlineCode(q.code)) {
       context.push(
-        Uri(path: '/markets/kline', queryParameters: {'symbol': q.code})
-            .toString(),
+        Uri(
+          path: '/markets/kline',
+          queryParameters: {'symbol': q.code, 'name': q.name},
+        ).toString(),
       );
       return;
     }

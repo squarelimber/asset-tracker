@@ -220,4 +220,71 @@ void main() {
     expect(requests, 3);
     client.close();
   });
+
+  test('伦敦金 hf_XAU 通过东方财富接口解析日/周/月 K 线', () async {
+    final seenKlt = <String>[];
+    final client = MockClient((request) async {
+      expect(request.url.host, 'push2his.eastmoney.com');
+      expect(request.url.queryParameters['secid'], '122.XAU');
+      seenKlt.add(request.url.queryParameters['klt']!);
+      return http.Response(
+        jsonEncode({
+          'rc': 0,
+          'data': {
+            'code': 'XAU',
+            'klines': [
+              '2026-12-09,3759.06,3832.58,3854.31,3718.24,0',
+              '2026-12-10,3832.58,3810.00,3840.00,3790.00,0',
+            ],
+          },
+        }),
+        200,
+      );
+    });
+    final source = KlineSource(client: client);
+    final day = await source.fetch('hf_XAU', KlinePeriod.day);
+    final week = await source.fetch('hf_XAU', KlinePeriod.week);
+    final month = await source.fetch('hf_XAU', KlinePeriod.month);
+    expect(seenKlt, ['101', '102', '103']);
+    expect(day.length, 2);
+    expect(day.first.close, 3832.58);
+    expect(week.last.high, 3840.0);
+    expect(month.last.volume, 0);
+    expect(supportsKlineSymbol('hf_XAU'), isTrue);
+    expect(klineSourceLabel('hf_XAU'), '东方财富行情');
+    client.close();
+  });
+
+  test('美元人民币 fx_susdcny 和纳斯达克 gb_ixic 映射至腾讯全球 K 线代码', () async {
+    final params = <String>[];
+    final client = MockClient((request) async {
+      final param = request.url.queryParameters['param']!;
+      params.add(param);
+      final sym = param.split(',').first;
+      return http.Response(
+        jsonEncode({
+          'code': 0,
+          'data': {
+            sym: {
+              'day': [
+                ['2026-12-10', '6.6640', '6.6746', '6.6755', '6.6630', '0'],
+              ],
+            },
+          },
+        }),
+        200,
+      );
+    });
+    final source = KlineSource(client: client);
+    final fxBars = await source.fetch('fx_susdcny', KlinePeriod.day);
+    final ndxBars = await source.fetch('gb_ixic', KlinePeriod.day);
+    expect(params[0], 'whUSDCNY,day,,,300,bfq');
+    expect(params[1], 'us.IXIC,day,,,300,qfq');
+    expect(fxBars.single.close, 6.6746);
+    expect(ndxBars.single.close, 6.6746);
+    expect(isFxKlineSymbol('fx_susdcny'), isTrue);
+    expect(supportsKlineSymbol('fx_susdcny'), isTrue);
+    expect(supportsKlineSymbol('gb_ixic'), isTrue);
+    client.close();
+  });
 }

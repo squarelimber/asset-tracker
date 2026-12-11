@@ -1,12 +1,12 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/formats.dart';
 import '../../core/enums.dart';
+import '../../core/formats.dart';
 import '../../data/database.dart';
 import '../../services/market/kline_source.dart';
 import '../tokens.dart';
@@ -113,7 +113,7 @@ class _TradePriceCluster {
   Rect bounds;
 }
 
-/// Interactive OHLC and volume chart. The newest candles appear on the right.
+/// Interactive OHLC and optional volume chart. The newest candles appear on the right.
 class KlineChart extends StatefulWidget {
   const KlineChart({
     super.key,
@@ -122,6 +122,7 @@ class KlineChart extends StatefulWidget {
     this.period = KlinePeriod.day,
     this.onMarkerTap,
     this.hideTradePrices = false,
+    this.decimals,
   });
 
   final List<CandleBar> bars;
@@ -131,6 +132,9 @@ class KlineChart extends StatefulWidget {
 
   /// Keeps transaction prices private while retaining date-only markers.
   final bool hideTradePrices;
+
+  /// Optional explicit price decimal precision (e.g. 4 for FX quotes).
+  final int? decimals;
 
   @override
   State<KlineChart> createState() => _KlineChartState();
@@ -143,6 +147,8 @@ class _KlineChartState extends State<KlineChart> {
   int _gestureEnd = 0;
   int _gestureVisible = 60;
   Offset _gestureStart = Offset.zero;
+
+  static const _chartHeight = 328.0;
 
   @override
   void initState() {
@@ -162,10 +168,34 @@ class _KlineChartState extends State<KlineChart> {
   int get _count => math.min(_visible, widget.bars.length);
   int get _start => math.max(0, _end - _count);
 
-  void _select(Offset local, double width) {
-    if (widget.bars.isEmpty || width <= 54) return;
-    final x = local.dx.clamp(0.0, width - 54);
-    final index = (_start + (x / (width - 54) * (_end - _start)).floor()).clamp(
+  int _resolveDecimals(double high, double low) {
+    if (widget.decimals != null) return widget.decimals!.clamp(0, 6);
+    if (high < 2) return 4;
+    if (high < 10) return 3;
+    return 2;
+  }
+
+  String _formatPrice(double value, int decimals, {bool grouping = false}) {
+    if (decimals <= 2 && grouping) {
+      return Formats.amount(value);
+    }
+    if (decimals == 2) return value.toStringAsFixed(2);
+    return value.toStringAsFixed(decimals);
+  }
+
+  double? _maAt(int index, int period) {
+    if (index + 1 < period || index >= widget.bars.length) return null;
+    var sum = 0.0;
+    for (var i = index - period + 1; i <= index; i++) {
+      sum += widget.bars[i].close;
+    }
+    return sum / period;
+  }
+
+  void _select(Offset local, double chartWidth) {
+    if (widget.bars.isEmpty || chartWidth <= 1) return;
+    final x = local.dx.clamp(0.0, chartWidth - 0.001);
+    final index = (_start + (x / chartWidth * (_end - _start)).floor()).clamp(
       _start,
       _end - 1,
     );
@@ -187,45 +217,124 @@ class _KlineChartState extends State<KlineChart> {
   @override
   Widget build(BuildContext context) {
     if (widget.bars.isEmpty) return const SizedBox.shrink();
-    final bar = widget.bars[_selected ?? (_end - 1)];
-    final direction = bar.close - bar.open;
+    final p = context.palette;
+    final visible = widget.bars.sublist(_start, _end);
+    final hasVolume = visible.any((b) => b.volume > 0);
+    var low = visible.map((bar) => bar.low).reduce(math.min);
+    var high = visible.map((bar) => bar.high).reduce(math.max);
+    final decimals = _resolveDecimals(high, low);
+
+    final activeIdx = (_selected ?? (_end - 1)).clamp(0, widget.bars.length - 1);
+    final bar = widget.bars[activeIdx];
+    final prevClose = activeIdx > 0
+        ? widget.bars[activeIdx - 1].close
+        : bar.open;
+    final change = bar.close - prevClose;
+    final changePct = prevClose > 0 ? change / prevClose : 0.0;
+    final changeColor = p.changeColor(change);
+
     final markersByBar = mapKlineMarkersToBars(
       widget.bars,
       widget.markers,
       widget.period,
     );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Compact OHLC + Change% strip
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: p.surface2.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(T.rInput),
+            border: Border.all(color: p.borderSoft),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    Formats.date(bar.date),
+                    style: p.mono(
+                      size: 11,
+                      weight: FontWeight.w600,
+                      color: p.text2,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: changeColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '${changePct >= 0 ? '+' : ''}${Formats.pct(changePct)}',
+                      style: p.mono(
+                        size: 11,
+                        weight: FontWeight.w600,
+                        color: changeColor,
+                      ),
+                    ),
+                  ),
+                  if (hasVolume) ...[
+                    const Spacer(),
+                    Text(
+                      '量 ${Formats.amountCompact(bar.volume)}',
+                      style: p.mono(size: 11, color: p.text3),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 12,
+                runSpacing: 3,
+                children: [
+                  Text(
+                    '开 ${_formatPrice(bar.open, decimals, grouping: true)}',
+                    style: p.mono(size: 11, color: p.text2),
+                  ),
+                  Text(
+                    '高 ${_formatPrice(bar.high, decimals, grouping: true)}',
+                    style: p.mono(size: 11, color: p.text2),
+                  ),
+                  Text(
+                    '低 ${_formatPrice(bar.low, decimals, grouping: true)}',
+                    style: p.mono(size: 11, color: p.text2),
+                  ),
+                  Text(
+                    '收 ${_formatPrice(bar.close, decimals, grouping: true)}',
+                    style: p.mono(
+                      size: 11,
+                      weight: FontWeight.w600,
+                      color: changeColor,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: T.s2),
+        // Live MA5 / MA10 / MA20 legend with values for the active bar
         Wrap(
           spacing: 12,
           runSpacing: 4,
           children: [
-            Text(Formats.date(bar.date), style: context.palette.mono(size: 12)),
-            Text('开 ${Formats.amount(bar.open)}', style: context.palette.mono(size: 12)),
-            Text('高 ${Formats.amount(bar.high)}', style: context.palette.mono(size: 12)),
-            Text('低 ${Formats.amount(bar.low)}', style: context.palette.mono(size: 12)),
-            Text(
-              '收 ${Formats.amount(bar.close)}',
-              style: context.palette.mono(size: 12, color: context.palette.changeColor(direction)),
-            ),
-            Text(
-              '成交量 ${Formats.amountCompact(bar.volume)}',
-              style: context.palette.mono(size: 12, color: context.palette.text2),
-            ),
-          ],
-        ),
-        const SizedBox(height: T.s2),
-        Wrap(
-          spacing: 12,
-          children: [
             for (final (index, period) in [5, 10, 20].indexed)
-              Text(
-                'MA$period',
-                style: context.palette.mono(
-                  size: 11,
-                  color: context.palette.dataColor(_maColors[index]),
-                ),
+              _MaLegendItem(
+                label: 'MA$period',
+                value: _maAt(activeIdx, period) == null
+                    ? '--'
+                    : _formatPrice(_maAt(activeIdx, period)!, decimals),
+                color: p.dataColor(_maColors[index]),
               ),
           ],
         ),
@@ -233,18 +342,17 @@ class _KlineChartState extends State<KlineChart> {
         LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            final chartWidth = math.max(1.0, width - 54);
+            final chartWidth = math.max(1.0, width);
             final slots = math.max(1, (chartWidth / 64).floor());
             final slotWidth = chartWidth / slots;
             final dateClusters = <int, List<KlineTradeMarker>>{};
             final dateMarkerIndexes = <int>[];
             final pricedTrades = <_TradePricePoint>[];
-            final visible = widget.bars.sublist(_start, _end);
-            var low = visible.map((bar) => bar.low).reduce(math.min);
-            var high = visible.map((bar) => bar.high).reduce(math.max);
-            final tolerance = math.max((high - low) * 0.25, high * 0.03);
-            final allowedLow = low - tolerance;
-            final allowedHigh = high + tolerance;
+            var plotLow = low;
+            var plotHigh = high;
+            final tolerance = math.max((plotHigh - plotLow) * 0.25, plotHigh * 0.03);
+            final allowedLow = plotLow - tolerance;
+            final allowedHigh = plotHigh + tolerance;
             var hasUnplottedPrices = false;
             for (final entry in markersByBar.entries) {
               if (entry.key < _start || entry.key >= _end) continue;
@@ -265,8 +373,8 @@ class _KlineChartState extends State<KlineChart> {
                     pricedTrades.add(
                       _TradePricePoint(entry.key, price, marker, transaction),
                     );
-                    low = math.min(low, price);
-                    high = math.max(high, price);
+                    plotLow = math.min(plotLow, price);
+                    plotHigh = math.max(plotHigh, price);
                   }
                 }
                 if (needsDateMarker) {
@@ -278,11 +386,14 @@ class _KlineChartState extends State<KlineChart> {
                 }
               }
             }
-            final top = dateMarkerIndexes.isNotEmpty ? 48.0 : 8.0;
-            const chartBottom = 320 * 0.72;
-            final padding = math.max((high - low) * 0.06, high * 0.001);
-            final maximum = high + padding;
-            final minimum = low - padding;
+            final top = dateMarkerIndexes.isNotEmpty ? 48.0 : 12.0;
+            final chartBottom = hasVolume
+                ? _chartHeight * 0.70
+                : _chartHeight - 24.0;
+            final span = plotHigh - plotLow;
+            final padding = math.max(span * 0.09, plotHigh * 0.002);
+            final maximum = plotHigh + padding;
+            final minimum = plotLow - padding;
             final placed = <_PlacedPricePoint>[];
             for (final trade in pricedTrades) {
               final x =
@@ -318,15 +429,26 @@ class _KlineChartState extends State<KlineChart> {
                   child: MouseRegion(
                     onHover: (event) {
                       if (!isMarkerArea(event.localPosition)) {
-                        _select(event.localPosition, width);
+                        _select(event.localPosition, chartWidth);
                       }
+                    },
+                    onExit: (_) {
+                      if (_selected != null) setState(() => _selected = null);
                     },
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTapDown: (details) {
                         if (!isMarkerArea(details.localPosition)) {
-                          _select(details.localPosition, width);
+                          _select(details.localPosition, chartWidth);
                         }
+                      },
+                      onLongPressStart: (details) {
+                        if (!isMarkerArea(details.localPosition)) {
+                          _select(details.localPosition, chartWidth);
+                        }
+                      },
+                      onLongPressMoveUpdate: (details) {
+                        _select(details.localPosition, chartWidth);
                       },
                       onScaleStart: (details) {
                         _gestureStart = details.localFocalPoint;
@@ -342,7 +464,6 @@ class _KlineChartState extends State<KlineChart> {
                               .clamp(20.0, 180.0)
                               .round();
                           final count = math.min(_visible, widget.bars.length);
-                          final chartWidth = math.max(1.0, width - 54);
                           final offset =
                               ((details.localFocalPoint.dx - _gestureStart.dx) /
                                       chartWidth *
@@ -356,7 +477,7 @@ class _KlineChartState extends State<KlineChart> {
                         });
                       },
                       child: SizedBox(
-                        height: 320,
+                        height: _chartHeight,
                         width: double.infinity,
                         child: Stack(
                           clipBehavior: Clip.hardEdge,
@@ -373,7 +494,9 @@ class _KlineChartState extends State<KlineChart> {
                                   priceClusters,
                                   minimum,
                                   maximum,
-                                  context.palette,
+                                  decimals,
+                                  hasVolume,
+                                  p,
                                 ),
                               ),
                             ),
@@ -394,13 +517,22 @@ class _KlineChartState extends State<KlineChart> {
                   ),
                 ),
                 if (hasUnplottedPrices)
-                  Text('部分交易缺少有效价格或超出图表范围，按日期显示在图上方。', style: context.palette.label()),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '部分交易缺少有效价格或超出图表范围，按日期显示在图上方。',
+                      style: p.label(size: 11),
+                    ),
+                  ),
               ],
             );
           },
         ),
         const SizedBox(height: T.s1),
-        Text('拖动查看历史 · 双指或滚轮缩放 · 点击查看数据', style: context.palette.label(color: context.palette.text3)),
+        Text(
+          '长按滑动查值 · 拖动浏览历史 · 双指或滚轮缩放',
+          style: p.label(size: 11, color: p.text3),
+        ),
       ],
     );
   }
@@ -571,7 +703,39 @@ class _KlineChartState extends State<KlineChart> {
   }
 }
 
-const _maColors = [Color(0xFFD5B276), Color(0xFF91AEC7), Color(0xFFB89CC6)];
+class _MaLegendItem extends StatelessWidget {
+  const _MaLegendItem({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          '$label $value',
+          style: p.mono(size: 11, color: color, weight: FontWeight.w500),
+        ),
+      ],
+    );
+  }
+}
+
+const _maColors = [Color(0xFFD9A754), Color(0xFF6FA8DC), Color(0xFFB48AE2)];
 
 class _KlinePainter extends CustomPainter {
   const _KlinePainter(
@@ -584,6 +748,8 @@ class _KlinePainter extends CustomPainter {
     this.priceClusters,
     this.minimum,
     this.maximum,
+    this.decimals,
+    this.hasVolume,
     this.palette,
   );
 
@@ -596,48 +762,156 @@ class _KlinePainter extends CustomPainter {
   final List<_TradePriceCluster> priceClusters;
   final double minimum;
   final double maximum;
+  final int decimals;
+  final bool hasVolume;
   final AppPalette palette;
 
-  void _text(
-    Canvas canvas,
-    String text,
-    Offset position, {
+  TextPainter _layoutText(
+    String text, {
     Color? color,
+    double size = 10,
+    FontWeight weight = FontWeight.w400,
   }) {
-    final painter = TextPainter(
+    return TextPainter(
       text: TextSpan(
         text: text,
-        style: palette.mono(size: 10, color: color ?? palette.text3),
+        style: palette.mono(
+          size: size,
+          color: color ?? palette.text3,
+          weight: weight,
+        ),
       ),
       textDirection: ui.TextDirection.ltr,
     )..layout();
-    painter.paint(canvas, position);
+  }
+
+  void _drawDashedLine(
+    Canvas canvas,
+    Offset start,
+    Offset end,
+    Paint paint, {
+    double dash = 3.5,
+    double gap = 3.5,
+  }) {
+    final total = (end - start).distance;
+    if (total <= 0) return;
+    final dir = (end - start) / total;
+    var dist = 0.0;
+    while (dist < total) {
+      final next = math.min(dist + dash, total);
+      canvas.drawLine(start + dir * dist, start + dir * next, paint);
+      dist += dash + gap;
+    }
+  }
+
+  void _drawTag(
+    Canvas canvas,
+    String text,
+    Offset topLeft, {
+    required Color bg,
+    required Color fg,
+    Color? border,
+    double fontSize = 10,
+  }) {
+    final tp = _layoutText(
+      text,
+      color: fg,
+      size: fontSize,
+      weight: FontWeight.w600,
+    );
+    const padX = 5.0;
+    const padY = 2.0;
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        topLeft.dx,
+        topLeft.dy,
+        tp.width + padX * 2,
+        tp.height + padY * 2,
+      ),
+      const Radius.circular(3.5),
+    );
+    canvas.drawRRect(rect, Paint()..color = bg);
+    if (border != null) {
+      canvas.drawRRect(
+        rect,
+        Paint()
+          ..color = border
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8,
+      );
+    }
+    tp.paint(canvas, Offset(topLeft.dx + padX, topLeft.dy + padY));
   }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final width = math.max(1.0, size.width - 54);
-    final top = markerIndexes.isNotEmpty ? 48.0 : 8.0;
-    final chartBottom = size.height * 0.72;
-    final volumeTop = chartBottom + 14;
-    final volumeBottom = size.height - 20;
+    final width = math.max(1.0, size.width);
+    final top = markerIndexes.isNotEmpty ? 48.0 : 12.0;
+    final chartBottom = hasVolume ? size.height * 0.70 : size.height - 24.0;
+    final volumeTop = chartBottom + 18.0;
+    final volumeBottom = size.height - 22.0;
     final visible = bars.sublist(start, end);
-    final volumeMax = visible.map((b) => b.volume).reduce(math.max);
+    final volumeMax = hasVolume
+        ? visible.map((b) => b.volume).reduce(math.max)
+        : 0.0;
+    final priceRange = math.max(1e-9, maximum - minimum);
     double y(double value) =>
-        top + (maximum - value) / (maximum - minimum) * (chartBottom - top);
-    final grid = Paint()
-      ..color = palette.borderSoft
-      ..strokeWidth = 1;
-    for (var i = 0; i <= 4; i++) {
-      final gridY = top + (chartBottom - top) * i / 4;
-      canvas.drawLine(Offset(0, gridY), Offset(width, gridY), grid);
-      _text(
-        canvas,
-        (maximum - (maximum - minimum) * i / 4).toStringAsFixed(2),
-        Offset(width + 4, gridY - 6),
+        top + (maximum - value) / priceRange * (chartBottom - top);
+
+    // Subtle dashed horizontal grid lines + right-aligned inside price labels
+    final gridPaint = Paint()
+      ..color = palette.borderSoft.withValues(alpha: 0.75)
+      ..strokeWidth = 0.8;
+    const gridSteps = 4;
+    for (var i = 0; i <= gridSteps; i++) {
+      final gridY = top + (chartBottom - top) * i / gridSteps;
+      _drawDashedLine(canvas, Offset(0, gridY), Offset(width, gridY), gridPaint);
+      final priceVal = maximum - priceRange * i / gridSteps;
+      final label = priceVal.toStringAsFixed(decimals);
+      final tp = _layoutText(
+        label,
+        color: palette.text3.withValues(alpha: 0.85),
+        size: 9.5,
       );
+      final labelY = i == 0
+          ? gridY + 2
+          : (i == gridSteps ? gridY - tp.height - 2 : gridY - tp.height - 2);
+      // Soft scrim behind right-aligned Y label so overlapping candles remain legible
+      final labelX = math.max(0.0, width - tp.width - 3);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(labelX - 2, labelY - 1, tp.width + 4, tp.height + 2),
+          const Radius.circular(2),
+        ),
+        Paint()..color = palette.surface.withValues(alpha: 0.78),
+      );
+      tp.paint(canvas, Offset(labelX, labelY));
     }
-    canvas.drawLine(Offset(0, volumeTop), Offset(width, volumeTop), grid);
+
+    // Volume section separator & header
+    if (hasVolume) {
+      canvas.drawLine(
+        Offset(0, volumeTop - 2),
+        Offset(width, volumeTop - 2),
+        Paint()
+          ..color = palette.borderSoft
+          ..strokeWidth = 0.8,
+      );
+      final volTitle = _layoutText('VOL', color: palette.text3, size: 9.5);
+      volTitle.paint(canvas, Offset(2, chartBottom + 3));
+      if (volumeMax > 0) {
+        final maxLabel = _layoutText(
+          Formats.amountCompact(volumeMax),
+          color: palette.text3.withValues(alpha: 0.85),
+          size: 9.5,
+        );
+        maxLabel.paint(
+          canvas,
+          Offset(math.max(0.0, width - maxLabel.width - 2), chartBottom + 3),
+        );
+      }
+    }
+
     final step = width / visible.length;
     final markerLine = Paint()
       ..color = palette.accent
@@ -646,39 +920,79 @@ class _KlinePainter extends CustomPainter {
       final x = (index - start + 0.5) * step;
       canvas.drawLine(Offset(x, top - 6), Offset(x, top), markerLine);
     }
-    final candleWidth = (step * 0.65).clamp(1.0, 12.0);
+
+    // Modern solid candlesticks (rounded corners, crisp wicks)
+    final candleWidth = (step * 0.66).clamp(1.6, 11.5);
+    final cornerRadius = candleWidth >= 4.0
+        ? const Radius.circular(1.2)
+        : Radius.zero;
+
+    var highIdx = 0;
+    var lowIdx = 0;
     for (var i = 0; i < visible.length; i++) {
       final b = visible[i];
+      if (b.high > visible[highIdx].high) highIdx = i;
+      if (b.low < visible[lowIdx].low) lowIdx = i;
+
       final x = (i + 0.5) * step;
       final color = b.close >= b.open ? palette.up : palette.down;
-      final paint = Paint()
+      final wickPaint = Paint()
         ..color = color
-        ..strokeWidth = 1;
-      canvas.drawLine(Offset(x, y(b.high)), Offset(x, y(b.low)), paint);
+        ..strokeWidth = candleWidth >= 5 ? 1.15 : 1.0
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(x, y(b.high)), Offset(x, y(b.low)), wickPaint);
+
       final bodyTop = y(math.max(b.open, b.close));
       final bodyBottom = y(math.min(b.open, b.close));
-      canvas.drawRect(
-        Rect.fromLTWH(
-          x - candleWidth / 2,
-          bodyTop,
-          candleWidth,
-          math.max(1, bodyBottom - bodyTop),
-        ),
-        paint,
+      final bodyHeight = math.max(1.5, bodyBottom - bodyTop);
+      final bodyRect = Rect.fromLTWH(
+        x - candleWidth / 2,
+        bodyTop,
+        candleWidth,
+        bodyHeight,
       );
-      if (volumeMax > 0) {
-        final height = b.volume / volumeMax * (volumeBottom - volumeTop);
-        canvas.drawRect(
-          Rect.fromLTWH(
-            x - candleWidth / 2,
-            volumeBottom - height,
-            candleWidth,
-            height,
-          ),
-          paint..color = color.withValues(alpha: 0.65),
+      final bodyPaint = Paint()
+        ..color = color
+        ..style = PaintingStyle.fill;
+      if (cornerRadius == Radius.zero || bodyHeight < 2.5) {
+        canvas.drawRect(bodyRect, bodyPaint);
+      } else {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(bodyRect, cornerRadius),
+          bodyPaint,
         );
       }
+
+      if (hasVolume && volumeMax > 0) {
+        final volH = math.max(
+          1.0,
+          b.volume / volumeMax * (volumeBottom - volumeTop),
+        );
+        final volRect = Rect.fromLTWH(
+          x - candleWidth / 2,
+          volumeBottom - volH,
+          candleWidth,
+          volH,
+        );
+        final volPaint = Paint()..color = color.withValues(alpha: 0.58);
+        if (cornerRadius == Radius.zero || volH < 2.5) {
+          canvas.drawRect(volRect, volPaint);
+        } else {
+          canvas.drawRRect(
+            RRect.fromRectAndCorners(
+              volRect,
+              topLeft: cornerRadius,
+              topRight: cornerRadius,
+            ),
+            volPaint,
+          );
+        }
+      }
     }
+
+    // Moving average lines (MA5 / MA10 / MA20)
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, top, width, chartBottom - top));
     for (final (colorIndex, period) in [5, 10, 20].indexed) {
       final path = Path();
       var started = false;
@@ -696,17 +1010,96 @@ class _KlinePainter extends CustomPainter {
           started = true;
         }
       }
-      canvas.save();
-      canvas.clipRect(Rect.fromLTWH(0, top, width, chartBottom - top));
       canvas.drawPath(
         path,
         Paint()
           ..color = palette.dataColor(_maColors[colorIndex])
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2,
+          ..strokeWidth = 1.25
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
       );
-      canvas.restore();
     }
+    canvas.restore();
+
+    // Visible period High / Low pointers (visual anchors)
+    if (visible.length >= 3) {
+      void drawExtreme(int relIdx, double priceVal, {required bool isHigh}) {
+        final px = (relIdx + 0.5) * step;
+        final py = y(priceVal);
+        final pointRight = px < width * 0.55;
+        final label = pointRight
+            ? '← ${priceVal.toStringAsFixed(decimals)}'
+            : '${priceVal.toStringAsFixed(decimals)} →';
+        final tp = _layoutText(
+          label,
+          color: palette.text2,
+          size: 9.5,
+          weight: FontWeight.w500,
+        );
+        final tx = pointRight
+            ? math.min(width - tp.width - 2, px + 3)
+            : math.max(2.0, px - tp.width - 3);
+        final ty = (isHigh ? py - tp.height * 0.6 : py - tp.height * 0.4).clamp(
+          top + 1,
+          chartBottom - tp.height - 1,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(tx - 2, ty - 1, tp.width + 4, tp.height + 2),
+            const Radius.circular(2),
+          ),
+          Paint()..color = palette.surface.withValues(alpha: 0.78),
+        );
+        tp.paint(canvas, Offset(tx, ty));
+      }
+
+      drawExtreme(highIdx, visible[highIdx].high, isHigh: true);
+      if (lowIdx != highIdx) {
+        drawExtreme(lowIdx, visible[lowIdx].low, isHigh: false);
+      }
+    }
+
+    // Latest close reference dashed line + right-axis live price pill
+    if (selected == null) {
+      final latest = visible.last;
+      final latestY = y(latest.close).clamp(top + 8, chartBottom - 8);
+      final latestColor = latest.close >= latest.open
+          ? palette.up
+          : palette.down;
+      _drawDashedLine(
+        canvas,
+        Offset(0, latestY),
+        Offset(width, latestY),
+        Paint()
+          ..color = latestColor.withValues(alpha: 0.55)
+          ..strokeWidth = 0.9,
+        dash: 3,
+        gap: 3,
+      );
+      final priceText = latest.close.toStringAsFixed(decimals);
+      final tp = _layoutText(
+        priceText,
+        color: Colors.white,
+        size: 9.5,
+        weight: FontWeight.w600,
+      );
+      final tagWidth = tp.width + 10;
+      final tagHeight = tp.height + 4;
+      _drawTag(
+        canvas,
+        priceText,
+        Offset(
+          math.max(0.0, width - tagWidth),
+          (latestY - tagHeight / 2).clamp(top, chartBottom - tagHeight),
+        ),
+        bg: latestColor,
+        fg: Colors.white,
+        fontSize: 9.5,
+      );
+    }
+
+    // Trade markers connectors & price dots
     final connector = Paint()
       ..color = palette.accent.withValues(alpha: 0.8)
       ..strokeWidth = 1;
@@ -718,24 +1111,88 @@ class _KlinePainter extends CustomPainter {
     for (final point in pricedTrades) {
       canvas.drawCircle(point.position, 3, Paint()..color = palette.accent);
     }
-    _text(
-      canvas,
-      Formats.date(visible.first.date),
-      Offset(0, size.height - 14),
-    );
-    final lastLabel = Formats.date(visible.last.date);
-    _text(canvas, lastLabel, Offset(math.max(0, width - 72), size.height - 14));
+
+    // X-axis dates (start, optional middle, end)
+    final dateY = size.height - 15;
+    final firstDate = _layoutText(Formats.date(visible.first.date), size: 9.5);
+    firstDate.paint(canvas, Offset(2, dateY));
+
+    final lastDate = _layoutText(Formats.date(visible.last.date), size: 9.5);
+    final lastX = math.max(firstDate.width + 8, width - lastDate.width - 2);
+    lastDate.paint(canvas, Offset(lastX, dateY));
+
+    if (visible.length >= 6 && width >= 240) {
+      final midBar = visible[visible.length ~/ 2];
+      final midDate = _layoutText(Formats.date(midBar.date), size: 9.5);
+      final midX = (width - midDate.width) / 2;
+      if (midX > firstDate.width + 10 && midX + midDate.width < lastX - 10) {
+        midDate.paint(canvas, Offset(midX, dateY));
+      }
+    }
+
+    // Interactive crosshair + axis callout pills
     if (selected != null && selected! >= start && selected! < end) {
+      final selBar = bars[selected!];
       final x = (selected! - start + 0.5) * step;
-      final selectedY = y(bars[selected!].close);
+      final selectedY = y(selBar.close);
+      final crossBottom = hasVolume ? volumeBottom : chartBottom;
       final crosshair = Paint()
-        ..color = palette.text3.withValues(alpha: 0.7)
-        ..strokeWidth = 1;
-      canvas.drawLine(Offset(x, top), Offset(x, volumeBottom), crosshair);
-      canvas.drawLine(
+        ..color = palette.text2.withValues(alpha: 0.72)
+        ..strokeWidth = 0.9;
+      _drawDashedLine(
+        canvas,
+        Offset(x, top),
+        Offset(x, crossBottom),
+        crosshair,
+        dash: 3,
+        gap: 3,
+      );
+      _drawDashedLine(
+        canvas,
         Offset(0, selectedY),
         Offset(width, selectedY),
         crosshair,
+        dash: 3,
+        gap: 3,
+      );
+      final dotColor = selBar.close >= selBar.open ? palette.up : palette.down;
+      canvas.drawCircle(Offset(x, selectedY), 4.0, Paint()..color = palette.surface);
+      canvas.drawCircle(Offset(x, selectedY), 2.8, Paint()..color = dotColor);
+
+      // Right-axis price pill
+      final priceText = selBar.close.toStringAsFixed(decimals);
+      final priceTp = _layoutText(priceText, size: 9.5, weight: FontWeight.w600);
+      final pTagW = priceTp.width + 10;
+      final pTagH = priceTp.height + 4;
+      _drawTag(
+        canvas,
+        priceText,
+        Offset(
+          math.max(0.0, width - pTagW),
+          (selectedY - pTagH / 2).clamp(top, chartBottom - pTagH),
+        ),
+        bg: palette.surface2,
+        fg: palette.text1,
+        border: palette.border,
+        fontSize: 9.5,
+      );
+
+      // Bottom-axis date pill
+      final dateText = Formats.date(selBar.date);
+      final dateTp = _layoutText(dateText, size: 9.5, weight: FontWeight.w600);
+      final dTagW = dateTp.width + 10;
+      final dTagH = dateTp.height + 4;
+      _drawTag(
+        canvas,
+        dateText,
+        Offset(
+          (x - dTagW / 2).clamp(0.0, math.max(0.0, width - dTagW)),
+          size.height - dTagH - 1,
+        ),
+        bg: palette.surface2,
+        fg: palette.text1,
+        border: palette.border,
+        fontSize: 9.5,
       );
     }
   }
@@ -751,5 +1208,7 @@ class _KlinePainter extends CustomPainter {
       old.priceClusters != priceClusters ||
       old.minimum != minimum ||
       old.maximum != maximum ||
+      old.decimals != decimals ||
+      old.hasVolume != hasVolume ||
       old.palette != palette;
 }

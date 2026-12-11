@@ -112,35 +112,75 @@ class MacroBarometerStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget buildCard(GlobalQuote q) {
       final p = context.palette;
+      final isDark = p.brightness == Brightness.dark;
       final active = selectedId == 'global:${q.code}';
       final changeColor = p.changeColor(q.changePct);
+      final baseBg = active ? p.surface2 : p.surface;
+      final tintStart = Color.alphaBlend(
+        changeColor.withValues(alpha: isDark ? 0.14 : 0.10),
+        baseBg,
+      );
+      final tintEnd = Color.alphaBlend(
+        changeColor.withValues(alpha: isDark ? 0.03 : 0.02),
+        baseBg,
+      );
+      final borderColor = active
+          ? p.accent
+          : Color.alphaBlend(
+              changeColor.withValues(alpha: isDark ? 0.34 : 0.28),
+              p.border,
+            );
+      final changeAmt = q.fxSymbol != null
+          ? '${q.change >= 0 ? '+' : ''}${q.change.toStringAsFixed(4)}'
+          : '${q.change >= 0 ? '+' : ''}${Formats.smartNum(q.change)}';
+      final changePctText =
+          '${q.changePct >= 0 ? '+' : ''}${Formats.pct(q.changePct)}';
+
       return InkWell(
         borderRadius: BorderRadius.circular(T.rCard),
         onTap: () => onTap(q),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
           decoration: BoxDecoration(
-            color: active ? p.surface2 : p.surface,
+            gradient: LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: [tintStart, tintEnd],
+            ),
             borderRadius: BorderRadius.circular(T.rCard),
             border: Border.all(
-              color: active ? p.accent : p.border,
-              width: active ? 1.2 : 1,
+              color: borderColor,
+              width: active ? 1.3 : 1,
             ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                q.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: p.text2,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      q.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: p.text2,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: changeColor.withValues(alpha: 0.85),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 5),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
@@ -149,21 +189,37 @@ class MacroBarometerStrip extends StatelessWidget {
                       ? q.price.toStringAsFixed(4)
                       : Formats.num(q.price),
                   style: p.mono(
-                    size: 15,
+                    size: 16,
                     weight: FontWeight.w700,
                     color: p.text1,
                   ),
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                '${q.changePct >= 0 ? '+' : ''}${Formats.pct(q.changePct)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: p.mono(
-                  size: 11,
-                  weight: FontWeight.w600,
-                  color: changeColor,
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      changePctText,
+                      style: p.mono(
+                        size: 11.5,
+                        weight: FontWeight.w700,
+                        color: changeColor,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      changeAmt,
+                      style: p.mono(
+                        size: 10.5,
+                        weight: FontWeight.w500,
+                        color: changeColor.withValues(alpha: 0.82),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

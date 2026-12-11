@@ -15,6 +15,48 @@ typedef MarketIntraday = ({
 bool supportsMarketIntraday(String symbol) =>
     RegExp(r'^(?:(?:sh|sz|bj)\d{6}|hk\d{5})$').hasMatch(symbol);
 
+/// Eastmoney secids for global commodities/gold that Tencent K-line does not serve.
+const Map<String, String> _eastmoneyGlobalSecIds = {
+  'hf_XAU': '122.XAU',
+  'hf_GC': '101.GC00Y',
+  'hf_CL': '102.CL00Y',
+};
+
+/// Sina global quote codes mapped to Tencent K-line symbols (US/HK indices & FX).
+const Map<String, String> _tencentGlobalAliases = {
+  'gb_ixic': 'us.IXIC',
+  r'gb_$dji': 'us.DJI',
+  'gb_inx': 'us.INX',
+  'rt_hkHSI': 'hkHSI',
+  'rt_hkHSTECH': 'hkHSTECH',
+  'fx_susdcny': 'whUSDCNY',
+  'fx_seurcny': 'whEURCNY',
+  'fx_shkdcny': 'whHKDCNY',
+  'fx_sgbpcny': 'whGBPCNY',
+  'fx_sjpycny': 'whJPYCNY',
+  'fx_saudcny': 'whAUDCNY',
+  'fx_scadcny': 'whCADCNY',
+  'fx_schfcny': 'whCHFCNY',
+};
+
+bool supportsKlineSymbol(String symbol) {
+  if (_eastmoneyGlobalSecIds.containsKey(symbol) ||
+      _tencentGlobalAliases.containsKey(symbol)) {
+    return true;
+  }
+  final lower = symbol.toLowerCase();
+  return const {'sh000001', 'sz399001', 'sz399006'}.contains(lower) ||
+      supportsMarketIntraday(lower) ||
+      lower.startsWith('us') ||
+      symbol.startsWith('wh');
+}
+
+bool isFxKlineSymbol(String symbol) =>
+    symbol.startsWith('fx_') || symbol.startsWith('wh');
+
+String klineSourceLabel(String symbol) =>
+    _eastmoneyGlobalSecIds.containsKey(symbol) ? '东方财富行情' : '腾讯行情';
+
 class CandleBar {
   const CandleBar({
     required this.date,
@@ -136,15 +178,20 @@ class KlineSource {
     KlinePeriod period, {
     bool adjusted = true,
   }) async {
+    final eastmoneySecId = _eastmoneyGlobalSecIds[symbol];
+    if (eastmoneySecId != null) {
+      return _fetchEastmoney(eastmoneySecId, period);
+    }
     final resolvedSymbol = await _resolveHistorySymbol(symbol);
     if (resolvedSymbol == null) return const [];
     final periodName = period.name;
+    final useAdjusted = adjusted && !resolvedSymbol.startsWith('wh');
     for (final endpoint in _endpoints) {
       try {
         final uri = Uri.parse(endpoint).replace(
           queryParameters: {
             'param':
-                '$resolvedSymbol,$periodName,,,300,${adjusted ? 'qfq' : 'bfq'}',
+                '$resolvedSymbol,$periodName,,,300,${useAdjusted ? 'qfq' : 'bfq'}',
           },
         );
         final response = await _client.get(uri).timeout(marketHttpTimeout);
@@ -153,50 +200,22 @@ class KlineSource {
         if (body is! Map || body['code'] != 0 || body['data'] is! Map) continue;
         final data = (body['data'] as Map)[resolvedSymbol];
         if (data is! Map) continue;
-        final rows = adjusted
+        final rows = useAdjusted
             ? data['qfq$periodName'] ?? data[periodName]
             : data[periodName];
         if (rows is! List) continue;
         final barsByDate = <DateTime, CandleBar>{};
         for (final row in rows) {
           if (row is! List || row.length < 6) continue;
-          final date = DateTime.tryParse(row[0].toString());
-          final open = double.tryParse(row[1].toString());
-          final close = double.tryParse(row[2].toString());
-          final high = double.tryParse(row[3].toString());
-          final low = double.tryParse(row[4].toString());
-          final volume = double.tryParse(row[5].toString());
-          if (date == null ||
-              open == null ||
-              !open.isFinite ||
-              open <= 0 ||
-              close == null ||
-              !close.isFinite ||
-              close <= 0 ||
-              high == null ||
-              !high.isFinite ||
-              high <= 0 ||
-              low == null ||
-              !low.isFinite ||
-              low <= 0 ||
-              high < open ||
-              high < close ||
-              high < low ||
-              low > open ||
-              low > close ||
-              volume == null ||
-              !volume.isFinite ||
-              volume < 0) {
-            continue;
-          }
-          barsByDate[date] = CandleBar(
-            date: date,
-            open: open,
-            high: high,
-            low: low,
-            close: close,
-            volume: volume,
+          final bar = _parseCandleFields(
+            row[0].toString(),
+            row[1].toString(),
+            row[2].toString(),
+            row[3].toString(),
+            row[4].toString(),
+            row[5].toString(),
           );
+          if (bar != null) barsByDate[bar.date] = bar;
         }
         if (barsByDate.isNotEmpty) {
           final bars = barsByDate.values.toList()
@@ -210,16 +229,115 @@ class KlineSource {
     return const [];
   }
 
+  Future<List<CandleBar>> _fetchEastmoney(
+    String secId,
+    KlinePeriod period,
+  ) async {
+    final klt = switch (period) {
+      KlinePeriod.day => '101',
+      KlinePeriod.week => '102',
+      KlinePeriod.month => '103',
+    };
+    try {
+      final uri =
+          Uri.https('push2his.eastmoney.com', '/api/qt/stock/kline/get', {
+            'secid': secId,
+            'fields1': 'f1,f2,f3,f4,f5,f6',
+            'fields2': 'f51,f52,f53,f54,f55,f56',
+            'klt': klt,
+            'fqt': '0',
+            'end': '20500101',
+            'lmt': '300',
+          });
+      final response = await _client.get(uri).timeout(marketHttpTimeout);
+      if (response.statusCode != 200) return const [];
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      if (body is! Map || body['data'] is! Map) return const [];
+      final klines = (body['data'] as Map)['klines'];
+      if (klines is! List) return const [];
+      final barsByDate = <DateTime, CandleBar>{};
+      for (final row in klines) {
+        if (row is! String) continue;
+        final parts = row.split(',');
+        if (parts.length < 6) continue;
+        final bar = _parseCandleFields(
+          parts[0],
+          parts[1],
+          parts[2],
+          parts[3],
+          parts[4],
+          parts[5],
+        );
+        if (bar != null) barsByDate[bar.date] = bar;
+      }
+      if (barsByDate.isEmpty) return const [];
+      return barsByDate.values.toList()
+        ..sort((a, b) => a.date.compareTo(b.date));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  CandleBar? _parseCandleFields(
+    String rawDate,
+    String rawOpen,
+    String rawClose,
+    String rawHigh,
+    String rawLow,
+    String rawVolume,
+  ) {
+    final date = DateTime.tryParse(rawDate);
+    final open = double.tryParse(rawOpen);
+    final close = double.tryParse(rawClose);
+    final high = double.tryParse(rawHigh);
+    final low = double.tryParse(rawLow);
+    final volume = double.tryParse(rawVolume);
+    if (date == null ||
+        open == null ||
+        !open.isFinite ||
+        open <= 0 ||
+        close == null ||
+        !close.isFinite ||
+        close <= 0 ||
+        high == null ||
+        !high.isFinite ||
+        high <= 0 ||
+        low == null ||
+        !low.isFinite ||
+        low <= 0 ||
+        high < open ||
+        high < close ||
+        high < low ||
+        low > open ||
+        low > close ||
+        volume == null ||
+        !volume.isFinite ||
+        volume < 0) {
+      return null;
+    }
+    return CandleBar(
+      date: date,
+      open: open,
+      high: high,
+      low: low,
+      close: close,
+      volume: volume,
+    );
+  }
+
   /// Tencent's US historical endpoint needs an exchange suffix, even when
   /// its quote endpoint accepts a bare ticker. Resolve it from the provider's
   /// quote rather than guessing an exchange or displaying a partial series.
   Future<String?> _resolveHistorySymbol(String symbol) async {
+    final alias = _tencentGlobalAliases[symbol];
+    if (alias != null) return alias;
     if (!symbol.startsWith('us')) return symbol;
     final ticker = symbol.substring(2);
-    if (RegExp(
-      r'\.(?:OQ|N|AM|PK|OB|PS)$',
-      caseSensitive: false,
-    ).hasMatch(ticker)) {
+    if (ticker.startsWith('.') ||
+        RegExp(
+          r'\.(?:OQ|N|AM|PK|OB|PS)$',
+          caseSensitive: false,
+        ).hasMatch(ticker)) {
       return symbol;
     }
     try {
