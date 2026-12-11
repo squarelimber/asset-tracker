@@ -3,6 +3,7 @@ import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/ui/components/transaction_tile.dart';
 import 'package:asset_tracker/ui/pages/accounts/account_detail_page.dart';
+import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_kline_page.dart';
 import 'package:asset_tracker/ui/pages/transactions/transactions_page.dart';
 import 'package:drift/drift.dart' show Value;
@@ -112,7 +113,7 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
   });
 
   testWidgets('账户流水点按显示成交价和数量', (tester) async {
@@ -137,8 +138,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('测试 ETF'));
     await tester.pumpAndSettle();
-    expect(find.byType(HoldingKlinePage), findsOneWidget);
-    expect(find.text('记一笔'), findsOneWidget);
+    expect(find.byType(InstrumentDetailPage), findsOneWidget);
+    expect(find.text('记一笔交易'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 1));
   });
@@ -174,7 +175,7 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
   });
 
   testWidgets('旧转入和转出记录按资金方向显示还款', (tester) async {
@@ -247,6 +248,6 @@ void main() {
     expect(find.text('信用卡还款'), findsNWidgets(2));
     expect(find.text('账户内转账'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
   });
 }

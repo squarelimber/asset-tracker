@@ -217,8 +217,8 @@ class _PerformanceTab extends ConsumerWidget {
                   ),
                   OutlinedButton.icon(
                     onPressed: () => context.push('/product-earnings'),
-                    icon: const Icon(Icons.bar_chart_outlined, size: 16),
-                    label: const Text('单品月度收益'),
+                    icon: const Icon(Icons.leaderboard_outlined, size: 16),
+                    label: const Text('标的收益排行'),
                   ),
                   OutlinedButton.icon(
                     onPressed: () => context.push('/category-earnings'),

@@ -50,6 +50,13 @@ String canonicalInstrumentKey({
   return 'manual:$fallbackUuid';
 }
 
+/// Resolves the canonical group key used by [groupHoldingsByInstrument] and
+/// `InstrumentDetailPage` for a single [HoldingRow].
+String instrumentKeyForHolding(HoldingRow h) =>
+    (h.instrumentUuid != null && h.instrumentUuid!.isNotEmpty)
+    ? h.instrumentUuid!
+    : _fallbackGroupKey(h);
+
 /// Groups holdings by canonical instrument identity (`instrumentUuid` when
 /// linked, falling back to canonical key / holding name for unlinked legacy rows).
 Map<String, List<HoldingRow>> groupHoldingsByInstrument(
@@ -57,9 +64,7 @@ Map<String, List<HoldingRow>> groupHoldingsByInstrument(
 ) {
   final groups = <String, List<HoldingRow>>{};
   for (final h in holdings) {
-    final key = (h.instrumentUuid != null && h.instrumentUuid!.isNotEmpty)
-        ? h.instrumentUuid!
-        : _fallbackGroupKey(h);
+    final key = instrumentKeyForHolding(h);
     (groups[key] ??= <HoldingRow>[]).add(h);
   }
   return groups;

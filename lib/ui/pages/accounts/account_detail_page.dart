@@ -4,19 +4,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
+import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/closed_holding.dart';
 import '../../../domain/holding_cost.dart';
+import '../../../domain/instrument_registry.dart';
+import '../../../domain/tracking_series.dart';
 import '../../components/data_row.dart';
 import '../../components/delta_text.dart';
 import '../../components/empty_state.dart';
 import '../../components/error_state.dart';
+import '../../components/section_header.dart';
 import '../../components/status_chip.dart';
 import '../../components/terminal_card.dart';
+import '../../components/tracking_charts.dart';
 import '../../components/transaction_details.dart';
 import '../../components/transaction_presentation.dart';
 import '../../tokens.dart';
-import '../holdings/open_holding_details.dart';
+import '../assets/instrument_detail_page.dart';
 import '../transaction_dialogs.dart';
 
 /// Account detail page: holdings + transactions of one account.
@@ -74,7 +79,17 @@ class AccountDetailPage extends ConsumerWidget {
                     data: (list) => list.isEmpty
                         ? const EmptyState(message: '暂无持仓')
                         : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              _AccountTrackingCard(
+                                accountHoldings: list,
+                                allAccountHoldingIds: {
+                                  for (final h in list) h.id,
+                                  for (final h in allHoldings)
+                                    if (h.accountId == accountId) h.id,
+                                },
+                              ),
+                              const SizedBox(height: T.s2),
                               for (final h in list) ...[
                                 _HoldingRow(h: h),
                                 const SizedBox(height: T.s1),
@@ -200,7 +215,12 @@ class _HoldingRow extends ConsumerWidget {
         ),
       ),
       showChevron: true,
-      onTap: () => openHoldingDetails(context, h.id),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              InstrumentDetailPage(instrumentKey: instrumentKeyForHolding(h)),
+        ),
+      ),
     );
   }
 }
@@ -366,6 +386,192 @@ class _TransactionRow extends ConsumerWidget {
       SnackBar(
         content: Text(result.ok ? '已删除并回滚' : (result.message ?? '删除失败')),
         backgroundColor: result.ok ? null : context.palette.errorFill,
+      ),
+    );
+  }
+}
+
+class _AccountTrackingCard extends ConsumerStatefulWidget {
+  const _AccountTrackingCard({
+    required this.accountHoldings,
+    required this.allAccountHoldingIds,
+  });
+
+  final List<HoldingRow> accountHoldings;
+  final Set<int> allAccountHoldingIds;
+
+  @override
+  ConsumerState<_AccountTrackingCard> createState() =>
+      _AccountTrackingCardState();
+}
+
+class _AccountTrackingCardState extends ConsumerState<_AccountTrackingCard> {
+  TrackingCurveMode _mode = TrackingCurveMode.netWorth;
+  TrackingRange _range = TrackingRange.m3;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final hidden = ref.watch(hideAmountsProvider);
+    final rates =
+        ref.watch(cnyRatesProvider).valueOrNull ?? const <String, double>{};
+    final tradeCosts = ref.watch(holdingTradeCostPricesProvider);
+    final snapshots =
+        ref.watch(snapshotsProvider).valueOrNull ?? const <SnapshotRow>[];
+    final txns =
+        ref.watch(transactionsProvider).valueOrNull ?? const <TransactionRow>[];
+
+    var totalAssets = 0.0;
+    var totalDebt = 0.0;
+    var totalCost = 0.0;
+    var hasMissingFx = false;
+    for (final h in widget.accountHoldings) {
+      if (h.archived || h.quantity <= 0) continue;
+      final rate = valueRateOfOrNull(h, rates);
+      if (rate == null) {
+        hasMissingFx = true;
+        continue;
+      }
+      final type = AssetType.fromStorage(h.assetType);
+      if (type == AssetType.liability) {
+        totalDebt += h.quantity * rate;
+      } else if (type.isAmountBased) {
+        totalAssets += h.quantity * rate;
+        totalCost += effectiveCostOf(h) * costRateOf(h, rates);
+      } else {
+        final unitCost = tradeCosts[h.id] ?? h.costPrice;
+        final unitPrice = h.latestPrice > 0 ? h.latestPrice : unitCost;
+        totalAssets += h.quantity * unitPrice * rate;
+        totalCost += h.quantity * unitCost * costRateOf(h, rates);
+      }
+    }
+    final netWorth = totalAssets - totalDebt;
+    final pnl = totalAssets - totalCost;
+    final allPoints = buildHoldingSetTrackingSeries(
+      snapshots: snapshots,
+      holdingIds: widget.allAccountHoldingIds,
+      transactions: txns,
+    );
+    final sliced = sliceTrackingSeries(allPoints, _range);
+
+    return TerminalCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '账户净值 (CNY)',
+                      style: palette.label(size: 11, color: palette.text3),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      hidden
+                          ? Formats.masked()
+                          : hasMissingFx && totalAssets == 0 && totalDebt == 0
+                          ? '待折算'
+                          : Formats.money(netWorth, 'CNY'),
+                      style: palette.mono(
+                        size: 18,
+                        weight: FontWeight.w700,
+                        color: palette.text1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '累计持仓盈亏',
+                    style: palette.label(size: 11, color: palette.text3),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hidden
+                        ? Formats.masked()
+                        : '${pnl >= 0 ? '+' : '-'}${Formats.money(pnl.abs(), 'CNY')}',
+                    style: palette.mono(
+                      size: 13.5,
+                      weight: FontWeight.w600,
+                      color: hidden ? palette.text2 : palette.changeColor(pnl),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (totalDebt > 0 || hasMissingFx) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: T.s3,
+              runSpacing: 2,
+              children: [
+                if (totalDebt > 0)
+                  Text(
+                    hidden
+                        ? '含负债 ****'
+                        : '含负债 ${Formats.money(totalDebt, 'CNY')}',
+                    style: palette.label(size: 11, color: palette.warning),
+                  ),
+                if (hasMissingFx)
+                  Text(
+                    '部分外币待折算',
+                    style: palette.label(size: 11, color: palette.warning),
+                  ),
+              ],
+            ),
+          ],
+          if (allPoints.length >= 2) ...[
+            const SizedBox(height: T.s3),
+            const SectionHeader(label: '账户跟踪曲线'),
+            const SizedBox(height: T.s2),
+            SegmentedButton<TrackingCurveMode>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                textStyle: WidgetStatePropertyAll(
+                  TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                ),
+              ),
+              segments: const [
+                ButtonSegment(
+                  value: TrackingCurveMode.netWorth,
+                  label: Text('净值走势'),
+                ),
+                ButtonSegment(
+                  value: TrackingCurveMode.cumulativeProfit,
+                  label: Text('累计收益'),
+                ),
+              ],
+              selected: {_mode},
+              onSelectionChanged: (s) => setState(() => _mode = s.first),
+            ),
+            const SizedBox(height: T.s2),
+            TrackingRangeBar(
+              selected: _range,
+              onSelected: (r) => setState(() => _range = r),
+            ),
+            const SizedBox(height: T.s2),
+            TrackingCurveChart(
+              points: sliced,
+              mode: _mode,
+              hidden: hidden,
+              height: 156,
+            ),
+          ] else ...[
+            const SizedBox(height: 6),
+            Text(
+              '累积 2 天历史快照后自动展示账户净值与收益曲线',
+              style: palette.label(size: 11, color: palette.text3),
+            ),
+          ],
+        ],
       ),
     );
   }

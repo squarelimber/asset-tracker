@@ -1,21 +1,34 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
-import '../../../domain/product_monthly_earnings.dart';
+import '../../../data/database.dart';
 import '../../../domain/earnings_breakdown.dart';
-import '../../components/error_state.dart';
+import '../../../domain/instrument_registry.dart';
+import '../../../domain/product_monthly_earnings.dart';
 import '../../components/earnings_issue_notice.dart';
+import '../../components/error_state.dart';
 import '../../components/secondary_page_back_button.dart';
 import '../../components/sparkline.dart';
+import '../../components/status_chip.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
+import '../assets/instrument_detail_page.dart';
 import '../holdings/open_holding_details.dart';
 
+enum _RankPeriod { month, year, all }
+
+enum _RankFilter { all, held }
+
+enum _RankOrder { amount, rate }
+
+/// Ranked per-product profit/loss leaderboard ("标的收益排行 · 红黑榜").
+///
+/// Replaces the legacy 12-column horizontal matrix with a mobile-first ranking
+/// view supporting Month / Year / All-time scopes, Winners vs Losers sorting,
+/// magnitude bars, sparklines, and direct drill-down into [InstrumentDetailPage].
 class ProductEarningsCalendarPage extends ConsumerStatefulWidget {
   const ProductEarningsCalendarPage({super.key, this.initialMonth});
 
@@ -26,20 +39,14 @@ class ProductEarningsCalendarPage extends ConsumerStatefulWidget {
       _ProductEarningsCalendarPageState();
 }
 
-enum _PEView { year, month }
-
-enum _PEFilter { all, held }
-
-enum _PEOrder { rate, amount }
-
 class _ProductEarningsCalendarPageState
     extends ConsumerState<ProductEarningsCalendarPage> {
   late int _year;
   late int _month;
-  _PEView _view = _PEView.year;
-  _PEFilter _filter = _PEFilter.all;
-  _PEOrder _order = _PEOrder.rate;
-  int _mobileMonths = 6;
+  late _RankPeriod _period;
+  _RankFilter _filter = _RankFilter.all;
+  _RankOrder _order = _RankOrder.amount;
+  bool _descending = true; // true = 红榜（赚最多在前）, false = 黑榜（亏最多在前）
 
   @override
   void initState() {
@@ -47,7 +54,9 @@ class _ProductEarningsCalendarPageState
     final now = widget.initialMonth ?? DateTime.now();
     _year = now.year;
     _month = now.month;
-    if (widget.initialMonth != null) _view = _PEView.month;
+    _period = widget.initialMonth != null
+        ? _RankPeriod.month
+        : _RankPeriod.year;
   }
 
   void _shiftYear(int delta) => setState(() => _year += delta);
@@ -60,857 +69,952 @@ class _ProductEarningsCalendarPageState
     });
   }
 
-  void _openMonth(int month) => setState(() {
-    _month = month;
-    _view = _PEView.month;
-  });
-
   @override
   Widget build(BuildContext context) {
-    final products = ref.watch(productEarningsReportProvider(_year));
+    final queryYear = _period == _RankPeriod.all ? DateTime.now().year : _year;
+    final reportAsync = ref.watch(productEarningsReportProvider(queryYear));
+    final holdings =
+        ref.watch(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
+    final hidden = ref.watch(hideAmountsProvider);
+
     return Scaffold(
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
-        title: const Text('产品收益日历'),
+        title: const Text('标的收益排行'),
       ),
-      body: products.when(
-        data: (report) => _PEBody(
-          products: report.products,
-          issues: report.issues,
-          order: _order,
-          onOrderChanged: (order) => setState(() => _order = order),
-          year: _year,
-          month: _month,
-          view: _view,
-          filter: _filter,
-          mobileMonths: _mobileMonths,
-          onRefresh: () => ref.invalidate(productEarningsReportProvider(_year)),
-          onShiftYear: _shiftYear,
-          onShiftMonth: _shiftMonth,
-          onOpenMonth: _openMonth,
-          onViewChanged: (v) => setState(() => _view = v),
-          onFilterChanged: (f) => setState(() => _filter = f),
-          onMobileMonthsChanged: (n) => setState(() => _mobileMonths = n),
-        ),
+      body: reportAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => ErrorState(
-          message: e is StateError ? e.message.toString() : '产品收益数据加载失败，请重试',
+          message: e is StateError ? e.message.toString() : '标的收益数据加载失败，请重试',
           onRetry: () {
             ref.invalidate(historySyncProvider);
-            ref.invalidate(productEarningsReportProvider(_year));
+            ref.invalidate(productEarningsReportProvider(queryYear));
           },
         ),
-      ),
-    );
-  }
-}
-
-class _PEBody extends StatelessWidget {
-  const _PEBody({
-    required this.products,
-    required this.issues,
-    required this.order,
-    required this.onOrderChanged,
-    required this.year,
-    required this.month,
-    required this.view,
-    required this.filter,
-    required this.mobileMonths,
-    required this.onRefresh,
-    required this.onShiftYear,
-    required this.onShiftMonth,
-    required this.onOpenMonth,
-    required this.onViewChanged,
-    required this.onFilterChanged,
-    required this.onMobileMonthsChanged,
-  });
-
-  final List<ProductEarnings> products;
-  final List<EarningsAttributionIssue> issues;
-  final _PEOrder order;
-  final ValueChanged<_PEOrder> onOrderChanged;
-  final int year;
-  final int month;
-  final _PEView view;
-  final _PEFilter filter;
-  final int mobileMonths;
-  final VoidCallback onRefresh;
-  final ValueChanged<int> onShiftYear;
-  final ValueChanged<int> onShiftMonth;
-  final ValueChanged<int> onOpenMonth;
-  final ValueChanged<_PEView> onViewChanged;
-  final ValueChanged<_PEFilter> onFilterChanged;
-  final ValueChanged<int> onMobileMonthsChanged;
-
-  List<ProductEarnings> get _filtered => filter == _PEFilter.all
-      ? products
-      : products.where((p) => !p.closed).toList();
-
-  @override
-  Widget build(BuildContext context) {
-    final isPhone = Responsive.isPhone(context);
-    final isYearView = view == _PEView.year;
-    final calc = const ProductEarningsCalculator();
-    final affected = {
-      for (final issue in issues)
-        if (DateTime.tryParse(issue.date) case final date?) date.month,
-    };
-    final visibleIssues = isYearView
-        ? issues
-        : issues
-              .where((issue) => DateTime.tryParse(issue.date)?.month == month)
-              .toList();
-
-    final rows =
-        _filtered
-            .map(
-              (p) => (
-                p: p,
-                months: calc
-                    .yearOf(p, year)
-                    .where((m) => !affected.contains(m.month))
-                    .toList(),
-              ),
-            )
-            .where((row) => row.months.isNotEmpty)
-            .toList()
-          ..sort((a, b) {
-            if (affected.isNotEmpty || order == _PEOrder.amount) {
-              return calc
-                  .yearlyProfit(b.months)
-                  .compareTo(calc.yearlyProfit(a.months));
+        data: (report) => _LeaderboardBody(
+          report: report,
+          holdings: holdings,
+          hidden: hidden,
+          year: _year,
+          month: _month,
+          period: _period,
+          filter: _filter,
+          order: _order,
+          descending: _descending,
+          onRefresh: () =>
+              ref.invalidate(productEarningsReportProvider(queryYear)),
+          onPeriodChanged: (p) => setState(() => _period = p),
+          onFilterChanged: (f) => setState(() => _filter = f),
+          onOrderChanged: (o) => setState(() {
+            if (_order == o) {
+              _descending = !_descending;
+            } else {
+              _order = o;
+              _descending = true;
             }
-            final ra = calc.yearlyRate(a.months, a.p, year);
-            final rb = calc.yearlyRate(b.months, b.p, year);
-            if (ra == null && rb == null) {
-              return calc
-                  .yearlyProfit(b.months)
-                  .compareTo(calc.yearlyProfit(a.months));
-            }
-            if (ra == null) return 1;
-            if (rb == null) return -1;
-            return rb.compareTo(ra);
-          });
-
-    final monthRows =
-        (affected.contains(month) ? const <ProductEarnings>[] : _filtered)
-            .map((p) => (p: p, m: calc.monthOf(p, year, month)))
-            .where((r) => r.m.days > 0)
-            .toList()
-          ..sort((a, b) {
-            if (order == _PEOrder.amount ||
-                (a.m.rate == null && b.m.rate == null)) {
-              return b.m.profit.compareTo(a.m.profit);
-            }
-            if (a.m.rate == null) return 1;
-            if (b.m.rate == null) return -1;
-            return b.m.rate!.compareTo(a.m.rate!);
-          });
-
-    return ResponsiveShell(
-      child: Column(
-        children: [
-          Center(
-            child: SegmentedButton<_PEView>(
-              segments: const [
-                ButtonSegment(value: _PEView.year, label: Text('年')),
-                ButtonSegment(value: _PEView.month, label: Text('月')),
-              ],
-              selected: {view},
-              showSelectedIcon: false,
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              onSelectionChanged: (s) => onViewChanged(s.first),
-            ),
-          ),
-          const SizedBox(height: T.s3),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconButton(
-                tooltip: isYearView ? '上一年' : '上一月',
-                icon: const Icon(Icons.chevron_left),
-                onPressed: isYearView
-                    ? () => onShiftYear(-1)
-                    : () => onShiftMonth(-1),
-              ),
-              Expanded(
-                child: Center(
-                  child: Text(
-                    isYearView ? '$year年' : '$year年$month月',
-                    style: context.palette.mono(size: 15, weight: FontWeight.w600),
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: isYearView ? '下一年' : '下一月',
-                icon: const Icon(Icons.chevron_right),
-                onPressed: isYearView
-                    ? () => onShiftYear(1)
-                    : () => onShiftMonth(1),
-              ),
-            ],
-          ),
-          const SizedBox(height: T.s2),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              SegmentedButton<_PEFilter>(
-                segments: const [
-                  ButtonSegment(value: _PEFilter.all, label: Text('全部')),
-                  ButtonSegment(value: _PEFilter.held, label: Text('仅持有中')),
-                ],
-                selected: {filter},
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onSelectionChanged: (s) => onFilterChanged(s.first),
-              ),
-              if (isYearView && isPhone) ...[
-                const SizedBox(width: T.s3),
-                SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: 6, label: Text('近6月')),
-                    ButtonSegment(value: 12, label: Text('12月')),
-                  ],
-                  selected: {mobileMonths},
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onSelectionChanged: (s) => onMobileMonthsChanged(s.first),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: T.s3),
-          if (!isYearView || affected.isEmpty)
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: T.s1,
-              children: [
-                for (final value in _PEOrder.values)
-                  TextButton(
-                    onPressed: () => onOrderChanged(value),
-                    style: TextButton.styleFrom(
-                      foregroundColor: order == value ? context.palette.accent : context.palette.text2,
-                    ),
-                    child: Text(value == _PEOrder.rate ? '按收益率' : '按收益金额'),
-                  ),
-              ],
-            ),
-          if (visibleIssues.isNotEmpty)
-            ListTile(
-              dense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: T.s2),
-              leading: Icon(Icons.info_outline, color: context.palette.warning),
-              title: Text(
-                isYearView
-                    ? '${affected.length} 个月待核对 · 汇总仅计已核对月份'
-                    : '本月待核对 · 涉及 ${visibleIssues.length} 个日期',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => showModalBottomSheet<void>(
-                context: context,
-                showDragHandle: true,
-                isScrollControlled: true,
-                builder: (context) => SafeArea(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * .7,
-                    ),
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.all(T.s4),
-                      itemCount: visibleIssues.length,
-                      separatorBuilder: (_, _) => const Divider(),
-                      itemBuilder: (_, index) =>
-                          EarningsIssueNotice(issue: visibleIssues[index]),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          Expanded(
-            child: isYearView
-                ? RefreshIndicator(
-                    onRefresh: () async => onRefresh(),
-                    child: _YearMatrix(
-                      rows: rows,
-                      year: year,
-                      requestedMonths: mobileMonths,
-                      affected: affected,
-                      onTapMonth: onOpenMonth,
-                    ),
-                  )
-                : affected.contains(month)
-                ? Center(child: Text('核对后可查看本月产品收益', style: context.palette.label()))
-                : RefreshIndicator(
-                    onRefresh: () async => onRefresh(),
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      child: _MonthList(
-                        rows: monthRows,
-                        year: year,
-                        month: month,
-                      ),
-                    ),
-                  ),
-          ),
-          const SizedBox(height: T.s3),
-          Text('收益按历史快照中的市值减成本的变化计算，已剔除本金进出影响。清仓月份仍可查看产品收益。', style: context.palette.label()),
-        ],
-      ),
-    );
-  }
-}
-
-class _YearMatrix extends StatefulWidget {
-  const _YearMatrix({
-    required this.rows,
-    required this.year,
-    required this.requestedMonths,
-    required this.affected,
-    required this.onTapMonth,
-  });
-
-  final List<({ProductEarnings p, List<ProductMonthEarning> months})> rows;
-  final int year;
-  final int requestedMonths;
-  final Set<int> affected;
-  final ValueChanged<int> onTapMonth;
-
-  @override
-  State<_YearMatrix> createState() => _YearMatrixState();
-}
-
-class _YearMatrixState extends State<_YearMatrix> {
-  static const double _headerHeight = 28;
-  static const double _rowHeight = 44;
-
-  final ScrollController _hCtrl = ScrollController();
-
-  @override
-  void dispose() {
-    _hCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isPhone = Responsive.isPhone(context);
-    final isTablet = Responsive.isTablet(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final contentWidth = constraints.maxWidth;
-        final nameWidth = isPhone ? 92.0 : (isTablet ? 120.0 : 150.0);
-        final count = isPhone
-            ? widget.requestedMonths
-            : (isTablet
-                  ? ((contentWidth - nameWidth) / 12 >= 52 ? 12 : 6)
-                  : 12);
-        final months = _monthsWindow(widget.year, count);
-        final colWidth = isPhone
-            ? 52.0
-            : math.max(52.0, (contentWidth - nameWidth) / (months.length + 1));
-        final showText = MediaQuery.sizeOf(context).width >= 360;
-        final calc = const ProductEarningsCalculator();
-
-        final bestByMonth = <int, String>{};
-        for (final m in months) {
-          double? bestRate;
-          String? bestName;
-          for (final row in widget.rows) {
-            final agg = _aggOf(row, m);
-            if (agg == null || agg.rate == null) continue;
-            if (bestRate == null || agg.rate! > bestRate) {
-              bestRate = agg.rate;
-              bestName = row.p.name;
-            }
-          }
-          if (bestName != null) bestByMonth[m] = bestName;
-        }
-
-        final headerChild = Row(
-          children: [
-            SizedBox(
-              width: nameWidth,
-              height: _headerHeight,
-              child: Center(child: Text('产品', style: context.palette.label())),
-            ),
-            Container(width: 1, height: _headerHeight, color: context.palette.border),
-            Expanded(
-              child: ClipRect(
-                child: AnimatedBuilder(
-                  animation: _hCtrl,
-                  builder: (context, _) => Transform.translate(
-                    offset: Offset(
-                      -(_hCtrl.hasClients ? _hCtrl.offset : 0.0),
-                      0,
-                    ),
-                    child: SizedBox(
-                      height: _headerHeight,
-                      width: (months.length + 1) * colWidth,
-                      child: Stack(
-                        children: [
-                          for (var i = 0; i < months.length; i++)
-                            Positioned(
-                              left: i * colWidth,
-                              top: 0,
-                              bottom: 0,
-                              width: colWidth,
-                              child: Center(
-                                child: Text('${months[i]}月', style: context.palette.label()),
-                              ),
-                            ),
-                          Positioned(
-                            left: months.length * colWidth,
-                            top: 0,
-                            bottom: 0,
-                            width: colWidth,
-                            child: Center(
-                              child: Text(
-                                '全年',
-                                style: context.palette.mono(
-                                  size: 11,
-                                  weight: FontWeight.w600,
-                                  color: context.palette.text2,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-
-        final nameColumn = SizedBox(
-          width: nameWidth,
-          child: Column(
-            children: [
-              for (final row in widget.rows)
-                SizedBox(
-                  height: _rowHeight,
-                  child: InkWell(
-                    onTap: row.p.holdingIds.isEmpty
-                        ? null
-                        : () => openProductDetails(context, row.p.holdingIds),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: T.s2),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              row.p.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: context.palette.text1,
-                              ),
-                            ),
-                          ),
-                          if (row.p.closed) const _ClosedBadge(),
-                          if (row.p.holdingIds.isNotEmpty)
-                            Icon(
-                              Icons.chevron_right,
-                              size: 14,
-                              color: context.palette.text3,
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        );
-
-        final gridRows = <Widget>[];
-        for (final row in widget.rows) {
-          final cells = <Widget>[];
-          for (final m in months) {
-            final agg = _aggOf(row, m);
-            cells.add(
-              SizedBox(
-                width: colWidth,
-                child: widget.affected.contains(m)
-                    ? InkWell(
-                        onTap: () => widget.onTapMonth(m),
-                        child: Center(
-                          child: Text(
-                            '待核对',
-                            style: context.palette.label(size: 9, color: context.palette.warning),
-                          ),
-                        ),
-                      )
-                    : _MatrixCell(
-                        agg: agg,
-                        isBest: agg != null && bestByMonth[m] == row.p.name,
-                        showText: showText,
-                        onTap: agg != null && agg.days > 0
-                            ? () => widget.onTapMonth(m)
-                            : null,
-                      ),
-              ),
-            );
-          }
-          cells.add(
-            SizedBox(
-              width: colWidth,
-              child: _YearlyCell(
-                profit: calc.yearlyProfit(row.months),
-                rate: widget.affected.isEmpty
-                    ? calc.yearlyRate(row.months, row.p, widget.year)
-                    : null,
-              ),
-            ),
-          );
-          gridRows.add(
-            SizedBox(
-              height: _rowHeight,
-              child: Row(children: cells),
-            ),
-          );
-        }
-
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _HeaderDelegate(
-                height: _headerHeight,
-                child: headerChild,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SizedBox(height: 1, child: Container(color: context.palette.border)),
-            ),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: widget.rows.isEmpty
-                    ? 0
-                    : widget.rows.length * _rowHeight,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    nameColumn,
-                    Container(width: 1, color: context.palette.border),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        controller: _hCtrl,
-                        scrollDirection: Axis.horizontal,
-                        child: SizedBox(
-                          width: (months.length + 1) * colWidth,
-                          height: widget.rows.length * _rowHeight,
-                          child: Column(children: gridRows),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  List<int> _monthsWindow(int year, int count) {
-    final now = DateTime.now();
-    if (year != now.year) return List.generate(12, (i) => i + 1);
-    final start = math.max(1, now.month - count + 1);
-    return List.generate(now.month - start + 1, (i) => start + i);
-  }
-
-  ProductMonthEarning? _aggOf(
-    ({ProductEarnings p, List<ProductMonthEarning> months}) row,
-    int month,
-  ) {
-    for (final m in row.months) {
-      if (m.month == month) return m;
-    }
-    return null;
-  }
-}
-
-class _HeaderDelegate extends SliverPersistentHeaderDelegate {
-  const _HeaderDelegate({required this.height, required this.child});
-
-  final double height;
-  final Widget child;
-
-  @override
-  double get maxExtent => height;
-
-  @override
-  double get minExtent => height;
-
-  @override
-  bool shouldRebuild(covariant _HeaderDelegate old) =>
-      old.height != height || old.child != child;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) => child;
-}
-
-class _MatrixCell extends ConsumerWidget {
-  const _MatrixCell({
-    required this.agg,
-    required this.isBest,
-    required this.showText,
-    this.onTap,
-  });
-
-  final ProductMonthEarning? agg;
-  final bool isBest;
-  final bool showText;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final hide = ref.watch(hideAmountsProvider);
-    final hasData = agg != null && agg!.days > 0;
-    final rate = agg?.rate;
-    final hasRate = hasData && rate != null;
-    final profit = agg?.profit ?? 0;
-    final hasProfit = hasData && profit != 0;
-    final bg = hasRate
-        ? context.palette.heat(rate, -0.10, 0.10)
-        : (hasData ? context.palette.surface2 : context.palette.surface);
-    final fg = hasRate && rate != 0 ? context.palette.text1 : context.palette.text3;
-    return Padding(
-      padding: const EdgeInsets.all(T.s1),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(T.rInput),
-        onTap: onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(T.rInput),
-            border: isBest ? Border.all(color: context.palette.accent, width: 1.6) : null,
-          ),
-          child: Stack(
-            children: [
-              Center(
-                child: showText
-                    ? Text(
-                        !hasData
-                            ? '--'
-                            : hide
-                            ? '****'
-                            : hasProfit
-                            ? '${profit >= 0 ? '+' : ''}${Formats.amountCompact(profit)}'
-                            : '0',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.palette.mono(
-                          size: 10,
-                          weight: FontWeight.w600,
-                          color: fg,
-                        ),
-                      )
-                    : Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: hasRate
-                              ? (rate >= 0 ? context.palette.up : context.palette.down)
-                              : context.palette.text3,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-              ),
-              if (agg?.closed == true)
-                const Positioned(
-                  top: 0,
-                  right: 0,
-                  child: _ClosedBadge(compact: true),
-                ),
-            ],
-          ),
+          }),
+          onToggleDirection: () => setState(() => _descending = !_descending),
+          onShiftYear: _shiftYear,
+          onShiftMonth: _shiftMonth,
         ),
       ),
     );
   }
 }
 
-class _YearlyCell extends ConsumerWidget {
-  const _YearlyCell({required this.profit, required this.rate});
+class _RankedProduct {
+  const _RankedProduct({
+    required this.product,
+    required this.profit,
+    required this.rate,
+    required this.days,
+    required this.dailyProfits,
+  });
 
+  final ProductEarnings product;
   final double profit;
   final double? rate;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final hide = ref.watch(hideAmountsProvider);
-    final hasRate = rate != null;
-    return Padding(
-      padding: const EdgeInsets.all(T.s1),
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.palette.surface2,
-          borderRadius: BorderRadius.circular(T.rInput),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              hasRate ? '${rate! >= 0 ? '+' : ''}${Formats.pct1(rate!)}' : '--',
-              maxLines: 1,
-              style: context.palette.mono(
-                size: 11,
-                weight: FontWeight.w700,
-                color: hasRate ? context.palette.changeColor(rate!) : context.palette.text3,
-              ),
-            ),
-            Text(
-              hide ? '****' : Formats.amountCompact(profit),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.palette.mono(size: 10, color: context.palette.text3),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  final int days;
+  final List<double> dailyProfits;
 }
 
-class _ClosedBadge extends StatelessWidget {
-  const _ClosedBadge({this.compact = false});
+class _LeaderboardBody extends StatelessWidget {
+  const _LeaderboardBody({
+    required this.report,
+    required this.holdings,
+    required this.hidden,
+    required this.year,
+    required this.month,
+    required this.period,
+    required this.filter,
+    required this.order,
+    required this.descending,
+    required this.onRefresh,
+    required this.onPeriodChanged,
+    required this.onFilterChanged,
+    required this.onOrderChanged,
+    required this.onToggleDirection,
+    required this.onShiftYear,
+    required this.onShiftMonth,
+  });
 
-  final bool compact;
+  final ProductEarningsReport report;
+  final List<HoldingRow> holdings;
+  final bool hidden;
+  final int year;
+  final int month;
+  final _RankPeriod period;
+  final _RankFilter filter;
+  final _RankOrder order;
+  final bool descending;
+  final VoidCallback onRefresh;
+  final ValueChanged<_RankPeriod> onPeriodChanged;
+  final ValueChanged<_RankFilter> onFilterChanged;
+  final ValueChanged<_RankOrder> onOrderChanged;
+  final VoidCallback onToggleDirection;
+  final ValueChanged<int> onShiftYear;
+  final ValueChanged<int> onShiftMonth;
+
+  List<_RankedProduct> _computeRows(Set<int> affectedMonths) {
+    const calc = ProductEarningsCalculator();
+    final rows = <_RankedProduct>[];
+    for (final p in report.products) {
+      if (filter == _RankFilter.held && p.closed) continue;
+
+      switch (period) {
+        case _RankPeriod.month:
+          if (affectedMonths.contains(month)) continue;
+          final agg = calc.monthOf(p, year, month);
+          if (agg.days == 0) continue;
+          rows.add(
+            _RankedProduct(
+              product: p,
+              profit: agg.profit,
+              rate: agg.rate,
+              days: agg.days,
+              dailyProfits: agg.dailyProfits,
+            ),
+          );
+        case _RankPeriod.year:
+          final months = calc
+              .yearOf(p, year)
+              .where((m) => !affectedMonths.contains(m.month))
+              .toList();
+          if (months.isEmpty) continue;
+          final profit = calc.yearlyProfit(months);
+          final rate = calc.yearlyRate(months, p, year);
+          final days = months.fold(0, (s, m) => s + m.days);
+          final spark = <double>[
+            for (final m in months) ...m.dailyProfits,
+          ];
+          rows.add(
+            _RankedProduct(
+              product: p,
+              profit: profit,
+              rate: rate,
+              days: days,
+              dailyProfits: spark,
+            ),
+          );
+        case _RankPeriod.all:
+          if (p.daily.isEmpty) continue;
+          final dailyProfits = <double>[];
+          double? base;
+          for (var i = 0; i < p.daily.length; i++) {
+            final cur = p.daily[i];
+            final prev = i > 0 ? p.daily[i - 1] : null;
+            if (cur.value == 0 &&
+                cur.cost == 0 &&
+                (prev == null || (prev.value == 0 && prev.cost == 0)) &&
+                (p.dailyProfitAdjustments[cur.date] ?? 0) == 0) {
+              continue;
+            }
+            base ??= (prev != null && prev.value > 0) ? prev.value : cur.value;
+            final delta = prev == null
+                ? 0.0
+                : (cur.value - cur.cost) -
+                      (prev.value - prev.cost) +
+                      (p.dailyProfitAdjustments[cur.date] ?? 0);
+            dailyProfits.add(delta);
+          }
+          if (dailyProfits.isEmpty) continue;
+          final profit = dailyProfits.fold(0.0, (s, d) => s + d);
+          rows.add(
+            _RankedProduct(
+              product: p,
+              profit: profit,
+              rate: (base == null || base <= 0) ? null : profit / base,
+              days: dailyProfits.length,
+              dailyProfits: dailyProfits,
+            ),
+          );
+      }
+    }
+
+    rows.sort((a, b) {
+      int cmp;
+      if (order == _RankOrder.rate) {
+        final ra = a.rate;
+        final rb = b.rate;
+        if (ra == null && rb == null) {
+          cmp = a.profit.compareTo(b.profit);
+        } else if (ra == null) {
+          return 1;
+        } else if (rb == null) {
+          return -1;
+        } else {
+          cmp = ra.compareTo(rb);
+        }
+      } else {
+        cmp = a.profit.compareTo(b.profit);
+      }
+      if (cmp == 0) cmp = a.product.name.compareTo(b.product.name);
+      return descending ? -cmp : cmp;
+    });
+    return rows;
+  }
+
+  void _openInstrument(BuildContext context, ProductEarnings product) {
+    final holdingById = {for (final h in holdings) h.id: h};
+    HoldingRow? matched;
+    for (final id in product.holdingIds) {
+      final candidate = holdingById[id];
+      if (candidate != null) {
+        matched = candidate;
+        break;
+      }
+    }
+    matched ??= holdings
+        .where((h) => h.name == product.name)
+        .firstOrNull;
+    if (matched != null) {
+      final key = instrumentKeyForHolding(matched);
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => InstrumentDetailPage(instrumentKey: key),
+        ),
+      );
+      return;
+    }
+    if (product.holdingIds.isNotEmpty) {
+      openProductDetails(context, product.holdingIds);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(left: T.s1),
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 3 : T.s1,
-        vertical: compact ? 1 : 2,
-      ),
-      decoration: BoxDecoration(
-        color: context.palette.surface2,
-        borderRadius: BorderRadius.circular(T.rInput),
-        border: Border.all(color: context.palette.border),
-      ),
-      child: Text(
-        compact ? '清' : '清仓',
-        style: TextStyle(fontSize: compact ? 8 : 9, color: context.palette.text2),
-      ),
-    );
-  }
-}
+    final palette = context.palette;
+    final affectedMonths = _affectedMonths(report.issues, year);
+    final rows = _computeRows(affectedMonths);
+    final totalProfit = rows.fold(0.0, (s, r) => s + r.profit);
+    final gainCount = rows.where((r) => r.profit > 0.005).length;
+    final lossCount = rows.where((r) => r.profit < -0.005).length;
 
-class _MonthList extends ConsumerWidget {
-  const _MonthList({
-    required this.rows,
-    required this.year,
-    required this.month,
-  });
-
-  final List<({ProductEarnings p, ProductMonthEarning m})> rows;
-  final int year;
-  final int month;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final hide = ref.watch(hideAmountsProvider);
-    if (rows.isEmpty) {
-      return TerminalCard(
-        child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(T.s4),
-            child: Text('本月暂无数据', style: TextStyle(color: context.palette.text3)),
-          ),
-        ),
-      );
+    _RankedProduct? best;
+    _RankedProduct? worst;
+    for (final r in rows) {
+      if (best == null || r.profit > best.profit) best = r;
+      if (worst == null || r.profit < worst.profit) worst = r;
     }
-    return Column(
-      children: [
-        for (final row in rows)
-          TerminalCard(
-            onTap: row.p.holdingIds.isEmpty
-                ? null
-                : () => openProductDetails(context, row.p.holdingIds),
-            margin: const EdgeInsets.only(bottom: T.s2),
-            padding: const EdgeInsets.symmetric(
-              horizontal: T.s3,
-              vertical: T.s2,
-            ),
-            child: Row(
+    var maxAbs = 0.0;
+    for (final r in rows) {
+      if (r.profit.abs() > maxAbs) maxAbs = r.profit.abs();
+    }
+    if (maxAbs < 1e-6) maxAbs = 1.0;
+
+    final pad = Responsive.isPhone(context) ? T.s3 : T.s5;
+    final now = DateTime.now();
+    final canNextYear = year < now.year;
+    final canNextMonth =
+        year < now.year || (year == now.year && month < now.month);
+    final periodTitle = switch (period) {
+      _RankPeriod.month => '$year年$month月',
+      _RankPeriod.year => '$year年',
+      _RankPeriod.all => '全部历史',
+    };
+
+    return ResponsiveShell(
+      padding: EdgeInsets.zero,
+      child: RefreshIndicator(
+        onRefresh: () async => onRefresh(),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.all(pad),
+          children: [
+            // Period selector & date stepper
+            Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              row.p.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: context.palette.text1,
-                              ),
+                  child: SegmentedButton<_RankPeriod>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      textStyle: WidgetStatePropertyAll(
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    segments: const [
+                      ButtonSegment(value: _RankPeriod.month, label: Text('按月')),
+                      ButtonSegment(value: _RankPeriod.year, label: Text('按年')),
+                      ButtonSegment(value: _RankPeriod.all, label: Text('累计')),
+                    ],
+                    selected: {period},
+                    onSelectionChanged: (s) => onPeriodChanged(s.first),
+                  ),
+                ),
+                if (period != _RankPeriod.all) ...[
+                  const SizedBox(width: T.s2),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      borderRadius: BorderRadius.circular(T.rInput),
+                      border: Border.all(color: palette.borderSoft),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: period == _RankPeriod.month ? '上个月' : '上一年',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 28,
+                            height: 30,
+                          ),
+                          onPressed: () => period == _RankPeriod.month
+                              ? onShiftMonth(-1)
+                              : onShiftYear(-1),
+                          icon: const Icon(Icons.chevron_left, size: 17),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            periodTitle,
+                            style: palette.mono(
+                              size: 12,
+                              weight: FontWeight.w600,
+                              color: palette.text1,
                             ),
                           ),
-                          if (row.p.closed) const _ClosedBadge(),
+                        ),
+                        IconButton(
+                          tooltip: period == _RankPeriod.month ? '下个月' : '下一年',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 28,
+                            height: 30,
+                          ),
+                          onPressed: (period == _RankPeriod.month
+                                  ? canNextMonth
+                                  : canNextYear)
+                              ? () => period == _RankPeriod.month
+                                    ? onShiftMonth(1)
+                                    : onShiftYear(1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right, size: 17),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+
+            // Attribution issue notice (if any affected months)
+            if (report.issues.isNotEmpty && affectedMonths.isNotEmpty) ...[
+              const SizedBox(height: T.s2),
+              _IssueBanner(
+                affectedCount: affectedMonths.length,
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  showDragHandle: true,
+                  isScrollControlled: true,
+                  builder: (sheetCtx) => SafeArea(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.7,
+                      ),
+                      child: ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(
+                          T.s4,
+                          0,
+                          T.s4,
+                          T.s4,
+                        ),
+                        children: [
+                          Text(
+                            '待核对月份说明',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: sheetCtx.palette.text1,
+                            ),
+                          ),
+                          const SizedBox(height: T.s2),
+                          for (var i = 0; i < report.issues.length; i++) ...[
+                            if (i > 0)
+                              Divider(
+                                height: T.s3,
+                                color: sheetCtx.palette.borderSoft,
+                              ),
+                            EarningsIssueNotice(issue: report.issues[i]),
+                          ],
                         ],
                       ),
-                      const SizedBox(height: T.s1),
-                      Text(
-                        row.m.rate == null
-                            ? '收益率 --'
-                            : '收益率 ${row.m.rate! >= 0 ? '+' : ''}${Formats.pct(row.m.rate!)}',
-                        style: context.palette.mono(
-                          size: 12,
-                          weight: FontWeight.w600,
-                          color: row.m.rate == null
-                              ? context.palette.text3
-                              : context.palette.changeColor(row.m.rate!),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+
+            // Summary KPI card
+            const SizedBox(height: T.s3),
+            TerminalCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '$periodTitle 标的合计收益',
+                              style: palette.label(
+                                size: 11,
+                                color: palette.text3,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              rows.isEmpty
+                                  ? '--'
+                                  : hidden
+                                  ? Formats.masked()
+                                  : '${totalProfit >= 0 ? '+' : '-'}${Formats.money(totalProfit.abs(), 'CNY')}',
+                              style: palette.mono(
+                                size: 20,
+                                weight: FontWeight.w700,
+                                color: rows.isEmpty || hidden
+                                    ? palette.text2
+                                    : palette.changeColor(totalProfit),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: T.s1),
-                      Text(
-                        hide
-                            ? '收益 ****'
-                            : '收益 ${Formats.signedAmount(row.m.profit)}',
-                        style: context.palette.mono(size: 11, color: context.palette.text2),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.bg,
+                          borderRadius: BorderRadius.circular(T.rInput),
+                          border: Border.all(color: palette.borderSoft),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '盈 $gainCount',
+                              style: palette.mono(
+                                size: 11,
+                                weight: FontWeight.w600,
+                                color: palette.up,
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                              ),
+                              child: Text(
+                                '·',
+                                style: TextStyle(color: palette.text3),
+                              ),
+                            ),
+                            Text(
+                              '亏 $lossCount',
+                              style: palette.mono(
+                                size: 11,
+                                weight: FontWeight.w600,
+                                color: palette.down,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
+                  if (best != null &&
+                      (best.profit > 0.005 ||
+                          (worst != null && worst.profit < -0.005))) ...[
+                    const SizedBox(height: T.s2),
+                    Wrap(
+                      spacing: T.s2,
+                      runSpacing: 6,
+                      children: [
+                        if (best.profit > 0.005)
+                          _HighlightChip(
+                            tag: '最赚',
+                            name: best.product.name,
+                            value: hidden
+                                ? '****'
+                                : '+${Formats.amountCompact(best.profit)}',
+                            color: palette.up,
+                            onTap: () => _openInstrument(context, best!.product),
+                          ),
+                        if (worst != null && worst.profit < -0.005)
+                          _HighlightChip(
+                            tag: '最亏',
+                            name: worst.product.name,
+                            value: hidden
+                                ? '****'
+                                : Formats.amountCompact(worst.profit),
+                            color: palette.down,
+                            onTap: () =>
+                                _openInstrument(context, worst!.product),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            // Filter & sort bar
+            const SizedBox(height: T.s2),
+            Row(
+              children: [
+                _TinyTogglePill(
+                  label: '全部',
+                  selected: filter == _RankFilter.all,
+                  onTap: () => onFilterChanged(_RankFilter.all),
                 ),
-                Sparkline(
-                  values: row.m.dailyProfits,
-                  color: context.palette.changeColor(row.m.profit),
-                  width: 84,
-                  height: 36,
+                const SizedBox(width: 6),
+                _TinyTogglePill(
+                  label: '在持',
+                  selected: filter == _RankFilter.held,
+                  onTap: () => onFilterChanged(_RankFilter.held),
                 ),
-                if (row.p.holdingIds.isNotEmpty)
-                  Icon(Icons.chevron_right, size: 18, color: context.palette.text3),
+                const Spacer(),
+                _TinyTogglePill(
+                  label: '收益额',
+                  selected: order == _RankOrder.amount,
+                  onTap: () => onOrderChanged(_RankOrder.amount),
+                ),
+                const SizedBox(width: 6),
+                _TinyTogglePill(
+                  label: '收益率',
+                  selected: order == _RankOrder.rate,
+                  onTap: () => onOrderChanged(_RankOrder.rate),
+                ),
+                const SizedBox(width: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(T.rInput),
+                  onTap: onToggleDirection,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (descending ? palette.up : palette.down)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(T.rInput),
+                      border: Border.all(
+                        color: (descending ? palette.up : palette.down)
+                            .withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          descending ? '红榜' : '黑榜',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: descending ? palette.up : palette.down,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          descending
+                              ? Icons.arrow_downward_rounded
+                              : Icons.arrow_upward_rounded,
+                          size: 12,
+                          color: descending ? palette.up : palette.down,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
-          ),
-      ],
+
+            const SizedBox(height: T.s2),
+            if (rows.isEmpty)
+              TerminalCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: T.s5),
+                  child: Center(
+                    child: Text(
+                      period == _RankPeriod.month &&
+                              affectedMonths.contains(month)
+                          ? '$periodTitle 数据待核对，点击上方提示可重建快照'
+                          : '$periodTitle 暂无标的收益记录',
+                      style: palette.label(size: 12.5, color: palette.text3),
+                    ),
+                  ),
+                ),
+              )
+            else
+              TerminalCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: T.s3,
+                  vertical: T.s1,
+                ),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < rows.length; i++) ...[
+                      if (i > 0) Divider(height: 1, color: palette.borderSoft),
+                      _ProductRankRow(
+                        rank: i + 1,
+                        entry: rows[i],
+                        maxAbsProfit: maxAbs,
+                        hidden: hidden,
+                        onTap: () =>
+                            _openInstrument(context, rows[i].product),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            const SizedBox(height: T.s2),
+            Text(
+              '点击任意标的进入「持仓跟踪」查看历史收益曲线与 12 个月盈亏柱图',
+              textAlign: TextAlign.center,
+              style: palette.label(size: 11, color: palette.text3),
+            ),
+          ],
+        ),
+      ),
     );
+  }
+
+  static Set<int> _affectedMonths(
+    List<EarningsAttributionIssue> issues,
+    int year,
+  ) {
+    final prefix = '$year-';
+    final months = <int>{};
+    for (final issue in issues) {
+      if (!issue.date.startsWith(prefix) || issue.date.length < 7) continue;
+      final m = int.tryParse(issue.date.substring(5, 7));
+      if (m != null && m >= 1 && m <= 12) months.add(m);
+    }
+    return months;
+  }
+}
+
+class _IssueBanner extends StatelessWidget {
+  const _IssueBanner({required this.affectedCount, required this.onTap});
+
+  final int affectedCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Material(
+      color: palette.warning.withValues(alpha: 0.10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(T.rInput),
+        side: BorderSide(color: palette.warning.withValues(alpha: 0.35)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(T.rInput),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Icon(Icons.info_outline, size: 16, color: palette.warning),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$affectedCount 个月待核对 · 汇总仅计已核对月份',
+                  style: palette.label(size: 12, color: palette.warning),
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 16, color: palette.warning),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HighlightChip extends StatelessWidget {
+  const _HighlightChip({
+    required this.tag,
+    required this.name,
+    required this.value,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String tag;
+  final String name;
+  final String value;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Material(
+      color: color.withValues(alpha: 0.08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(T.rInput),
+        side: BorderSide(color: color.withValues(alpha: 0.28)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(T.rInput),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                tag,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+              const SizedBox(width: 5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 110),
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: palette.text1),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                value,
+                style: palette.mono(
+                  size: 11.5,
+                  weight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TinyTogglePill extends StatelessWidget {
+  const _TinyTogglePill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Material(
+      color: selected
+          ? palette.accent.withValues(alpha: 0.14)
+          : palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(T.rInput),
+        side: BorderSide(
+          color: selected ? palette.accent : palette.borderSoft,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(T.rInput),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: selected ? palette.accent : palette.text2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProductRankRow extends StatelessWidget {
+  const _ProductRankRow({
+    required this.rank,
+    required this.entry,
+    required this.maxAbsProfit,
+    required this.hidden,
+    required this.onTap,
+  });
+
+  final int rank;
+  final _RankedProduct entry;
+  final double maxAbsProfit;
+  final bool hidden;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final p = entry.product;
+    final profitColor = palette.changeColor(entry.profit);
+    final ratio = (entry.profit.abs() / maxAbsProfit).clamp(0.04, 1.0);
+    final sparkSeries = _cumulativeSpark(entry.dailyProfits);
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              child: Text(
+                '$rank',
+                textAlign: TextAlign.center,
+                style: palette.mono(
+                  size: 12,
+                  weight: rank <= 3 ? FontWeight.w700 : FontWeight.w500,
+                  color: rank <= 3 ? profitColor : palette.text3,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Icon(
+              p.type.icon,
+              size: 16,
+              color: palette.dataColor(p.type.color),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          p.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: p.closed ? palette.text2 : palette.text1,
+                          ),
+                        ),
+                      ),
+                      if (p.closed) ...[
+                        const SizedBox(width: 5),
+                        const StatusChip('已清仓'),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: SizedBox(
+                      height: 3.5,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: ratio,
+                          child: ColoredBox(
+                            color: profitColor.withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (sparkSeries.length >= 2) ...[
+              const SizedBox(width: 10),
+              Sparkline(
+                values: sparkSeries,
+                color: profitColor,
+                width: 42,
+                height: 20,
+              ),
+            ],
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  hidden
+                      ? '****'
+                      : Formats.signedAmount(entry.profit),
+                  style: palette.mono(
+                    size: 13,
+                    weight: FontWeight.w700,
+                    color: hidden ? palette.text2 : profitColor,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  entry.rate == null
+                      ? '${entry.days}天'
+                      : '${entry.rate! >= 0 ? '+' : ''}${Formats.pct(entry.rate!)}',
+                  style: palette.mono(
+                    size: 11,
+                    color: entry.rate == null
+                        ? palette.text3
+                        : palette.changeColor(entry.rate!),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 15, color: palette.text3),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static List<double> _cumulativeSpark(List<double> daily) {
+    if (daily.length < 2) return const [];
+    final out = <double>[];
+    var sum = 0.0;
+    for (final d in daily) {
+      sum += d;
+      out.add(sum);
+    }
+    return out;
   }
 }

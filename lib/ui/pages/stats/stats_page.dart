@@ -61,8 +61,8 @@ class StatsPage extends ConsumerWidget {
                   ),
                   OutlinedButton.icon(
                     onPressed: () => context.push('/product-earnings'),
-                    icon: const Icon(Icons.table_chart_outlined, size: 18),
-                    label: const Text('产品收益日历'),
+                    icon: const Icon(Icons.leaderboard_outlined, size: 18),
+                    label: const Text('标的收益排行'),
                   ),
                   OutlinedButton.icon(
                     onPressed: () => context.push('/category-earnings'),

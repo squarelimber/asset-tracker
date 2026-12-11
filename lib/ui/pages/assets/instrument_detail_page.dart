@@ -9,10 +9,13 @@ import '../../../data/database.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
 import '../../../domain/performance_metrics.dart';
+import '../../../domain/tracking_series.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
+import '../../components/tracking_charts.dart';
 import '../../tokens.dart';
 import '../holdings/holding_dialogs.dart';
+import '../holdings/holding_nav_trend.dart';
 import '../transaction_dialogs.dart';
 
 /// Full-screen canonical instrument detail page combining cross-account
@@ -150,25 +153,23 @@ class InstrumentDetailPage extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    if (!isAmount && !isDebt)
-                      Text(
-                        Formats.smartNum(latestPrice),
-                        style: palette.mono(
-                          size: 24,
-                          weight: FontWeight.w700,
-                          color: palette.text1,
-                        ),
-                      )
-                    else
-                      Text(
-                        fmtCny(totalMarketCny),
-                        style: palette.mono(
-                          size: 24,
-                          weight: FontWeight.w700,
-                          color: palette.text1,
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          (!isAmount && !isDebt)
+                              ? Formats.smartNum(latestPrice)
+                              : fmtCny(totalMarketCny),
+                          style: palette.mono(
+                            size: 24,
+                            weight: FontWeight.w700,
+                            color: palette.text1,
+                          ),
                         ),
                       ),
-                    const Spacer(),
+                    ),
+                    const SizedBox(width: T.s2),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 7,
@@ -228,6 +229,19 @@ class InstrumentDetailPage extends ConsumerWidget {
               ],
             ),
           ),
+
+          // Instrument tracking card: cumulative P&L / value-vs-cost curve,
+          // 12-month P&L bars, and inline NAV trend for funds/manual wealth.
+          if (!isDebt) ...[
+            const SizedBox(height: T.s3),
+            _InstrumentTrackingCard(
+              holdingIds: holdingIds,
+              primaryHolding: first,
+              isAmount: isAmount,
+              hidden: hidden,
+              onOpenKline: !isAmount ? openKline : null,
+            ),
+          ],
 
           // M2 FX vs Asset attribution card for foreign-currency instruments
           if (fxAttr != null) ...[
@@ -398,6 +412,159 @@ class InstrumentDetailPage extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _InstrumentTrackingCard extends ConsumerStatefulWidget {
+  const _InstrumentTrackingCard({
+    required this.holdingIds,
+    required this.primaryHolding,
+    required this.isAmount,
+    required this.hidden,
+    this.onOpenKline,
+  });
+
+  final Set<int> holdingIds;
+  final HoldingRow primaryHolding;
+  final bool isAmount;
+  final bool hidden;
+  final VoidCallback? onOpenKline;
+
+  @override
+  ConsumerState<_InstrumentTrackingCard> createState() =>
+      _InstrumentTrackingCardState();
+}
+
+class _InstrumentTrackingCardState
+    extends ConsumerState<_InstrumentTrackingCard> {
+  int _tab = 0; // 0 = 收益曲线, 1 = 月度盈亏, 2 = 单位净值
+  TrackingRange _range = TrackingRange.m3;
+  TrackingCurveMode _curveMode = TrackingCurveMode.cumulativeProfit;
+  int _year = DateTime.now().year;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final snapshots =
+        ref.watch(snapshotsProvider).valueOrNull ?? const <SnapshotRow>[];
+    final txns =
+        ref.watch(transactionsProvider).valueOrNull ?? const <TransactionRow>[];
+
+    final allPoints = buildHoldingSetTrackingSeries(
+      snapshots: snapshots,
+      holdingIds: widget.holdingIds,
+      transactions: txns,
+    );
+    final sliced = sliceTrackingSeries(allPoints, _range);
+    final years = trackingAvailableYears(allPoints);
+    final effectiveYear = years.isEmpty
+        ? _year
+        : (years.contains(_year) ? _year : years.last);
+    final monthlyBars = buildMonthlyProfitBars(allPoints, effectiveYear);
+    final hasNav =
+        hasManualNav(widget.primaryHolding) ||
+        widget.primaryHolding.assetType == AssetType.mutualFund.storageName;
+    final effectiveTab = (!hasNav && _tab == 2) ? 0 : _tab;
+
+    return TerminalCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: SectionHeader(label: '持仓跟踪')),
+              if (widget.onOpenKline != null)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: widget.onOpenKline,
+                  icon: const Icon(Icons.candlestick_chart_outlined, size: 15),
+                  label: const Text('行情 K 线', style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
+          const SizedBox(height: T.s2),
+          SegmentedButton<int>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              textStyle: WidgetStatePropertyAll(
+                TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              ),
+            ),
+            segments: [
+              const ButtonSegment<int>(value: 0, label: Text('收益曲线')),
+              const ButtonSegment<int>(value: 1, label: Text('月度盈亏')),
+              if (hasNav)
+                const ButtonSegment<int>(value: 2, label: Text('单位净值')),
+            ],
+            selected: {effectiveTab},
+            onSelectionChanged: (s) => setState(() => _tab = s.first),
+          ),
+          const SizedBox(height: T.s2),
+          if (effectiveTab == 0) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: TrackingRangeBar(
+                    selected: _range,
+                    onSelected: (r) => setState(() => _range = r),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(T.rInput),
+                  onTap: () => setState(() {
+                    _curveMode =
+                        _curveMode == TrackingCurveMode.cumulativeProfit
+                        ? TrackingCurveMode.valueVsCost
+                        : TrackingCurveMode.cumulativeProfit;
+                  }),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.surface2,
+                      borderRadius: BorderRadius.circular(T.rInput),
+                      border: Border.all(color: palette.borderSoft),
+                    ),
+                    child: Text(
+                      _curveMode == TrackingCurveMode.cumulativeProfit
+                          ? '切换市值/成本'
+                          : '切换累计收益',
+                      style: palette.label(size: 11, color: palette.accent),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: T.s2),
+            TrackingCurveChart(
+              points: sliced,
+              mode: _curveMode,
+              hidden: widget.hidden,
+            ),
+          ] else if (effectiveTab == 1) ...[
+            MonthlyProfitBarChart(
+              bars: monthlyBars,
+              year: effectiveYear,
+              availableYears: years,
+              onYearChanged: (y) => setState(() => _year = y),
+              hidden: widget.hidden,
+            ),
+          ] else ...[
+            HoldingNavTrend(
+              key: ValueKey('nav-${widget.primaryHolding.id}'),
+              holding: widget.primaryHolding,
+            ),
+          ],
+        ],
       ),
     );
   }
