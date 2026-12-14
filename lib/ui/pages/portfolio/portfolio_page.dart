@@ -17,7 +17,6 @@ import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/portfolio_calculator.dart';
 import '../../../domain/portfolio_intraday.dart';
 import '../../../domain/target_allocation.dart';
-import '../../../services/history_backfill_service.dart';
 import '../../../services/market/market_service.dart';
 import '../../components/overview_app_bar_actions.dart';
 import '../../components/asset_overview_card.dart';
@@ -110,10 +109,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       final now = widget.clock();
       _nextLiveRefresh = now.add(_liveRefreshInterval);
       _nextIntradayChartRefresh = now.add(_intradayChartInterval);
-      // At startup history already shares the quote refresh. When reopening
-      // the page after history finished, refresh the snapshot again.
-      final rebuildHistory = !ref.read(historySyncProvider).isLoading;
-      unawaited(_refreshPrices(showSnack: false, rebuildHistory: rebuildHistory));
+      unawaited(_refreshPrices(showSnack: false));
     });
     _sessionTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -194,7 +190,6 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
   Future<void> _refreshPrices({
     bool showSnack = true,
     bool intradayOnly = false,
-    bool rebuildHistory = true,
   }) async {
     if (_refreshing.value) return;
     _refreshing.value = true;
@@ -212,15 +207,14 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
           ? await market.refreshLive(now: widget.clock())
           : await market.refreshAll();
       if (!mounted) return;
-      // Refresh quotes only — DO NOT rewrite today's snapshot here. Today's
-      // row is owned by the history backfill, which prices it from these
-      // fresh quotes with the SAME replay cost basis as every earlier day;
-      // overwriting it with PortfolioCalculator (current quantity × current
-      // costPrice) gave today a different cost basis than yesterday, showing
-      // a fake daily return (the 有色/能源化工/五年国债/guozhaiEtf
-      // replay-vs-current cost gaps). The backfill runs on its own trigger
-      // (historySyncProvider) and reacts to the refresh.
-      if (!intradayOnly && rebuildHistory) ref.invalidate(historySyncProvider);
+      // Overview refresh updates today's quotes and today's snapshot only
+      // (using HoldingReplay cost basis via SnapshotService). Historical
+      // multi-day rebuilds are decoupled: cold-start silently fills missing
+      // yesterday gaps, and full rebuilds are user-triggered from Settings
+      // or the Review banner.
+      if (!intradayOnly) {
+        await ref.read(snapshotServiceProvider).ensureTodaySnapshot(force: true);
+      }
       // FX rates may have changed with the refresh.
       ref.invalidate(cnyRatesProvider);
       // Prices are fresh: re-evaluate alert rules and notify for anything
@@ -284,49 +278,9 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
   Widget build(BuildContext context) {
     final summary = ref.watch(summaryProvider);
     final holdings = ref.watch(holdingsProvider);
-    // Updating today's snapshot is part of the regular quote refresh.
+    // Silently fills multi-day snapshot gaps on cold start without touching
+    // manual pull-to-refresh or running full historical rebuilds.
     ref.watch(historySyncProvider);
-    ref.listen<AsyncValue<BackfillResult?>>(historySyncProvider, (prev, next) {
-      if (next.isLoading) return;
-      final result = next.asData?.value;
-      if (result == null ||
-          (!result.historyUnavailable &&
-              (!result.ok || result.historicalDays == 0))) {
-        return;
-      }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
-        final messenger = ScaffoldMessenger.of(context);
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              duration: const Duration(seconds: 5),
-              showCloseIcon: true,
-              dismissDirection: DismissDirection.down,
-              content: Row(
-                children: [
-                  Expanded(
-                    child: Text(result.message ?? '历史净值已是最新'),
-                  ),
-                  if (result.historyUnavailable)
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      onPressed: () {
-                        messenger.hideCurrentSnackBar();
-                        if (mounted) ref.invalidate(historySyncProvider);
-                      },
-                      child: const Text('重试'),
-                    ),
-                ],
-              ),
-            ),
-          );
-      });
-    });
     return KeyShortcuts(
       onKeyDown: (key) {
         if (key == LogicalKeyboardKey.keyR) _refreshPrices(showSnack: true);

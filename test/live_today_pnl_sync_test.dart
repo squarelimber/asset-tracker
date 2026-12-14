@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/core/enums.dart';
 import 'package:asset_tracker/core/formats.dart';
+import 'package:asset_tracker/core/history_sync.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/holding_valuation.dart';
@@ -353,6 +354,81 @@ void main() {
       await c2.read(historyDirtyFlagProvider.future);
 
       expect(c2.read(liveTodayEarningProvider), isNull);
+    },
+  );
+
+  test(
+    'liveTodayEarningProvider treats historyDirtyClear ("0") as clean and suppresses live delta only when historyDirtySet ("1")',
+    () async {
+      final now = DateTime.now();
+      final yesterdayStr = todayKey(
+        chinaMarketTime(now).subtract(const Duration(days: 1)),
+      );
+      final yesterdaySnap = SnapshotRow(
+        date: yesterdayStr,
+        currency: 'CNY',
+        totalValue: 4000,
+        totalCost: 4000,
+        liabilities: 0,
+        createdAt: now.subtract(const Duration(days: 1)),
+      );
+      final liveHolding = HoldingRow(
+        id: 1,
+        accountId: 1,
+        name: '沪深300ETF',
+        assetType: 'etf',
+        marketSource: 'sina',
+        symbol: 'sh510300',
+        quantity: 1000,
+        costPrice: 4.0,
+        latestPrice: 4.25,
+        currency: 'CNY',
+        archived: false,
+        costRecorded: true,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final cleanContainer = ProviderContainer(
+        overrides: [
+          snapshotsProvider.overrideWith((ref) => Stream.value([yesterdaySnap])),
+          holdingsProvider.overrideWith((ref) => Stream.value([liveHolding])),
+          transactionsProvider.overrideWith((ref) => Stream.value(const [])),
+          historyDirtyFlagProvider.overrideWith(
+            (ref) => Stream.value(historyDirtyClear),
+          ),
+          cnyRatesProvider.overrideWith((ref) async => const {}),
+        ],
+      );
+      addTearDown(cleanContainer.dispose);
+      await cleanContainer.read(snapshotsProvider.future);
+      await cleanContainer.read(holdingsProvider.future);
+      await cleanContainer.read(transactionsProvider.future);
+      await cleanContainer.read(historyDirtyFlagProvider.future);
+
+      final cleanLive = cleanContainer.read(liveTodayEarningProvider);
+      expect(cleanLive, isNotNull);
+      expect(cleanLive!.live, isTrue);
+      expect(cleanLive.profit, closeTo(250.0, 1e-6));
+
+      final dirtyContainer = ProviderContainer(
+        overrides: [
+          snapshotsProvider.overrideWith((ref) => Stream.value([yesterdaySnap])),
+          holdingsProvider.overrideWith((ref) => Stream.value([liveHolding])),
+          transactionsProvider.overrideWith((ref) => Stream.value(const [])),
+          historyDirtyFlagProvider.overrideWith(
+            (ref) => Stream.value(historyDirtySet),
+          ),
+          cnyRatesProvider.overrideWith((ref) async => const {}),
+        ],
+      );
+      addTearDown(dirtyContainer.dispose);
+      await dirtyContainer.read(snapshotsProvider.future);
+      await dirtyContainer.read(holdingsProvider.future);
+      await dirtyContainer.read(transactionsProvider.future);
+      await dirtyContainer.read(historyDirtyFlagProvider.future);
+
+      expect(dirtyContainer.read(liveTodayEarningProvider), isNull);
     },
   );
 }

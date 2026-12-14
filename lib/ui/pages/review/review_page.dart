@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
+import '../../../core/history_sync.dart';
 import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
@@ -14,6 +16,7 @@ import '../../../domain/range_stats.dart';
 import '../../../domain/target_allocation.dart';
 import '../../components/modern_dialog.dart';
 import '../../components/overview_app_bar_actions.dart';
+import '../../components/rebuild_history_dialog.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
@@ -157,6 +160,10 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
         ref.watch(riskFreeRateProvider).valueOrNull ?? defaultRiskFreeRate;
     final effectiveStartDate =
         ref.watch(performanceStartDateProvider).valueOrNull;
+    final historyPending =
+        !kIsWeb &&
+        (ref.watch(historyDirtyFlagProvider).valueOrNull == historyDirtySet ||
+            ref.watch(historyFullRebuildFlagProvider).valueOrNull == '1');
     final hidden = ref.watch(hideAmountsProvider);
 
     final filteredSnapshots = const RangeStatsCalculator().filterForRange(
@@ -191,6 +198,43 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (historyPending) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: palette.warning.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(T.rCard),
+              border: Border.all(
+                color: palette.warning.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.history_toggle_off,
+                  size: 16,
+                  color: palette.warning,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '历史流水或持仓已变更，历史曲线与日历待手动同步',
+                    style: palette.label(size: 11.5, color: palette.text1),
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () => showRebuildHistoryDialog(context, ref),
+                  child: const Text('立即重建'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: T.s3),
+        ],
         // 1. Long-term net worth & return trend chart (range-linked with performance below)
         NetWorthChart(
           range: _range,

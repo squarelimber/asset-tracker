@@ -124,7 +124,7 @@ void main() {
   });
 
   test(
-    'calendar completion and overview quote refresh share one startup run',
+    'calendar completion runs gap backfill without duplicating overview quote refresh',
     () async {
       final overviewRefresh = market.refreshAll();
       await quotes.requests[0].started.future;
@@ -145,40 +145,33 @@ void main() {
     },
   );
 
-  test('a ledger change queues a new run behind the active rebuild', () async {
-    calendar.complete();
-    await quotes.requests[0].started.future;
-    quotes.requests[0].response.complete(1.01);
-    await history.requests[0].started.future;
+  test(
+    'a ledger change during gap backfill aborts stale write and keeps dirty flag pending for manual rebuild',
+    () async {
+      calendar.complete();
+      await history.requests[0].started.future;
+      expect(quotes.count, 0);
 
-    final dirty = Completer<void>();
-    final listener = container.listen(historyDirtyFlagProvider, (_, next) {
-      if (next.asData?.value == historyDirtySet) dirty.complete();
-    });
-    addTearDown(listener.close);
-    await dao.transaction(() async {
-      await dao.updateHoldingPrice(holding, 1.02);
-      await dao.setSetting(historySyncDirtyKey, historyDirtySet);
-    });
-    await dirty.future;
-    await container.pump();
-    expect(quotes.count, 1);
+      final dirty = Completer<void>();
+      final listener = container.listen(historyDirtyFlagProvider, (_, next) {
+        if (next.asData?.value == historyDirtySet) dirty.complete();
+      });
+      addTearDown(listener.close);
+      await dao.transaction(() async {
+        await dao.updateHoldingPrice(holding, 1.02);
+        await dao.setSetting(historySyncDirtyKey, historyDirtySet);
+      });
+      await dirty.future;
+      await container.pump();
 
-    history.requests[0].response.complete();
-    await quotes.requests[1].started.future;
-    quotes.requests[1].response.complete(1.02);
-    await history.requests[1].started.future;
-    history.requests[1].response.complete();
-
-    final result = (await container.read(historySyncProvider.future))!;
-    expect(result.ok, isTrue, reason: result.message);
-    expect(await dao.getSetting(historySyncDirtyKey), historyDirtyClear);
-    expect(
-      (await dao.getLatestSnapshot('CNY'))!.totalValue,
-      closeTo(102, 1e-6),
-    );
-    await container.pump();
-    expect(quotes.count, 2);
-    expect(history.count, 2);
-  });
+      history.requests[0].response.complete();
+      final result = (await container.read(historySyncProvider.future))!;
+      expect(result.ok, isFalse);
+      expect(result.inputsChanged, isTrue);
+      expect(await dao.getSetting(historySyncDirtyKey), historyDirtySet);
+      await container.pump();
+      expect(quotes.count, 0);
+      expect(history.count, 1);
+    },
+  );
 }

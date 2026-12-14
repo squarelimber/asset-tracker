@@ -68,7 +68,9 @@ class SettingsPage extends ConsumerWidget {
                       DataRow(
                         leading: const Icon(Icons.restart_alt),
                         title: '重建历史快照',
-                        subtitle: const Text('用收盘价与当日净值重算历史，修正盘中写入的偏差'),
+                        subtitle: const Text(
+                          '修改旧流水或跨多日未同步时，手动用历史收盘价重算全部历史快照',
+                        ),
                         trailing: const SizedBox.shrink(),
                         onTap: () => showRebuildHistoryDialog(context, ref),
                       ),

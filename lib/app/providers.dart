@@ -249,11 +249,6 @@ final snapshotServiceProvider = Provider<SnapshotService>(
   ),
 );
 
-/// One-time per-session history sync marker. Bumped to v6 to force a full
-/// snapshot rebuild once after the sync-repayment bug fix, so already
-/// corrupted devices regenerate their derived snapshots.
-const historySyncV6Key = 'history_sync_v6';
-
 /// Today's earning in the snapshot (calendar) view: today's snapshot
 /// profit (value - cost) minus yesterday's, matching the earnings
 /// calendar's today cell. Null when today's snapshot is missing — see
@@ -304,7 +299,9 @@ final liveTodayEarningProvider =
       }
 
       if (base != null) {
-        if (snapshots == null || snapshots.isEmpty || dirty != null) {
+        if (snapshots == null ||
+            snapshots.isEmpty ||
+            dirty == historyDirtySet) {
           return (
             profit: base.profit,
             pct: base.pct,
@@ -349,7 +346,7 @@ final liveTodayEarningProvider =
       // Today's snapshot is not yet written: if yesterday's snapshot is on
       // disk (no multi-day gap) and there are no pending dirty ledger edits,
       // compute live P&L immediately using the same intraday formula.
-      if (dirty != null ||
+      if (dirty == historyDirtySet ||
           snapshots == null ||
           snapshots.isEmpty ||
           holdings == null ||
@@ -384,8 +381,8 @@ final liveTodayEarningProvider =
     });
 
 /// Emits whenever the history dirty flag flips (settings row watch), so
-/// the history provider can rebuild in-session after a startup sync
-/// merged source rows.
+/// [liveTodayEarningProvider] can guard live intraday overlays and the Review
+/// page can prompt the user to trigger a manual full history rebuild.
 final historyDirtyFlagProvider = StreamProvider<String?>(
   (ref) => ref.watch(daoProvider).watchSetting(historySyncDirtyKey),
 );
@@ -413,8 +410,16 @@ class _HistorySyncQueue {
   }
 }
 
-/// Refreshes today's snapshot and rebuilds history when the ledger is dirty.
-/// The portfolio page and earnings calendar share this result.
+/// Gap-only startup history sync:
+/// - Does NOT run full history rebuilds automatically (users trigger full
+///   rebuilds manually from Settings → 重建历史快照 or the Review banner when
+///   historical flows change).
+/// - When yesterday's CNY snapshot is missing for an account that already had
+///   holdings before today (e.g. after a weekend or a few days without opening
+///   the app), silently backfills the missing gap so today's P&L has a valid
+///   yesterday baseline.
+/// - When yesterday's snapshot already exists, does zero historical network
+///   fetches and simply ensures today's snapshot exists.
 final historySyncProvider = FutureProvider<BackfillResult?>((ref) {
   final dao = ref.read(daoProvider);
   final calendar = ref.watch(tradingCalendarProvider.future).onError(
@@ -424,38 +429,43 @@ final historySyncProvider = FutureProvider<BackfillResult?>((ref) {
   );
   var superseded = false;
   ref.onDispose(() => superseded = true);
-  var readingLedger = false;
-  ref.listen(historyDirtyFlagProvider, (_, next) {
-    // A sync can change the ledger after a rebuild has already started.
-    // Changes before then are picked up when this run reads the flag below.
-    if (readingLedger && next.asData?.value == historyDirtySet) {
-      ref.invalidateSelf();
-    }
-  });
-  final market = ref.read(marketServiceProvider);
   final backfill = ref.read(historyBackfillServiceProvider);
   final snapshots = ref.read(snapshotServiceProvider);
   return ref.read(_historySyncQueueProvider).run(() async {
     if (superseded) return null;
-    // Use fresh quotes and the loaded trading calendar in the same rebuild.
-    await market.refreshAll();
     await calendar;
     if (superseded) return null;
-    readingLedger = true;
-    final dirty = await dao.getSetting(historySyncDirtyKey);
-    final firstRun = await dao.getSetting(historySyncV6Key) == null;
+    final holdings = await dao.getHoldings();
+    if (superseded || holdings.isEmpty) return null;
+
+    final now = DateTime.now();
+    final yesterday = todayKey(now.subtract(const Duration(days: 1)));
+    final hasPreTodayHolding = holdings.any((h) {
+      final opened = h.purchaseDate ?? h.createdAt;
+      return todayKey(opened).compareTo(yesterday) <= 0;
+    });
+    final hasYesterdaySnapshot =
+        await dao.getSnapshot(yesterday, 'CNY') != null;
     if (superseded) return null;
-    var result = await backfill.backfill(
-      forceRebuild: dirty == historyDirtySet || firstRun,
-    );
-    if (!superseded && result.inputsChanged) {
-      result = await backfill.backfill(forceRebuild: true);
+
+    // Fast path: yesterday already has a snapshot (or all holdings were created
+    // today). Skip historical K-line / NAV fetching completely.
+    if (!hasPreTodayHolding || hasYesterdaySnapshot) {
+      await snapshots.ensureTodaySnapshot();
+      return null;
     }
-    if (result.ok && firstRun) {
-      await dao.setSetting(historySyncV6Key, '1');
+
+    // Gap-only light backfill to cover missed days (e.g. weekend / multi-day gap).
+    var result = await backfill.backfill(forceRebuild: false);
+    // Cold-start quote refresh can update holding prices or write today's
+    // snapshot while gap backfill is in flight. Retry once against the settled
+    // inputs unless a ledger edit explicitly marked history dirty for manual
+    // rebuild.
+    if (!superseded &&
+        result.inputsChanged &&
+        await dao.getSetting(historySyncDirtyKey) != historyDirtySet) {
+      result = await backfill.backfill(forceRebuild: false);
     }
-    // Keep today's replayed cost basis when available. A failed attempt to
-    // rebuild history also leaves the existing snapshot intact.
     if (!superseded && !result.historyUnavailable && !result.wroteToday) {
       await snapshots.ensureTodaySnapshot(force: true);
     }

@@ -56,17 +56,6 @@ class _FakeMarket extends MarketService {
   }
 }
 
-/// Host: watching the history sync (like the portfolio page does).
-class _Host extends ConsumerWidget {
-  const _Host();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final r = ref.watch(historySyncProvider);
-    return Text(r.value?.message ?? 'loading');
-  }
-}
-
 class _RetryHistory extends _FlatHistorySource {
   _RetryHistory() : super(1);
   bool online = false;
@@ -235,23 +224,24 @@ void main() {
 
     expect((await container.read(historySyncProvider.future))!.historyUnavailable, isTrue);
     expect(await dao.getSetting(historySyncDirtyKey), historyDirtySet);
-    expect(await dao.getSetting(historySyncV6Key), isNull);
     source.online = true;
     expect((await container.refresh(historySyncProvider.future))!.ok, isTrue);
     expect(await dao.getSetting(historySyncDirtyKey), historyDirtyClear);
-    expect(await dao.getSetting(historySyncV6Key), '1');
   });
 
-  testWidgets('冷启动回填后自动刷新行情并重写今天快照（今日收益无需手动刷新）',
+  testWidgets('冷启动时首页刷新一次行情写今天快照，缺口回填补齐昨日且不重复拉行情',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
     final dao = AssetDao(db);
     final acc = await dao.createAccount(
         AccountsCompanion.insert(name: 'a', type: 'general'));
+    final now = DateTime.now();
+    final yesterday = now.subtract(const Duration(days: 1));
     await dao.createHolding(HoldingsCompanion.insert(
       accountId: acc,
       name: '基金',
@@ -261,7 +251,7 @@ void main() {
       quantity: const Value(100),
       costPrice: const Value(2.5),
       latestPrice: const Value(1.0), // 缓存旧价
-      purchaseDate: Value(DateTime(2026, 3, 1)),
+      purchaseDate: Value(now.subtract(const Duration(days: 5))),
     ));
 
     final fakeMarket = _FakeMarket(dao, dao);
@@ -273,25 +263,30 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         databaseProvider.overrideWithValue(db),
+        tradingCalendarProvider.overrideWith((ref) async {}),
         historyBackfillServiceProvider.overrideWithValue(backfill),
         marketServiceProvider.overrideWithValue(fakeMarket),
+        portfolioIntradayProvider.overrideWith((ref, day) => Stream.value([])),
+        portfolioIntradayHistoryProvider.overrideWith(
+          (ref, day) async => (points: <PortfolioSample>[], covered: 0, eligible: 0),
+        ),
       ],
-      child: const MaterialApp(home: Scaffold(body: _Host())),
+      child: MaterialApp(
+        home: PortfolioPage(clock: () => DateTime.utc(2026, 11, 20, 8)),
+      ),
     ));
     await tester.pumpAndSettle();
 
-    // 刷新先行：backfill 写今天时用已刷新的最新价（1.5×100=150），
-    // 不再需要第二个覆盖步骤 —— 今天与历史日同源同法。
-    expect(fakeMarket.refreshed, isTrue,
-        reason: '刷新必须在回填前完成，backfill 才能用新价写今天');
-    final now = DateTime.now();
-    final key =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final today = await dao.getSnapshot(key, 'CNY');
+    // 首页启动只刷新一次行情，historySyncProvider 不再重复调用 market.refreshAll()。
+    expect(fakeMarket.refreshes, 1,
+        reason: '首页与缺口回填解耦后，冷启动只应触发一次全量行情刷新');
+    final today = await dao.getSnapshot(todayKey(now), 'CNY');
+    final yest = await dao.getSnapshot(todayKey(yesterday), 'CNY');
+    expect(yest, isNotNull, reason: '缺少昨日快照时冷启动应静默补齐缺口');
     expect(today!.totalValue, closeTo(150, 1e-6),
-        reason: '刷新后新价 1.5 × 100 份 = 150（backfill 今天用最新价）');
+        reason: '刷新后新价 1.5 × 100 份 = 150');
 
-    await db.close();
-    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
   });
 }

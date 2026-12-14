@@ -1,5 +1,6 @@
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/app/theme.dart';
+import 'package:asset_tracker/core/history_sync.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/daily_earnings.dart';
 import 'package:asset_tracker/domain/performance_metrics.dart';
@@ -191,6 +192,56 @@ void main() {
     await tester.tap(find.text('账户健康度'));
     await tester.pumpAndSettle();
     expect(find.text('账户健康度体检'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('复盘页在存在待重建历史标记时展示手动重建提示条', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        historySyncProvider.overrideWith((ref) => null),
+        historyDirtyFlagProvider.overrideWith(
+          (ref) => Stream.value(historyDirtySet),
+        ),
+        historyFullRebuildFlagProvider.overrideWith((ref) => Stream.value('0')),
+        snapshotsProvider.overrideWith((ref) => Stream.value(const [])),
+        dailyEarningsProvider.overrideWith((ref) => Future.value(const [])),
+        summaryProvider.overrideWith(
+          (ref) => const PortfolioSummary(
+            totalAssets: 0,
+            totalLiabilities: 0,
+            totalCost: 0,
+            todayChange: 0,
+            todayChangePct: 0,
+            breakdown: [],
+          ),
+        ),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: AppTheme.dark(), home: const ReviewPage()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('历史流水或持仓已变更，历史曲线与日历待手动同步'), findsOneWidget);
+    expect(find.text('立即重建'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
