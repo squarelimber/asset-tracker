@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart' hide DataRow;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
@@ -161,6 +162,7 @@ class _HoldingRow extends ConsumerWidget {
         ? h.costPrice
         : (tradeCosts[h.id] ?? h.costPrice);
     final marketValue = nativeHoldingValueOf(h);
+    final displayCurrency = isFxLinked(h) ? 'CNY' : h.currency;
     final cost = type.isAmountBased
         ? effectiveCostOf(h)
         : h.quantity * unitCost;
@@ -193,7 +195,7 @@ class _HoldingRow extends ConsumerWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                hide ? '****' : Formats.money(marketValue, h.currency),
+                hide ? '****' : Formats.money(marketValue, displayCurrency),
                 style: context.palette.mono(
                   size: 13,
                   weight: FontWeight.w600,
@@ -207,7 +209,7 @@ class _HoldingRow extends ConsumerWidget {
                 value: profit,
                 text: hide
                     ? '****'
-                    : '${profit >= 0 ? '+' : ''}${Formats.money(profit, h.currency)} (${Formats.pct(profitPct)})',
+                    : '${profit >= 0 ? '+' : ''}${Formats.money(profit, displayCurrency)} (${Formats.pct(profitPct)})',
                 size: 12,
               ),
             ),
@@ -215,12 +217,21 @@ class _HoldingRow extends ConsumerWidget {
         ),
       ),
       showChevron: true,
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) =>
-              InstrumentDetailPage(instrumentKey: instrumentKeyForHolding(h)),
-        ),
-      ),
+      onTap: () {
+        final key = instrumentKeyForHolding(h);
+        final router = GoRouter.maybeOf(context);
+        if (router != null) {
+          router.push(
+            Uri(path: '/instrument', queryParameters: {'key': key}).toString(),
+          );
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => InstrumentDetailPage(instrumentKey: key),
+          ),
+        );
+      },
     );
   }
 }
@@ -249,14 +260,19 @@ class _TransactionRow extends ConsumerWidget {
     );
     final isTransfer = transfer != null;
     final neutralTransfer = transfer?.isNeutral ?? false;
+    final isSplit = type == TransactionType.split;
+    final isCalibration = type == TransactionType.calibration;
+    final calibrationDelta = txn.quantity ?? txn.amount;
     final isIn = transfer != null
         ? transfer.direction > 0
+        : isCalibration
+        ? calibrationDelta >= 0
         : type == TransactionType.buy ||
               type == TransactionType.transferIn ||
               type == TransactionType.income ||
               type == TransactionType.dividend;
     final label = transfer?.label ?? type.label;
-    final color = neutralTransfer
+    final color = (neutralTransfer || isSplit)
         ? context.palette.text2
         : (isIn ? context.palette.up : context.palette.down);
     final hide = ref.watch(hideAmountsProvider);
@@ -326,6 +342,8 @@ class _TransactionRow extends ConsumerWidget {
               child: Text(
                 hide
                     ? '****'
+                    : isSplit
+                    ? '×${Formats.smartNum(txn.amount)}'
                     : '${neutralTransfer ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
                 style: context.palette.mono(size: 13, weight: FontWeight.w600, color: color),
               ),

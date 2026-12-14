@@ -55,6 +55,8 @@ class ShellPage extends StatelessWidget {
     '/alerts',
     '/settings',
     '/portfolio-analysis',
+    '/analysis-settings',
+    '/instrument',
   };
   static const _analysisPaths = {
     '/earnings-calendar',
@@ -64,7 +66,11 @@ class ShellPage extends StatelessWidget {
 
   static void _openDestination(BuildContext context, String path) {
     final router = GoRouter.of(context);
-    if (router.state.uri.path == path) return;
+    if (router.state.uri.path == path) {
+      final nav = Navigator.of(context);
+      if (nav.canPop()) nav.popUntil((route) => route.isFirst);
+      return;
+    }
     if (_rootTabPaths.contains(path)) {
       router.go(path);
     } else {
@@ -146,7 +152,11 @@ class _PhoneShell extends StatelessWidget {
   void _selectTab(BuildContext context, int index) {
     final router = GoRouter.of(context);
     final path = ShellPage._destinations[index].path;
-    if (router.state.uri.path == path) return;
+    if (router.state.uri.path == path) {
+      final nav = Navigator.of(context);
+      if (nav.canPop()) nav.popUntil((route) => route.isFirst);
+      return;
+    }
     router.go(path);
   }
 

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../services/analysis_conversation_service.dart';
 import 'investment_conversation.dart';
@@ -758,8 +759,12 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
     }
 
     void openSettings() {
-      Navigator.push(
-        context,
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.push('/analysis-settings');
+        return;
+      }
+      Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const AnalysisSettingsPage()),
       );
     }

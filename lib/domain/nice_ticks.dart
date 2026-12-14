@@ -17,11 +17,7 @@ class NiceTicks {
   final List<double> ticks;
 
   /// Decimal places needed to render [step] without losing precision.
-  int get decimals {
-    if (step >= 1) return 0;
-    if (step >= 0.1) return 1;
-    return 2;
-  }
+  int get decimals => NiceAxis.decimalsFor(step);
 }
 
 /// Builds [NiceTicks] for a value range.
@@ -40,7 +36,7 @@ abstract final class NiceAxis {
     }
     final span = max - min;
     final step = _niceStep(span / targetCount);
-    final decimals = _decimalsFor(step);
+    final decimals = decimalsFor(step);
     final first = (min / step).floorToDouble() * step;
     final last = (max / step).ceilToDouble() * step;
     final count = ((last - first) / step).round() + 1;
@@ -61,9 +57,9 @@ abstract final class NiceAxis {
     return nice * base;
   }
 
-  static int _decimalsFor(double step) {
-    if (step >= 1) return 0;
-    if (step >= 0.1) return 1;
-    return 2;
+  static int decimalsFor(double step) {
+    if (step >= 1 || step <= 0 || !step.isFinite) return 0;
+    final exp = (-math.log(step) / math.ln10).ceil();
+    return exp.clamp(1, 6);
   }
 }

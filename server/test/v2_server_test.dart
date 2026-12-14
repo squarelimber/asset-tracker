@@ -329,6 +329,24 @@ void main() {
       expect(h2.statusCode, 200);
       expect(upstreamCalls, 2); // served from SQLite history cache!
 
+      // 2b. Disjoint history ranges must NOT falsely merge into one continuous
+      // coverage span over the unfetched middle gap.
+      final hOld = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/history?source=sina&symbol=sh518880&from=2025-01-01&to=2025-01-10'),
+        headers: authHeaders(),
+      ));
+      expect(hOld.statusCode, 200);
+      expect(upstreamCalls, 3);
+
+      final hMidGap = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/history?source=sina&symbol=sh518880&from=2025-06-01&to=2025-06-10'),
+        headers: authHeaders(),
+      ));
+      expect(hMidGap.statusCode, 200);
+      expect(upstreamCalls, 4); // middle gap must hit upstream, not fake cache!
+
       // 3. Calendar + cache hit
       final c1 = await handler(Request(
         'GET',
@@ -337,7 +355,7 @@ void main() {
       ));
       expect(c1.statusCode, 200);
       expect(jsonDecode(await c1.readAsString())['days'], ['2026-01-05', '2026-01-06']);
-      expect(upstreamCalls, 3);
+      expect(upstreamCalls, 5);
 
       // 4. Search with Eastmoney fund fallback
       final s1 = await handler(Request(

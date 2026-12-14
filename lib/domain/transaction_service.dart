@@ -1161,7 +1161,8 @@ class TransactionService {
         final transaction = await _dao.getTransaction(id);
         if (transaction == null) throw ArgumentError('流水不存在');
         final local = transaction.occurredAt.toLocal();
-        final date = DateTime(
+        final now = DateTime.now();
+        var date = DateTime(
           day.year,
           day.month,
           day.day,
@@ -1169,8 +1170,12 @@ class TransactionService {
           local.minute,
           local.second,
         );
+        // Moving a past evening transaction onto today during the morning would
+        // inherit the old future time-of-day; clamp to now on the same day.
+        if (todayKey(day) == todayKey(now) && date.isAfter(now)) {
+          date = now;
+        }
         if (date.isAtSameMomentAs(local)) return TransactionResult.success;
-        final now = DateTime.now();
         if (date.isAfter(now)) throw ArgumentError('调整后的交易时间晚于现在');
         final partner = await _dao.getRedemptionPartner(transaction);
         final rows = [transaction, ?partner];
@@ -1365,6 +1370,37 @@ class TransactionService {
       case TransactionType.calibration:
         await _reverseCalibration(txn);
     }
+  }
+
+  Future<double> _applyCalibrationReplay(TransactionRow txn) async {
+    final holdingId = txn.holdingId ?? txn.cashTargetId;
+    if (holdingId == null) throw ArgumentError('校准流水缺少持仓');
+    final holding = await _getHolding(holdingId);
+    final type = AssetType.fromStorage(holding.assetType);
+    final isLiability = type == AssetType.liability;
+    if (!type.isAmountBased && !isLiability) {
+      throw ArgumentError('校准流水对应的持仓不支持余额校准');
+    }
+    final balanceDelta = txn.quantity ?? 0.0;
+    final nextBalance = holding.quantity + balanceDelta;
+    if (nextBalance < -1e-6) {
+      throw ArgumentError('当前余额不足以回放该笔余额校准');
+    }
+    final oldCost = isLiability ? 0.0 : effectiveCostOf(holding);
+    var nextCost = oldCost;
+    var costDelta = 0.0;
+    if (!isLiability && txn.costMoved) {
+      final requested = txn.costMovedAmount ?? balanceDelta;
+      nextCost = (oldCost + requested).clamp(0.0, double.infinity);
+      costDelta = nextCost - oldCost;
+    }
+    await _updateHolding(
+      holding,
+      quantity: nextBalance < 0 ? 0.0 : nextBalance,
+      costPrice: isLiability ? holding.costPrice : nextCost,
+      markCostRecorded: !isLiability,
+    );
+    return costDelta;
   }
 
   Future<void> _reverseCalibration(TransactionRow txn) async {

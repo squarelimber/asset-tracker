@@ -93,20 +93,43 @@ class PerformanceCalculator {
   /// Minimum calendar day span required before annualizing XIRR / Sharpe.
   static const defaultMinAnnualizeDays = 30;
 
+  static DateTime? _parseCalendarDate(String raw) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(raw.trim());
+    if (m == null) return null;
+    final y = int.parse(m.group(1)!);
+    final mo = int.parse(m.group(2)!);
+    final d = int.parse(m.group(3)!);
+    final dt = DateTime.utc(y, mo, d);
+    if (dt.year != y || dt.month != mo || dt.day != d) return null;
+    return dt;
+  }
+
+  static int _calendarDaysBetween(DateTime a, DateTime b) =>
+      DateTime.utc(b.year, b.month, b.day)
+          .difference(DateTime.utc(a.year, a.month, a.day))
+          .inDays;
+
   /// Computes TWR, XIRR, drawdown, volatility, and Sharpe ratio from CNY
-  /// daily snapshots.
+  /// daily snapshots using gross asset value ([snapshotAssets]) so liabilities
+  /// never distort asset returns or exclude negative-net-worth portfolios.
   PerformanceSummary compute(
     List<SnapshotRow> snapshots, {
     double riskFreeRate = 0.02,
     int minAnnualizeDays = defaultMinAnnualizeDays,
   }) {
-    final ordered = snapshots
-        .where((s) => s.currency.toUpperCase() == 'CNY' && s.totalValue > 0)
-        .toList()
-      ..sort((a, b) => a.date.compareTo(b.date));
-    if (ordered.length < 2) {
+    final parsed = <({SnapshotRow row, DateTime date, double assets})>[];
+    for (final s in snapshots) {
+      if (s.currency.toUpperCase() != 'CNY') continue;
+      final dt = _parseCalendarDate(s.date);
+      if (dt == null) continue;
+      final assets = snapshotAssets(s);
+      if (!assets.isFinite || assets <= 0) continue;
+      parsed.add((row: s, date: dt, assets: assets));
+    }
+    parsed.sort((a, b) => a.row.date.compareTo(b.row.date));
+    if (parsed.length < 2) {
       return PerformanceSummary(
-        days: ordered.length,
+        days: parsed.length,
         spanDays: 0,
         twr: null,
         xirr: null,
@@ -117,93 +140,93 @@ class PerformanceCalculator {
         annualizedVolatility: null,
         sharpeRatio: null,
         twrSeries: [
-          for (final s in ordered) (date: s.date, cumulativeTwr: 0.0),
+          for (final item in parsed) (date: item.row.date, cumulativeTwr: 0.0),
         ],
       );
     }
 
     var nav = 1.0;
     final twrSeries = <({String date, double cumulativeTwr})>[
-      (date: ordered.first.date, cumulativeTwr: 0.0),
+      (date: parsed.first.row.date, cumulativeTwr: 0.0),
     ];
     final dailyReturns = <double>[];
 
-    // External cash flows for XIRR: initial capital outflow = -V_0,
-    // subsequent implied net inflows = -(Δcost), terminal value = +V_last.
+    // External cash flows for XIRR: initial capital outflow = -A_0,
+    // subsequent implied net asset inflows = -(ΔA - ΔassetProfit), terminal = +A_last.
     final xirrFlows = <({DateTime date, double cashFlow})>[
-      (date: DateTime.parse(ordered.first.date), cashFlow: -ordered.first.totalValue),
+      (date: parsed.first.date, cashFlow: -parsed.first.assets),
     ];
 
     var peakNav = 1.0;
-    var peakDate = ordered.first.date;
+    var peakDate = parsed.first.row.date;
     var maxDd = 0.0;
     String? ddStart;
     String? ddEnd;
     int? ddEndIndex;
 
-    for (var i = 1; i < ordered.length; i++) {
-      final prev = ordered[i - 1];
-      final cur = ordered[i];
-      final profitDelta = snapshotAssetProfit(cur) - snapshotAssetProfit(prev);
-      final netExternalInflow =
-          (cur.totalValue - prev.totalValue) - profitDelta;
-      // Modified-Dietz-style opening base: opening value + half of same-day flow
-      // when opening value is positive, preventing >100% distortion on large
-      // same-day deposits.
-      final base = prev.totalValue + (netExternalInflow > 0 ? netExternalInflow : 0);
+    for (var i = 1; i < parsed.length; i++) {
+      final prev = parsed[i - 1];
+      final cur = parsed[i];
+      final profitDelta =
+          snapshotAssetProfit(cur.row) - snapshotAssetProfit(prev.row);
+      final netExternalInflow = (cur.assets - prev.assets) - profitDelta;
+      // Modified-Dietz-style opening base: opening assets + half of same-day
+      // positive inflow, preventing >100% distortion on large deposits while
+      // staying consistent with asset-level return attribution.
+      final base =
+          prev.assets + (netExternalInflow > 0 ? netExternalInflow * 0.5 : 0);
       final r = (base > 0 && profitDelta.isFinite) ? profitDelta / base : 0.0;
       if (r.isFinite && r > -1) {
         nav *= (1 + r);
         dailyReturns.add(r);
       }
-      twrSeries.add((date: cur.date, cumulativeTwr: nav - 1));
+      twrSeries.add((date: cur.row.date, cumulativeTwr: nav - 1));
 
       if (netExternalInflow.abs() > 0.01) {
         xirrFlows.add((
-          date: DateTime.parse(cur.date),
+          date: cur.date,
           cashFlow: -netExternalInflow,
         ));
       }
 
       if (nav > peakNav) {
         peakNav = nav;
-        peakDate = cur.date;
+        peakDate = cur.row.date;
       } else if (peakNav > 0) {
         final dd = (nav - peakNav) / peakNav; // negative or 0
         if (dd < maxDd) {
           maxDd = dd;
           ddStart = peakDate;
-          ddEnd = cur.date;
+          ddEnd = cur.row.date;
           ddEndIndex = i;
         }
       }
     }
 
     xirrFlows.add((
-      date: DateTime.parse(ordered.last.date),
-      cashFlow: ordered.last.totalValue,
+      date: parsed.last.date,
+      cashFlow: parsed.last.assets,
     ));
 
     // Compute recovery days after the maximum drawdown trough if recovered.
     int? recoveryDays;
     if (ddEndIndex != null && ddStart != null) {
-      final startIdx = ordered.indexWhere((s) => s.date == ddStart);
+      final startIdx = parsed.indexWhere((s) => s.row.date == ddStart);
       if (startIdx >= 0) {
         final targetNav = 1.0 + twrSeries[startIdx].cumulativeTwr;
         for (var j = ddEndIndex + 1; j < twrSeries.length; j++) {
           if (1.0 + twrSeries[j].cumulativeTwr >= targetNav - 1e-9) {
-            recoveryDays = DateTime.parse(twrSeries[j].date)
-                .difference(DateTime.parse(ddEnd!))
-                .inDays;
+            recoveryDays = _calendarDaysBetween(
+              parsed[ddEndIndex].date,
+              parsed[j].date,
+            );
             break;
           }
         }
       }
     }
 
-    final spanDays = DateTime.parse(ordered.last.date)
-        .difference(DateTime.parse(ordered.first.date))
-        .inDays;
+    final spanDays = _calendarDaysBetween(parsed.first.date, parsed.last.date);
     final canAnnualize = spanDays >= minAnnualizeDays;
 
     double? annVol;
@@ -216,11 +239,17 @@ class PerformanceCalculator {
               .reduce((a, b) => a + b) /
           (dailyReturns.length - 1);
       final std = sqrt(variance);
-      annVol = std * sqrt(252);
+      // Calendar-day annualization (matching RiskMetricsCalculator): uses
+      // 365 / avgStepDays so daily snapshots scale by sqrt(365) and sparse
+      // snapshots with multi-day gaps do not overstate volatility.
+      final avgStepDays =
+          spanDays > 0 ? spanDays / dailyReturns.length : 1.0;
+      final periodsPerYear = 365.0 / avgStepDays.clamp(1.0, 365.0);
+      annVol = std * sqrt(periodsPerYear);
       if (canAnnualize && annVol > 1e-9) {
         final annReturn = spanDays > 0 && nav > 0
             ? pow(nav, 365.0 / spanDays).toDouble() - 1
-            : mean * 252;
+            : mean * periodsPerYear;
         if (annReturn.isFinite) {
           sharpe = (annReturn - riskFreeRate) / annVol;
         }
@@ -228,7 +257,7 @@ class PerformanceCalculator {
     }
 
     return PerformanceSummary(
-      days: ordered.length,
+      days: parsed.length,
       spanDays: spanDays,
       twr: nav - 1,
       xirr: canAnnualize ? computeXirr(xirrFlows) : null,
@@ -253,11 +282,11 @@ class PerformanceCalculator {
 
     final sorted = [...flows]..sort((a, b) => a.date.compareTo(b.date));
     final t0 = sorted.first.date;
-    final totalDays = sorted.last.date.difference(t0).inDays;
+    final totalDays = _calendarDaysBetween(t0, sorted.last.date);
     if (totalDays <= 0) return null;
 
     final years = [
-      for (final f in sorted) f.date.difference(t0).inDays / 365.0,
+      for (final f in sorted) _calendarDaysBetween(t0, f.date) / 365.0,
     ];
 
     double npv(double rate) {

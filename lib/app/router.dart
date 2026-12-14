@@ -6,6 +6,7 @@ import '../core/enums.dart';
 import '../ui/pages/accounts/account_detail_page.dart';
 import '../ui/pages/alerts/alerts_page.dart';
 import '../ui/pages/assets/assets_page.dart';
+import '../ui/pages/assets/instrument_detail_page.dart';
 import '../ui/pages/calendar/earnings_calendar_page.dart';
 import '../ui/pages/calendar/product_earnings_calendar_page.dart';
 import '../ui/pages/holdings/holding_kline_page.dart';
@@ -14,6 +15,7 @@ import '../ui/pages/markets/kline_page.dart';
 import '../ui/pages/markets/security_search_page.dart';
 import '../ui/pages/portfolio/portfolio_page.dart';
 import '../ui/pages/portfolio/portfolio_analysis_page.dart';
+import '../ui/pages/settings/analysis_settings_page.dart';
 import '../ui/pages/review/review_page.dart';
 import '../ui/pages/settings/settings_page.dart';
 import '../ui/shell/shell_page.dart';
@@ -37,6 +39,16 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/portfolio-analysis',
             builder: (context, state) => const PortfolioAnalysisPage(),
+          ),
+          GoRoute(
+            path: '/analysis-settings',
+            builder: (context, state) => const AnalysisSettingsPage(),
+          ),
+          GoRoute(
+            path: '/instrument',
+            builder: (context, state) => InstrumentDetailPage(
+              instrumentKey: state.uri.queryParameters['key'] ?? '',
+            ),
           ),
           GoRoute(
             path: '/assets',

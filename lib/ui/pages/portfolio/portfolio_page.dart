@@ -139,13 +139,20 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
     final time = chinaMarketTime(now);
     final day = todayKey(time);
     final session = aShareSession(time);
-    if (session != _session || day != _marketDay) {
+    final dayRolledOver = day != _marketDay;
+    if (session != _session || dayRolledOver) {
       setState(() {
         _session = session;
         _marketDay = day;
       });
       _nextLiveRefresh = null;
       _nextIntradayChartRefresh = null;
+      if (dayRolledOver) {
+        // Midnight rollover: clear yesterday's cached todayEarningProvider and
+        // let gap-check / full refresh write today's snapshot cleanly.
+        ref.invalidate(todayEarningProvider);
+        ref.invalidate(historySyncProvider);
+      }
     }
     if (resumed) {
       _nextLiveRefresh = null;
@@ -176,7 +183,9 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       _nextIntradayChartRefresh = now.add(_intradayChartInterval);
       ref.invalidate(portfolioIntradayHistoryProvider(day));
     }
-    unawaited(_refreshPrices(showSnack: false, intradayOnly: true));
+    unawaited(
+      _refreshPrices(showSnack: false, intradayOnly: !dayRolledOver),
+    );
   }
 
   @override

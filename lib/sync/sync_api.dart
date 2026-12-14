@@ -187,7 +187,7 @@ class SyncApi {
             rev: (item['rev'] as num?)?.toInt() ?? 0,
             createdAt: DateTime.tryParse(item['createdAt']?.toString() ?? ''),
             deviceId: item['deviceId']?.toString(),
-            bytes: (item['bytes'] as num?)?.toInt() ?? 0,
+            bytes: ((item['sizeBytes'] ?? item['bytes']) as num?)?.toInt() ?? 0,
           ),
     ];
   }
@@ -218,7 +218,7 @@ class SyncApi {
     final res = await _client
         .get(
           _uri('/api/sync/events', {
-            'since_seq': '$sinceSeq',
+            'since': '$sinceSeq',
             'limit': '$limit',
           }),
           headers: _headers,
@@ -240,7 +240,8 @@ class SyncApi {
           eventId: item['eventId']?.toString() ?? '',
           hlc: item['hlc']?.toString() ?? '',
           deviceId: item['deviceId']?.toString() ?? '',
-          entityType: item['entityType']?.toString() ?? '',
+          entityType:
+              (item['entityTable'] ?? item['entityType'])?.toString() ?? '',
           entityUuid: item['entityUuid']?.toString() ?? '',
           op: item['op']?.toString() ?? '',
           payload: payload is Map<String, dynamic>

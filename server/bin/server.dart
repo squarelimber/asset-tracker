@@ -253,7 +253,13 @@ Future<Response> _handleRollback(SyncStore store, Request req) async {
 }
 
 Response _handleGetEvents(SyncStore store, Request req) {
-  final since = int.tryParse(req.url.queryParameters['since'] ?? '') ?? 0;
+  final since =
+      int.tryParse(
+        req.url.queryParameters['since'] ??
+            req.url.queryParameters['since_seq'] ??
+            '',
+      ) ??
+      0;
   final limit = int.tryParse(req.url.queryParameters['limit'] ?? '') ?? 500;
   final result = store.readEvents(
     sinceSeq: since < 0 ? 0 : since,

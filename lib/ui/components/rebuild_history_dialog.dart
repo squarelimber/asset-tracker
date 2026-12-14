@@ -57,7 +57,11 @@ Future<void> showRebuildHistoryDialog(
     // replay-vs-current cost gaps on traded holdings), surfacing as a fake
     // daily return.
     await marketService.refreshAll();
-    result = await backfillService.backfill(forceRebuild: true);
+    result =
+        await container
+            .read(historySyncQueueProvider)
+            .run(() => backfillService.backfill(forceRebuild: true)) ??
+        const BackfillResult(ok: false, days: 0, holdings: 0);
     container.invalidate(cnyRatesProvider);
     container.invalidate(priceCacheProvider);
   } catch (error) {

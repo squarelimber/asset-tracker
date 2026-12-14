@@ -788,11 +788,22 @@ String _transactionError(String? message, bool hidden) {
 }
 
 void _markTransactionHistory(WidgetRef ref, bool backdated) {
+  if (!backdated) {
+    // Same-day transactions do not invalidate earlier historical snapshots.
+    // Refresh today's snapshot directly so live P&L stays active and the
+    // Review page does not show a false historical-rebuild warning.
+    unawaited(
+      ref.read(snapshotServiceProvider).ensureTodaySnapshot(force: true),
+    );
+    return;
+  }
   final dao = ref.read(daoProvider);
-  unawaited(dao.transaction(() async {
-    if (backdated) await dao.setSetting(historyFullRebuildKey, '1');
-    await dao.setSetting(historySyncDirtyKey, historyDirtySet);
-  }));
+  unawaited(
+    dao.transaction(() async {
+      await dao.setSetting(historyFullRebuildKey, '1');
+      await dao.setSetting(historySyncDirtyKey, historyDirtySet);
+    }),
+  );
 }
 
 /// Date picker for the transaction's 发生日期 (defaults to today; change it

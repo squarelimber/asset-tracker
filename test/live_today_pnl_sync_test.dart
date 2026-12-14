@@ -254,6 +254,7 @@ void main() {
             return null;
           }),
           cnyRatesProvider.overrideWith((ref) async => const {}),
+          priceCacheProvider.overrideWith((ref) async => const {}),
         ],
       );
       addTearDown(container.dispose);
@@ -316,6 +317,7 @@ void main() {
           transactionsProvider.overrideWith((ref) => Stream.value(const [])),
           historyDirtyFlagProvider.overrideWith((ref) => Stream.value(null)),
           cnyRatesProvider.overrideWith((ref) async => const {}),
+          priceCacheProvider.overrideWith((ref) async => const {}),
         ],
       );
       addTearDown(c1.dispose);
@@ -345,6 +347,7 @@ void main() {
           transactionsProvider.overrideWith((ref) => Stream.value(const [])),
           historyDirtyFlagProvider.overrideWith((ref) => Stream.value(null)),
           cnyRatesProvider.overrideWith((ref) async => const {}),
+          priceCacheProvider.overrideWith((ref) async => const {}),
         ],
       );
       addTearDown(c2.dispose);
@@ -398,6 +401,7 @@ void main() {
             (ref) => Stream.value(historyDirtyClear),
           ),
           cnyRatesProvider.overrideWith((ref) async => const {}),
+          priceCacheProvider.overrideWith((ref) async => const {}),
         ],
       );
       addTearDown(cleanContainer.dispose);
@@ -420,6 +424,7 @@ void main() {
             (ref) => Stream.value(historyDirtySet),
           ),
           cnyRatesProvider.overrideWith((ref) async => const {}),
+          priceCacheProvider.overrideWith((ref) async => const {}),
         ],
       );
       addTearDown(dirtyContainer.dispose);

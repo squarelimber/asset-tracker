@@ -2,6 +2,7 @@ import '../core/enums.dart';
 import '../core/formats.dart';
 import '../core/symbols.dart';
 import '../data/database.dart';
+import 'holding_cost.dart';
 import 'transaction_identity.dart';
 import '../services/market/kline_source.dart';
 import 'holding_kline.dart';
@@ -169,6 +170,7 @@ double? intradayPortfolioProfit({
   if (holdings.isEmpty) return null;
   double? rateOf(String currency) =>
       currency.toUpperCase() == 'CNY' ? 1 : rates[currency.toUpperCase()];
+  final holdingsById = {for (final h in holdings) h.id: h};
   var value = 0.0;
   for (final h in holdings) {
     if (h.quantity == 0) continue;
@@ -176,9 +178,9 @@ double? intradayPortfolioProfit({
     final rate = isFxLinked(h) ? 1.0 : rateOf(h.currency);
     if (rate == null || !rate.isFinite || rate <= 0) return null;
     if (type == AssetType.liability) {
-      value -= h.quantity * rate;
+      value -= nativeHoldingValueOf(h) * rate;
     } else {
-      value += h.quantity * (type.isAmountBased ? 1 : h.latestPrice) * rate;
+      value += nativeHoldingValueOf(h) * rate;
     }
   }
 
@@ -192,6 +194,31 @@ double? intradayPortfolioProfit({
     final type = TransactionType.values
         .where((type) => type.storageName == t.type)
         .firstOrNull;
+    final linkedHolding =
+        holdingsById[t.holdingId ?? t.cashTargetId ?? t.cashSourceId];
+    final rate =
+        (linkedHolding != null && isFxLinked(linkedHolding))
+            ? 1.0
+            : rateOf(t.currency);
+    if (type == TransactionType.calibration) {
+      final target = holdingsById[t.cashTargetId ?? t.holdingId];
+      final isLiability =
+          target != null &&
+          AssetType.fromStorage(target.assetType) == AssetType.liability;
+      final signedDelta = t.quantity ?? 0;
+      double flow = 0;
+      if (isLiability) {
+        // Increasing liability reduces net worth without investment loss.
+        flow = -signedDelta;
+      } else if (t.costMoved) {
+        // Operating-cash calibration adjusts principal, not investment P&L.
+        flow = t.costMovedAmount ?? signedDelta;
+      }
+      if (flow == 0) continue;
+      if (rate == null || !rate.isFinite || rate <= 0) return null;
+      external += flow * rate;
+      continue;
+    }
     final sign = switch (type) {
       TransactionType.buy when t.cashSourceId == null && !t.internalMove => 1,
       TransactionType.sell when t.cashTargetId == null && !t.internalMove => -1,
@@ -205,7 +232,6 @@ double? intradayPortfolioProfit({
       _ => 0,
     };
     if (sign == 0) continue;
-    final rate = rateOf(t.currency);
     if (rate == null || !rate.isFinite || rate <= 0) return null;
     external += sign * t.amount * rate;
   }

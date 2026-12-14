@@ -81,7 +81,8 @@ class RangeStats {
   double? get annualized {
     if (days <= 0 || profitPct <= -1) return null;
     final years = days / 365.0;
-    return pow(1 + profitPct, 1 / years) - 1;
+    final value = pow(1 + profitPct, 1 / years).toDouble() - 1;
+    return value.isFinite ? value : null;
   }
 }
 
@@ -98,7 +99,11 @@ class RangeStatsCalculator {
     final firstDate = DateTime.tryParse(first.date);
     final lastDate = DateTime.tryParse(last.date);
     final days = (firstDate != null && lastDate != null)
-        ? lastDate.difference(firstDate).inDays
+        ? DateTime.utc(lastDate.year, lastDate.month, lastDate.day)
+            .difference(
+              DateTime.utc(firstDate.year, firstDate.month, firstDate.day),
+            )
+            .inDays
         : snapshots.length;
     return RangeStats(
       startValue: first.totalValue + first.liabilities,

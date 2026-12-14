@@ -13,6 +13,7 @@ import '../../../core/global_market_session.dart';
 import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/holding_kline.dart';
 import '../../../services/market/global_quote_source.dart';
 import '../../../services/market/kline_source.dart';
 import '../../../services/market/market_data_source.dart';
@@ -106,12 +107,7 @@ bool _isExchangeTradedHolding(HoldingRow h) {
   };
 }
 
-String? _klineSymbolForHolding(HoldingRow h) {
-  final sym = cacheSymbolFor(h);
-  if (sym == null) return null;
-  if (supportsMarketIntraday(sym) || sym.startsWith('us')) return sym;
-  return null;
-}
+String? _klineSymbolForHolding(HoldingRow h) => klineSymbolForHolding(h);
 
 bool _supportsKlineCode(String code) => supportsKlineSymbol(code);
 
@@ -127,7 +123,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
   _MarketsTab _activeTab = _MarketsTab.watchlist;
   String _selectedGroup = '全部';
   ChangePillMode _pillMode = ChangePillMode.pct;
-  SelectedMarketTarget? _selectedTarget;
+  String? _selectedTargetId;
   late final Timer _sessionTimer;
 
   static const _groupNames = ['A股', '亚太', '美股', '商品', '汇率'];
@@ -160,7 +156,9 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
   ) {
     final entries = <HeldMarketEntry>[];
     for (final entry in groups.entries) {
-      final active = entry.value.where((h) => h.quantity > 0).toList();
+      final active = entry.value
+          .where((h) => !h.archived && h.quantity > 0)
+          .toList();
       if (active.isEmpty) continue;
       final first = active.first;
       if (!_isExchangeTradedHolding(first)) continue;
@@ -248,9 +246,16 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     final allGlobalQuotes = quotesAsync.valueOrNull ?? const <GlobalQuote>[];
     final macroItems = _macroBarometerItems(allGlobalQuotes);
     final isDesktop = Responsive.isDesktop(context);
+    final hidden = ref.watch(hideAmountsProvider);
 
     final selected =
-        _selectedTarget ??
+        _resolveSelectedTarget(
+          _selectedTargetId,
+          heldEntries: heldEntries,
+          watchlist: watchlist,
+          watchQuotes: watchQuotes,
+          globalQuotes: allGlobalQuotes,
+        ) ??
         _defaultDesktopTarget(heldEntries, watchlist, watchQuotes, macroItems);
 
     return KeyShortcuts(
@@ -291,6 +296,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                       child: DesktopQuoteDetailPane(
                         target: selected,
                         watchlist: watchlist,
+                        hidden: hidden,
                         onOpenKline: (symbol, name) => context.push(
                           Uri(
                             path: '/markets/kline',
@@ -300,6 +306,16 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
                           ).toString(),
                         ),
                         onOpenInstrument: (key, _) {
+                          final router = GoRouter.maybeOf(context);
+                          if (router != null) {
+                            router.push(
+                              Uri(
+                                path: '/instrument',
+                                queryParameters: {'key': key},
+                              ).toString(),
+                            );
+                            return;
+                          }
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) =>
@@ -730,9 +746,43 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
         klineSymbol: _supportsKlineCode(q.code) ? q.code : null,
       );
 
+  SelectedMarketTarget? _resolveSelectedTarget(
+    String? id, {
+    required List<HeldMarketEntry> heldEntries,
+    required List<WatchlistItem> watchlist,
+    required Map<String, MarketQuote> watchQuotes,
+    required List<GlobalQuote> globalQuotes,
+  }) {
+    if (id == null) return null;
+    if (id.startsWith('held:')) {
+      final key = id.substring(5);
+      for (final e in heldEntries) {
+        if (e.instrumentKey == key) return _targetFromHeld(e);
+      }
+      return null;
+    }
+    if (id.startsWith('watch:')) {
+      final sym = id.substring(6);
+      for (final item in watchlist) {
+        if (item.symbol.toLowerCase() == sym) {
+          return _targetFromWatch(item, watchQuotes[sym]);
+        }
+      }
+      return null;
+    }
+    if (id.startsWith('global:')) {
+      final code = id.substring(7);
+      for (final q in globalQuotes) {
+        if (q.code == code) return _targetFromGlobal(q);
+      }
+      return null;
+    }
+    return null;
+  }
+
   void _onHeldTap(HeldMarketEntry entry, {required bool isDesktop}) {
     if (isDesktop) {
-      setState(() => _selectedTarget = _targetFromHeld(entry));
+      setState(() => _selectedTargetId = 'held:${entry.instrumentKey}');
       return;
     }
     if (entry.klineSymbol != null) {
@@ -740,6 +790,16 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
         Uri(
           path: '/markets/kline',
           queryParameters: {'symbol': entry.klineSymbol!, 'name': entry.name},
+        ).toString(),
+      );
+      return;
+    }
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(
+        Uri(
+          path: '/instrument',
+          queryParameters: {'key': entry.instrumentKey},
         ).toString(),
       );
       return;
@@ -758,7 +818,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
     required bool isDesktop,
   }) {
     if (isDesktop) {
-      setState(() => _selectedTarget = _targetFromWatch(item, quote));
+      setState(() => _selectedTargetId = 'watch:${item.symbol.toLowerCase()}');
       return;
     }
     context.push(
@@ -771,7 +831,7 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
 
   void _onGlobalTap(GlobalQuote q, {required bool isDesktop}) {
     if (isDesktop) {
-      setState(() => _selectedTarget = _targetFromGlobal(q));
+      setState(() => _selectedTargetId = 'global:${q.code}');
       return;
     }
     if (_supportsKlineCode(q.code)) {

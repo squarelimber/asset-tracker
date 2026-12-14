@@ -1323,7 +1323,9 @@ class _TrendChartState extends State<_TrendChart> {
     if (rawPoints.isEmpty) minV = 0;
     if (rawPoints.isEmpty) maxV = 0;
     final span = maxV - minV;
-    final pad = span == 0 ? maxV.abs() * 0.05 : span * 0.12;
+    final pad = span == 0
+        ? (maxV.abs() > 0 ? maxV.abs() * 0.05 : (isRate ? 1.0 : 100.0))
+        : span * 0.12;
     // "Nice" axis: a 1/2/5×10ⁿ step with labels aligned to it, so ticks are
     // always evenly spaced human-friendly values (3.0/3.1/3.2) instead of the
     // raw min/max fl_chart force-includes — which overlap on small ranges.

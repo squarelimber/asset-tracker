@@ -241,10 +241,18 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
     final api = SyncApi(_config.url, token: _config.token);
     try {
       final newRev = await api.rollback(targetRev);
+      // Immediately replace local state with the rolled-back cloud snapshot so
+      // newer local LWW timestamps cannot overwrite the rollback on next sync.
+      final pull = await ref.read(syncServiceProvider).forcePullFromRemote();
       if (!mounted) return;
+      if (pull.ok) {
+        ref.invalidate(historySyncProvider);
+      }
       setState(() {
-        _lastRev = newRev;
-        _result = '已将云端回滚至 #$targetRev（新版本 #$newRev），建议立即同步或拉取';
+        _lastRev = pull.ok ? pull.rev : newRev;
+        _result = pull.ok
+            ? '已将云端回滚至 #$targetRev（新版本 #${pull.rev}）并覆盖同步到本机'
+            : '已将云端回滚至 #$targetRev（新版本 #$newRev），但覆盖本机失败：${pull.message ?? '请重试'}';
       });
       await _loadRevisions();
     } catch (e) {

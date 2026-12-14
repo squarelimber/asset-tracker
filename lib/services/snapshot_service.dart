@@ -111,6 +111,7 @@ class SnapshotService {
       final id = row.holdingId;
       if (id != null) (flowsByHolding[id] ??= []).add(row);
     }
+    final soldPrincipalById = <int, double>{};
     final shareCosts = <int, double>{
       for (final h in holdings)
         if (!AssetType.fromStorage(h.assetType).isAmountBased &&
@@ -121,11 +122,16 @@ class SnapshotService {
                 flowsByHolding[h.id] ?? const [],
                 from: day,
                 to: day,
+                capturedSellPrincipal: soldPrincipalById,
               )[dateKey]!
               .$2,
     };
-    final realized = ExternalSaleGains(holdings, historyTransactions, rates)
-      ..advanceTo(dateKey);
+    final realized = ExternalSaleGains(
+      holdings,
+      historyTransactions,
+      rates,
+      replayedPrincipal: soldPrincipalById,
+    )..advanceTo(dateKey);
     final values = [
       for (final h in holdings)
         DayHoldingValue(
@@ -173,6 +179,7 @@ class SnapshotService {
       prior,
       snapshot,
       transactions: historyTransactions,
+      replayedPrincipal: soldPrincipalById,
     );
     if (!adjustment.verified) return;
     final corrected = adjustment.applyTo(snapshot);

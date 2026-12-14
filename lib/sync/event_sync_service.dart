@@ -261,15 +261,37 @@ class EventSyncService {
     var pulled = 0;
     var applied = 0;
 
-    // 1. Pull remote events in pages and apply in order.
+    // 1. Pull remote events in pages and apply in dependency order.
     while (true) {
       final page = await api.fetchEvents(sinceSeq: cursor, limit: 500);
       if (page == null) return EventSyncResult.unsupported;
+      var pageHasUnresolved = false;
       if (page.events.isNotEmpty) {
         pulled += page.events.length;
         await _dao.transaction(() async {
-          for (final ev in page.events) {
-            if (ev.eventId.isEmpty || ev.entityUuid.isEmpty) continue;
+          // Sort within a page so parent tables (accounts -> holdings ->
+          // transactions) apply before children even if events arrived slightly
+          // out of order.
+          int tableOrder(String t) => switch (t) {
+            EventEntityTypes.account || 'accounts' => 0,
+            EventEntityTypes.holding || 'holdings' => 1,
+            EventEntityTypes.transaction || 'transactions' => 2,
+            EventEntityTypes.alertRule || 'alert_rules' => 3,
+            _ => 4,
+          };
+          final ordered = [...page.events]
+            ..sort((a, b) {
+              final c = tableOrder(a.entityType).compareTo(
+                tableOrder(b.entityType),
+              );
+              return c != 0 ? c : a.seq.compareTo(b.seq);
+            });
+          for (final ev in ordered) {
+            if (ev.eventId.isEmpty ||
+                ev.entityUuid.isEmpty ||
+                ev.entityType.isEmpty) {
+              continue;
+            }
             hlc.receive(ev.hlc, _clockFn?.call());
             if (await _dao.hasLedgerEvent(ev.eventId)) continue;
 
@@ -281,6 +303,17 @@ class EventSyncService {
                 latestLocalHlc == null ||
                 HlcClock.compare(ev.hlc, latestLocalHlc) > 0;
 
+            if (wins) {
+              final changed = await _applyEvent(ev);
+              if (!changed && ev.op != 'delete') {
+                // Missing parent (e.g. account/holding not synced yet): do NOT
+                // mark as synced or advance past this event.
+                pageHasUnresolved = true;
+                continue;
+              }
+              if (changed) applied++;
+            }
+
             await _dao.recordLedgerEvent(
               eventId: ev.eventId,
               hlc: ev.hlc,
@@ -291,21 +324,16 @@ class EventSyncService {
               payloadJson: jsonEncode(ev.payload),
               synced: true,
             );
-
-            if (wins) {
-              final changed = await _applyEvent(ev);
-              if (changed) applied++;
-            }
           }
           if (applied > 0) {
             await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
           }
         });
       }
-      if (page.lastSeq > cursor) {
+      if (!pageHasUnresolved && page.lastSeq > cursor) {
         cursor = page.lastSeq;
       }
-      if (!page.hasMore || page.events.isEmpty) break;
+      if (pageHasUnresolved || !page.hasMore || page.events.isEmpty) break;
     }
 
     // 2. Push local unsynced events in batches.
@@ -319,7 +347,7 @@ class EventSyncService {
             'eventId': row.eventId,
             'hlc': row.hlc,
             'deviceId': row.deviceId,
-            'entityType': row.entityTable,
+            'entityTable': row.entityTable,
             'entityUuid': row.entityUuid,
             'op': row.op,
             'payload': _decodeJsonObject(row.payload),
@@ -356,13 +384,13 @@ class EventSyncService {
 
   Future<bool> _applyEvent(RemoteLedgerEvent ev) async {
     switch (ev.entityType) {
-      case EventEntityTypes.account:
+      case EventEntityTypes.account || 'accounts':
         return _applyAccount(ev);
-      case EventEntityTypes.holding:
+      case EventEntityTypes.holding || 'holdings':
         return _applyHolding(ev);
-      case EventEntityTypes.transaction:
+      case EventEntityTypes.transaction || 'transactions':
         return _applyTransaction(ev);
-      case EventEntityTypes.alertRule:
+      case EventEntityTypes.alertRule || 'alert_rules':
         return _applyAlertRule(ev);
       default:
         return false;
@@ -514,15 +542,17 @@ class EventSyncService {
         : await _dao.getAccountByUuid(accountUuid);
     if (account == null) return false;
 
-    Future<int?> resolveHolding(Object? rawUuid) async {
+    Future<(bool ok, int? id)> resolveHolding(Object? rawUuid) async {
       final u = rawUuid?.toString();
-      if (u == null || u.isEmpty) return null;
-      return (await _dao.getHoldingByUuid(u))?.id;
+      if (u == null || u.isEmpty) return (true, null);
+      final found = await _dao.getHoldingByUuid(u);
+      return found == null ? (false, null) : (true, found.id);
     }
 
-    final holdingId = await resolveHolding(p['holdingUuid']);
-    final cashSourceId = await resolveHolding(p['cashSourceUuid']);
-    final cashTargetId = await resolveHolding(p['cashTargetUuid']);
+    final (hOk, holdingId) = await resolveHolding(p['holdingUuid']);
+    final (sOk, cashSourceId) = await resolveHolding(p['cashSourceUuid']);
+    final (tOk, cashTargetId) = await resolveHolding(p['cashTargetUuid']);
+    if (!hOk || !sOk || !tOk) return false;
     final updatedAt = parseIso(p['updatedAt']) ?? DateTime.now();
 
     if (existing != null) {

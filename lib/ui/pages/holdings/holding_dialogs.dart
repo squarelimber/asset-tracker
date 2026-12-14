@@ -926,12 +926,17 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
             final isAmount = type.isAmountBased || type == AssetType.liability;
             final qty = double.tryParse((isAmount ? balanceCtrl : quantityCtrl).text.trim());
             final invested = isAmount ? null : double.tryParse(costPriceCtrl.text.trim());
-            if (name.isEmpty || qty == null || (!isAmount && invested == null)) {
+            if (name.isEmpty ||
+                qty == null ||
+                !qty.isFinite ||
+                qty < 0 ||
+                (!isAmount &&
+                    (invested == null || !invested.isFinite || invested < 0))) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(isAmount
-                      ? '请填写名称和当前金额'
-                      : '请填写名称、数量、成本单价'),
+                      ? '请填写名称和非负当前金额'
+                      : '请填写名称、非负数量和非负成本单价'),
                 ),
               );
               return;
@@ -1095,7 +1100,7 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                 draft,
                 redemptionSourceId: redemptionSourceId,
                 redemptionAmount: redemptionAmount,
-                price: userPrice,
+                price: isAmount ? null : invested,
               );
             } catch (error) {
               if (!context.mounted) return;
@@ -1792,7 +1797,10 @@ Future<void> showEditHoldingDialog(
                           const SizedBox(width: 10),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              initialValue: validRiskLevel ?? 'auto',
+                              key: ValueKey(
+                                'risk-asset-${riskLevelNotifier.value ?? 'auto'}',
+                              ),
+                              initialValue: riskLevelNotifier.value ?? 'auto',
                               isExpanded: true,
                               style: TextStyle(
                                 fontSize: 13,
@@ -1835,7 +1843,10 @@ Future<void> showEditHoldingDialog(
                       ),
                     ] else
                       DropdownButtonFormField<String>(
-                        initialValue: validRiskLevel ?? 'auto',
+                        key: ValueKey(
+                          'risk-debt-${riskLevelNotifier.value ?? 'auto'}',
+                        ),
+                        initialValue: riskLevelNotifier.value ?? 'auto',
                         isExpanded: true,
                         style: TextStyle(fontSize: 13, color: palette.text1),
                         decoration: terminalDecoration('风险等级'),

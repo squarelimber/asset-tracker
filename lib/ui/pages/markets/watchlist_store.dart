@@ -118,5 +118,7 @@ final watchlistQuotesProvider = FutureProvider<Map<String, MarketQuote>>((
     };
   } catch (_) {
     return const {};
+  } finally {
+    source.close();
   }
 });

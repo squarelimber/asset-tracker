@@ -62,6 +62,19 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
   late String _query = (widget.initialQuery ?? '').trim();
 
   @override
+  void didUpdateWidget(covariant AssetsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      _tab = widget.initialTab.clamp(0, 2);
+    }
+    if (oldWidget.initialQuery != widget.initialQuery) {
+      final next = widget.initialQuery ?? '';
+      _searchCtrl.text = next;
+      _query = next.trim();
+    }
+  }
+
+  @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
@@ -602,6 +615,11 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
   }
 
   void _openInstrumentDetail(BuildContext context, String key) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(Uri(path: '/instrument', queryParameters: {'key': key}).toString());
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => InstrumentDetailPage(instrumentKey: key),
@@ -748,6 +766,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                                   name: name,
                                   note: note.isEmpty ? null : note,
                                 );
+                                ref.invalidate(accountProvider(account.id));
                               }
                             } catch (_) {
                               if (context.mounted) {
@@ -979,7 +998,7 @@ class _InstrumentGroupTile extends StatelessWidget {
         ? '账单${cardCycle.statementDay}日 · 还款${cardCycle.repaymentDay}日 · 今日享${cardGrace.days}天免息'
         : (isAmount || isDebt
               ? '${type.label} · $currency'
-              : '${first.symbol ?? type.label} · ${hidden ? '****' : Formats.smartNum(totalQty)}份 · 成本 ${Formats.smartNum(avgCost)}');
+              : '${first.symbol ?? type.label} · ${hidden ? '****' : Formats.smartNum(totalQty)}份 · 成本 ${hidden ? '****' : Formats.smartNum(avgCost)}');
 
     return InkWell(
       onTap: onTap,

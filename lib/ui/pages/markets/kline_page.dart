@@ -89,9 +89,10 @@ class _KlinePageState extends State<KlinePage> {
       }
       if (_mode == _ChartMode.intraday) {
         _loadIntraday();
-      } else {
-        _loadBars();
       }
+      // Always refresh daily bars so the top quote header reflects the new
+      // symbol even while viewing intraday.
+      _loadBars();
     }
   }
 
@@ -113,9 +114,10 @@ class _KlinePageState extends State<KlinePage> {
     setState(() {
       if (_mode == _ChartMode.intraday) {
         _loadIntraday();
-      } else {
-        _loadBars();
       }
+      // Always refresh daily bars so the top quote header reflects the new
+      // symbol even while viewing intraday.
+      _loadBars();
     });
     try {
       if (_mode == _ChartMode.intraday) {
@@ -143,7 +145,7 @@ class _KlinePageState extends State<KlinePage> {
 
   String _formatQuotePrice(double value, {required bool isFx}) {
     if (isFx) return value.toStringAsFixed(4);
-    if (value < 10) return value.toStringAsFixed(3);
+    if (value.abs() < 10) return value.toStringAsFixed(3);
     return Formats.num(value);
   }
 
@@ -211,9 +213,8 @@ class _KlinePageState extends State<KlinePage> {
                             _intraday = null;
                             if (_mode == _ChartMode.intraday) {
                               _loadIntraday();
-                            } else {
-                              _loadBars();
                             }
+                            _loadBars();
                           });
                         },
                       ),

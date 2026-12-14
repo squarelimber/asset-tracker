@@ -548,6 +548,7 @@ class AssetDao {
     final stmt = _db.update(_db.transactions)..where((c) => c.id.equals(t.id));
     await stmt.write(
       TransactionsCompanion(
+        uuid: t.uuid == null ? const Value.absent() : Value(t.uuid),
         accountId: Value(t.accountId),
         holdingId: Value(t.holdingId),
         cashSourceId: Value(t.cashSourceId),
@@ -805,6 +806,7 @@ class AssetDao {
     final stmt = _db.update(_db.alertRules)..where((t) => t.id.equals(rule.id));
     await stmt.write(
       AlertRulesCompanion(
+        uuid: rule.uuid == null ? const Value.absent() : Value(rule.uuid),
         type: Value(rule.type),
         name: Value(rule.name),
         params: Value(rule.params),
@@ -1141,12 +1143,15 @@ class AssetDao {
       final holdings = await getHoldings();
       var linked = 0;
       for (final h in holdings) {
-        if (h.uuid == null || h.uuid!.isEmpty) {
-          await (_db.update(_db.holdings)..where((t) => t.id.equals(h.id)))
-              .write(HoldingsCompanion(uuid: Value(UuidV7.generate())));
+        var current = h;
+        if (current.uuid == null || current.uuid!.isEmpty) {
+          final generated = UuidV7.generate();
+          await (_db.update(_db.holdings)..where((t) => t.id.equals(current.id)))
+              .write(HoldingsCompanion(uuid: Value(generated)));
+          current = current.copyWith(uuid: Value(generated));
         }
-        final before = h.instrumentUuid;
-        final after = await ensureInstrumentForHolding(h);
+        final before = current.instrumentUuid;
+        final after = await ensureInstrumentForHolding(current);
         if (before != after) linked++;
       }
       final txns = await getTransactions();

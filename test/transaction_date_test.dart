@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/core/enums.dart';
+import 'package:asset_tracker/core/formats.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/transaction_service.dart';
@@ -112,8 +113,11 @@ void main() {
     expect(saved.single.occurredAt.year, now.year);
     expect(saved.single.occurredAt.month, now.month);
     expect(saved.single.occurredAt.day, now.day);
-    // 今天发生的流水：普通 dirty 即可（light 回填覆盖今天）。
-    expect(await dao.getSetting('history_sync_dirty'), '1');
+    // 今天发生的流水：直接刷新今日快照，不再标脏历史以免冻结盘中实时盈亏。
+    final todaySnap = await dao.getSnapshot(todayKey(now), 'CNY');
+    expect(todaySnap != null, isTrue);
+    expect(todaySnap!.totalValue, closeTo(10300, 1e-6));
+    expect(await dao.getSetting('history_sync_dirty'), isNot('1'));
     expect(await dao.getSetting('history_full_rebuild'), isNot('1'));
 
     await db.close();

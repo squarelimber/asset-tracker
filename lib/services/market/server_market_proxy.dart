@@ -23,6 +23,10 @@ class ServerMarketProxyClient {
     if (_ownsClient) _client.close();
   }
 
+  /// Whether a valid proxy server URL is currently configured.
+  Future<bool> isConfigured() async =>
+      (await _endpoint('/api/market/quotes', const {})) != null;
+
   Future<({Uri uri, Map<String, String> headers})?> _endpoint(
     String path,
     Map<String, String> query,
@@ -168,22 +172,30 @@ class ProxyMarketDataSource extends MarketDataSource {
     final proxied = await proxy.fetchQuotes(source, symbols);
     if (proxied == null) return directFallback.fetch(symbols);
 
-    final bySymbol = {for (final q in proxied) q.symbol: q};
+    final bySymbol = {for (final q in proxied) q.symbol.toUpperCase(): q};
     final missing = [
       for (final s in symbols)
-        if (bySymbol[s] == null || !bySymbol[s]!.isSuccess) s,
+        if (bySymbol[s.toUpperCase()] == null ||
+            !bySymbol[s.toUpperCase()]!.isSuccess)
+          s,
     ];
-    if (missing.isEmpty) return proxied;
+    if (missing.isEmpty) {
+      return [
+        for (final s in symbols)
+          bySymbol[s.toUpperCase()] ?? MarketQuote.failure(s, source, '无行情'),
+      ];
+    }
 
     final fallbackQuotes = await directFallback.fetch(missing);
     for (final q in fallbackQuotes) {
-      if (q.isSuccess || !bySymbol.containsKey(q.symbol)) {
-        bySymbol[q.symbol] = q;
+      final key = q.symbol.toUpperCase();
+      if (q.isSuccess || !bySymbol.containsKey(key)) {
+        bySymbol[key] = q;
       }
     }
     return [
       for (final s in symbols)
-        bySymbol[s] ?? MarketQuote.failure(s, source, '无行情'),
+        bySymbol[s.toUpperCase()] ?? MarketQuote.failure(s, source, '无行情'),
     ];
   }
 }

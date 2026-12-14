@@ -57,23 +57,31 @@ class InstrumentDetailPage extends ConsumerWidget {
     final isAmount = type.isAmountBased;
     final isDebt = type == AssetType.liability;
     final currency = first.currency.toUpperCase();
-    final curFx = currency == 'CNY' ? 1.0 : (rates[currency] ?? 1.0);
+    final fxLinked = isFxLinked(first);
+    final curFx = fxLinked
+        ? 1.0
+        : (currency == 'CNY' ? 1.0 : (rates[currency] ?? 1.0));
 
     var totalQty = 0.0;
     var totalMarketNative = 0.0;
+    var totalMarketCny = 0.0;
     var totalCostNative = 0.0;
     var weightedCostFxNumerator = 0.0;
     for (final h in items) {
       totalQty += h.quantity;
+      final valRate = valueRateOf(h, rates);
       if (isAmount || isDebt) {
         totalMarketNative += h.quantity;
+        totalMarketCny += h.quantity * valRate;
         final c = isDebt ? 0.0 : effectiveCostOf(h);
         totalCostNative += c;
         weightedCostFxNumerator += c * costRateOf(h, rates);
       } else {
         final unitCost = tradeCosts[h.id] ?? h.costPrice;
         final unitPrice = h.latestPrice > 0 ? h.latestPrice : unitCost;
-        totalMarketNative += h.quantity * unitPrice;
+        final nativeVal = h.quantity * unitPrice;
+        totalMarketNative += nativeVal;
+        totalMarketCny += nativeVal * valRate;
         final c = h.quantity * unitCost;
         totalCostNative += c;
         weightedCostFxNumerator += c * costRateOf(h, rates);
@@ -86,7 +94,6 @@ class InstrumentDetailPage extends ConsumerWidget {
     final effectiveCostFx = totalCostNative > 0
         ? weightedCostFxNumerator / totalCostNative
         : curFx;
-    final totalMarketCny = totalMarketNative * curFx;
     final totalCostCny = totalCostNative * effectiveCostFx;
     final totalPnlCny = isDebt ? 0.0 : totalMarketCny - totalCostCny;
     final totalPnlPct = (!isDebt && totalCostCny > 0)
@@ -94,7 +101,7 @@ class InstrumentDetailPage extends ConsumerWidget {
         : null;
 
     final CurrencyAttribution? fxAttr =
-        (!isDebt && currency != 'CNY' && totalCostNative > 0)
+        (!isDebt && !fxLinked && currency != 'CNY' && totalCostNative > 0)
         ? attributeCurrencyReturn(
             marketNative: totalMarketNative,
             costNative: totalCostNative,
@@ -222,7 +229,9 @@ class InstrumentDetailPage extends ConsumerWidget {
                       ),
                       _DetailMetric(
                         label: '交易成本均价',
-                        value: Formats.smartNum(avgTradeCost),
+                        value: hidden
+                            ? Formats.masked()
+                            : Formats.smartNum(avgTradeCost),
                       ),
                     ] else if (!isDebt) ...[
                       _DetailMetric(
@@ -338,7 +347,7 @@ class InstrumentDetailPage extends ConsumerWidget {
                         accountMap[items[i].accountId]?.name ?? '未知账户',
                     tradeCostPrice:
                         tradeCosts[items[i].id] ?? items[i].costPrice,
-                    cnyRate: curFx,
+                    cnyRate: valueRateOf(items[i], rates),
                     hidden: hidden,
                     onEdit: () => showEditHoldingDialog(context, ref, items[i]),
                     onRecord: () =>
@@ -729,7 +738,7 @@ class _AccountPositionRow extends StatelessWidget {
                       ? (hidden
                             ? Formats.masked()
                             : Formats.money(holding.quantity, holding.currency))
-                      : '${hidden ? '****' : Formats.smartNum(holding.quantity)} 份 · 成本 ${Formats.smartNum(tradeCostPrice)}',
+                      : '${hidden ? '****' : Formats.smartNum(holding.quantity)} 份 · 成本 ${hidden ? '****' : Formats.smartNum(tradeCostPrice)}',
                   style: palette.mono(size: 11, color: palette.text3),
                 ),
               ],

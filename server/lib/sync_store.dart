@@ -229,7 +229,8 @@ class SyncStore {
       try {
         for (final ev in events) {
           final eventId = (ev['eventId'] ?? '').toString().trim();
-          final entityTable = (ev['entityTable'] ?? '').toString().trim();
+          final entityTable =
+              (ev['entityTable'] ?? ev['entityType'] ?? '').toString().trim();
           final entityUuid = (ev['entityUuid'] ?? '').toString().trim();
           final op = (ev['op'] ?? '').toString().trim();
           final hlc = (ev['hlc'] ?? '').toString().trim();

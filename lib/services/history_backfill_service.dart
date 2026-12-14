@@ -13,6 +13,7 @@ import '../domain/holding_valuation.dart';
 import '../domain/legacy_transfer_principal.dart';
 import '../domain/product_monthly_earnings.dart';
 import '../domain/smooth_history.dart';
+import '../domain/transaction_identity.dart';
 import 'market/caching_history_source.dart';
 import 'market/history_lookup.dart';
 import 'market/history_source.dart';
@@ -240,8 +241,9 @@ class HistoryBackfillService {
     bool forceRebuild = false,
   }) async {
     // Direct Sina/Eastmoney history endpoints have no CORS support; the web
-    // build can only backfill when a self-hosted server market proxy is wired.
-    if (kIsWeb && _proxy == null) {
+    // build can only backfill when a self-hosted server market proxy is wired
+    // and actually configured with a server URL.
+    if (kIsWeb && (_proxy == null || !await _proxy.isConfigured())) {
       return const BackfillResult(
         ok: false,
         days: 0,
@@ -293,11 +295,18 @@ class HistoryBackfillService {
     // (market value uses the current rate; cost uses the recorded purchase
     // rate when available). Historical daily rates are approximated with
     // the current rate.
-    final currencies = holdings
-        .where((h) => h.currency != 'CNY' && !isFxLinked(h))
-        .map((h) => h.currency)
-        .toSet()
-        .toList();
+    final holdingsById = {for (final h in holdings) h.id: h};
+    final currencies = <String>{
+      for (final h in holdings)
+        if (h.currency.toUpperCase() != 'CNY' && !isFxLinked(h))
+          h.currency.toUpperCase(),
+      for (final t in historyTransactions)
+        if (isExternalSale(t))
+          if (holdingsById[t.holdingId] case final h? when !isFxLinked(h)) ...[
+            if (t.currency.toUpperCase() != 'CNY') t.currency.toUpperCase(),
+            if (h.currency.toUpperCase() != 'CNY') h.currency.toUpperCase(),
+          ],
+    }.toList();
     final market = _market;
     final cnyRates = market == null
         ? const <String, double>{}
@@ -385,6 +394,19 @@ class HistoryBackfillService {
         continue;
       }
       if (isSmoothedHolding(h)) continue; // amount-based cash: phase 2
+      // Replay share-based holdings even if they lack a history adapter or
+      // symbol (e.g. CoinGecko crypto), so historical quantities/costs and
+      // soldPrincipalById match SnapshotService.
+      if (!type.isAmountBased && type != AssetType.liability) {
+        final flows = flowsByHolding[h.id] ?? const [];
+        replays[h.id] = const HoldingReplay().replay(
+          h,
+          flows,
+          from: windowStart,
+          to: current,
+          capturedSellPrincipal: soldPrincipalById,
+        );
+      }
       final source = MarketSource.fromStorage(h.marketSource);
       final adapter = _sources[source];
       if (adapter == null) continue;
@@ -396,15 +418,6 @@ class HistoryBackfillService {
         rawSymbol = normalizeSinaSymbol(rawSymbol);
       }
       final symbol = rawSymbol;
-      // Replay the holding's own flows for its historical quantity/cost.
-      final flows = flowsByHolding[h.id] ?? const [];
-      replays[h.id] = const HoldingReplay().replay(
-        h,
-        flows,
-        from: windowStart,
-        to: current,
-        capturedSellPrincipal: soldPrincipalById,
-      );
       final buy = h.purchaseDate ?? h.createdAt;
       final buyDay = DateTime(buy.year, buy.month, buy.day);
       futures.add(() async {
@@ -530,7 +543,7 @@ class HistoryBackfillService {
       for (
         var d = reopenFrom;
         !d.isAfter(todayDate);
-        d = d.add(const Duration(days: 1))
+        d = DateTime(d.year, d.month, d.day + 1)
       ) {
         existingDates.remove(todayKey(d));
       }
@@ -554,7 +567,7 @@ class HistoryBackfillService {
       final key = todayKey(day);
       if (existingDates.contains(key)) {
         previous = recorded[key];
-        day = day.add(const Duration(days: 1));
+        day = DateTime(day.year, day.month, day.day + 1);
         continue;
       }
       var assets = 0.0;
@@ -670,13 +683,17 @@ class HistoryBackfillService {
         }
       }
       if (hasPrice) {
+        final dayRealized = holdingValues.fold(
+          0.0,
+          (sum, v) => sum + v.realizedProfit,
+        );
         final rawSnapshot = SnapshotRow(
           date: key,
           currency: 'CNY',
           totalValue: assets - liabilities,
           totalCost: cost,
           liabilities: liabilities,
-          realizedProfit: realized.total,
+          realizedProfit: dayRealized,
           holdingValues: encodeHoldingValues(holdingValues),
           createdAt: current,
         );
@@ -698,7 +715,7 @@ class HistoryBackfillService {
         previous = adjustment.applyTo(rawSnapshot);
         rows.add(previous);
       }
-      day = day.add(const Duration(days: 1));
+      day = DateTime(day.year, day.month, day.day + 1);
     }
 
     // Swap atomically so the UI never sees an empty/mid-write state.
@@ -790,7 +807,7 @@ class HistoryBackfillService {
       if (lastRun == null || todayKey(lastRun) != anchor) {
         await _dao.setSetting(_lastRunKey, anchor);
       }
-      if (inputs.dirty == historyDirtySet) {
+      if (needFullRebuild && inputs.dirty == historyDirtySet) {
         await _dao.setSetting(historySyncDirtyKey, historyDirtyClear);
       }
       return true;
@@ -870,8 +887,8 @@ class HistoryBackfillService {
     final current = now ?? DateTime.now();
 
     final currencies = holdings
-        .where((h) => h.currency != 'CNY' && !isFxLinked(h))
-        .map((h) => h.currency)
+        .where((h) => h.currency.toUpperCase() != 'CNY' && !isFxLinked(h))
+        .map((h) => h.currency.toUpperCase())
         .toSet()
         .toList();
     final market = _market;

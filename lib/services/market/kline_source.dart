@@ -96,20 +96,21 @@ class KlineSource {
 
   /// Tencent's latest dated minute series for mainland and HK securities.
   Future<MarketIntraday?> fetchIntraday(String symbol) async {
-    if (!supportsMarketIntraday(symbol)) return null;
-    final lastMinute = symbol.startsWith('hk') ? 960 : 900;
+    final norm = symbol.trim().toLowerCase();
+    if (!supportsMarketIntraday(norm)) return null;
+    final lastMinute = norm.startsWith('hk') ? 960 : 900;
     for (final endpoint in const [
       'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/minute/query',
       'https://web.ifzq.gtimg.cn/appstock/app/minute/query',
     ]) {
       try {
         final response = await _client
-            .get(Uri.parse(endpoint).replace(queryParameters: {'code': symbol}))
+            .get(Uri.parse(endpoint).replace(queryParameters: {'code': norm}))
             .timeout(marketHttpTimeout);
         if (response.statusCode != 200) continue;
         final root = jsonDecode(utf8.decode(response.bodyBytes));
         if (root is! Map || root['code'] != 0 || root['data'] is! Map) continue;
-        final security = (root['data'] as Map)[symbol];
+        final security = (root['data'] as Map)[norm];
         if (security is! Map || security['data'] is! Map) continue;
         final minuteData = security['data'] as Map;
         final rawDate = minuteData['date'];
@@ -148,7 +149,7 @@ class KlineSource {
         }
         if (prices.isEmpty) continue;
         final quotes = security['qt'];
-        final quote = quotes is Map ? quotes[symbol] : null;
+        final quote = quotes is Map ? quotes[norm] : null;
         // The embedded Tencent quote uses the same field order as qt.gtimg.cn.
         final previousClose = quote is List && quote.length > 4
             ? double.tryParse(quote[4].toString())
@@ -178,11 +179,17 @@ class KlineSource {
     KlinePeriod period, {
     bool adjusted = true,
   }) async {
-    final eastmoneySecId = _eastmoneyGlobalSecIds[symbol];
+    final trimmed = symbol.trim();
+    final eastmoneySecId =
+        _eastmoneyGlobalSecIds[trimmed] ??
+        _eastmoneyGlobalSecIds.entries
+            .where((e) => e.key.toLowerCase() == trimmed.toLowerCase())
+            .firstOrNull
+            ?.value;
     if (eastmoneySecId != null) {
       return _fetchEastmoney(eastmoneySecId, period);
     }
-    final resolvedSymbol = await _resolveHistorySymbol(symbol);
+    final resolvedSymbol = await _resolveHistorySymbol(trimmed);
     if (resolvedSymbol == null) return const [];
     final periodName = period.name;
     final useAdjusted = adjusted && !resolvedSymbol.startsWith('wh');
@@ -329,25 +336,35 @@ class KlineSource {
   /// its quote endpoint accepts a bare ticker. Resolve it from the provider's
   /// quote rather than guessing an exchange or displaying a partial series.
   Future<String?> _resolveHistorySymbol(String symbol) async {
-    final alias = _tencentGlobalAliases[symbol];
+    final alias =
+        _tencentGlobalAliases[symbol] ??
+        _tencentGlobalAliases.entries
+            .where((e) => e.key.toLowerCase() == symbol.toLowerCase())
+            .firstOrNull
+            ?.value;
     if (alias != null) return alias;
-    if (!symbol.startsWith('us')) return symbol;
+    final lower = symbol.toLowerCase();
+    if (!lower.startsWith('us')) {
+      return supportsMarketIntraday(lower) ? lower : symbol;
+    }
     final ticker = symbol.substring(2);
     if (ticker.startsWith('.') ||
         RegExp(
           r'\.(?:OQ|N|AM|PK|OB|PS)$',
           caseSensitive: false,
         ).hasMatch(ticker)) {
-      return symbol;
+      return 'us${ticker.toUpperCase()}';
     }
+    final querySymbol = 'us${ticker.toUpperCase()}';
     try {
       final response = await _client
-          .get(Uri.https('qt.gtimg.cn', '/q=$symbol'))
+          .get(Uri.https('qt.gtimg.cn', '/q=$querySymbol'))
           .timeout(marketHttpTimeout);
       if (response.statusCode != 200) return null;
       final text = latin1.decode(response.bodyBytes, allowInvalid: true);
       final match = RegExp(
-        'v_${RegExp.escape(symbol)}="([^"]*)"',
+        'v_${RegExp.escape(querySymbol)}="([^"]*)"',
+        caseSensitive: false,
       ).firstMatch(text);
       if (match == null) return null;
       final fields = match.group(1)!.split('~');

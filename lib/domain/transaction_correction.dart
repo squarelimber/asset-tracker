@@ -652,6 +652,8 @@ extension TransactionCorrection on TransactionService {
           costPrice: holding.quantity * holding.costPrice / quantity,
         );
         moved = 0;
+      } else if (type == TransactionType.calibration) {
+        moved = await _applyCalibrationReplay(row);
       } else {
         moved = await _applyFlow(
           type: type,

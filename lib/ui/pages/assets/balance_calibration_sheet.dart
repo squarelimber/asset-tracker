@@ -63,19 +63,29 @@ class _BalanceCalibrationSheetState
     super.dispose();
   }
 
+  final Map<int, String> _initialText = {};
+
   TextEditingController _controllerFor(HoldingRow h) =>
-      _controllers.putIfAbsent(
-        h.id,
-        () => TextEditingController(text: _formatEditable(h.quantity)),
-      );
+      _controllers.putIfAbsent(h.id, () {
+        final text = _formatEditable(h.quantity);
+        _initialText[h.id] = text;
+        return TextEditingController(text: text);
+      });
 
   static String _formatEditable(double v) =>
       v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
 
+  bool _isUntouched(HoldingRow h) {
+    final controller = _controllers[h.id];
+    if (controller == null) return true;
+    return controller.text.trim() == _initialText[h.id];
+  }
+
   double _previewNetDelta(List<HoldingRow> items, Map<String, double> rates) {
     var total = 0.0;
     for (final h in items) {
-      final raw = _controllers[h.id]?.text.trim() ?? '';
+      if (_isUntouched(h)) continue;
+      final raw = _controllers[h.id]!.text.trim();
       final parsed = double.tryParse(raw);
       if (parsed == null || !parsed.isFinite || parsed < 0) continue;
       final d = parsed - h.quantity;
@@ -96,7 +106,11 @@ class _BalanceCalibrationSheetState
     if (_submitting) return;
     final inputs = <BalanceCalibrationInput>[];
     for (final h in items) {
-      final raw = _controllers[h.id]?.text.trim() ?? '';
+      // Unbuilt off-screen rows and untouched prefills (including >2-decimal
+      // holdings rounded only for display) must not fail validation or trigger
+      // unintended rounding calibrations.
+      if (_isUntouched(h)) continue;
+      final raw = _controllers[h.id]!.text.trim();
       final parsed = double.tryParse(raw);
       if (parsed == null || !parsed.isFinite || parsed < 0) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -237,9 +251,15 @@ class _BalanceCalibrationSheetState
                     final type = AssetType.fromStorage(h.assetType);
                     final isLiability = type == AssetType.liability;
                     final controller = _controllerFor(h);
-                    final parsed = double.tryParse(controller.text.trim());
-                    final delta = parsed == null ? 0.0 : parsed - h.quantity;
-                    final changed = parsed != null && delta.abs() >= 1e-6;
+                    final untouched = _isUntouched(h);
+                    final parsed = untouched
+                        ? h.quantity
+                        : double.tryParse(controller.text.trim());
+                    final delta = (untouched || parsed == null)
+                        ? 0.0
+                        : parsed - h.quantity;
+                    final changed =
+                        !untouched && parsed != null && delta.abs() >= 1e-6;
                     final operating = _effectiveOperating(h, delta);
                     final signedNet = isLiability ? -delta : delta;
                     final hint = isLiability

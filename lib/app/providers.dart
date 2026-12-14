@@ -286,6 +286,22 @@ final liveTodayEarningProvider =
       final dirty = ref.watch(historyDirtyFlagProvider).valueOrNull;
       final holdings = ref.watch(holdingsProvider).valueOrNull;
       final rawRates = ref.watch(cnyRatesProvider).valueOrNull;
+      final cachedPrices = ref.watch(priceCacheProvider).valueOrNull;
+
+      DateTime latestMarketTime(DateTime floor) {
+        var latestAt = floor;
+        if (cachedPrices != null) {
+          for (final p in cachedPrices.values) {
+            if (p.fetchedAt.isAfter(latestAt)) latestAt = p.fetchedAt;
+          }
+        }
+        if (holdings != null) {
+          for (final h in holdings) {
+            if (h.updatedAt.isAfter(latestAt)) latestAt = h.updatedAt;
+          }
+        }
+        return latestAt;
+      }
 
       Map<String, double>? effectiveRates() {
         if (rawRates != null) return rawRates;
@@ -336,10 +352,7 @@ final liveTodayEarningProvider =
             ? snapshotAssets(snapshots[snapshots.length - 2])
             : 0.0;
         final pct = yesterdayBase > 0 ? profit / yesterdayBase : base.pct;
-        var latestAt = base.updatedAt;
-        for (final h in holdings) {
-          if (h.updatedAt.isAfter(latestAt)) latestAt = h.updatedAt;
-        }
+        final latestAt = latestMarketTime(base.updatedAt);
         return (profit: profit, pct: pct, updatedAt: latestAt, live: true);
       }
 
@@ -357,7 +370,7 @@ final liveTodayEarningProvider =
       if (cnyRates == null) return null;
       final now = DateTime.now();
       final yesterdayKey = todayKey(
-        chinaMarketTime(now).subtract(const Duration(days: 1)),
+        DateTime(now.year, now.month, now.day - 1),
       );
       final baseline = snapshots.last;
       if (baseline.date != yesterdayKey) return null;
@@ -373,10 +386,7 @@ final liveTodayEarningProvider =
       if (liveProfit == null) return null;
       final yesterdayBase = snapshotAssets(baseline);
       final pct = yesterdayBase > 0 ? liveProfit / yesterdayBase : null;
-      var latestAt = baseline.createdAt;
-      for (final h in holdings) {
-        if (h.updatedAt.isAfter(latestAt)) latestAt = h.updatedAt;
-      }
+      final latestAt = latestMarketTime(baseline.createdAt);
       return (profit: liveProfit, pct: pct, updatedAt: latestAt, live: true);
     });
 
@@ -397,10 +407,11 @@ final riskHistoryTombstonesProvider = StreamProvider<List<SyncTombstoneRow>>(
 );
 
 // Provider invalidation discards a result but does not cancel its Future.
-// Keep the write pipeline serialized across different runs of the provider.
-final _historySyncQueueProvider = Provider((ref) => _HistorySyncQueue());
+// Keep the write pipeline serialized across startup gap sync and manual
+// history rebuild dialogs.
+final historySyncQueueProvider = Provider((ref) => HistorySyncQueue());
 
-class _HistorySyncQueue {
+class HistorySyncQueue {
   Future<void> _tail = Future<void>.value();
 
   Future<BackfillResult?> run(Future<BackfillResult?> Function() action) {
@@ -431,7 +442,7 @@ final historySyncProvider = FutureProvider<BackfillResult?>((ref) {
   ref.onDispose(() => superseded = true);
   final backfill = ref.read(historyBackfillServiceProvider);
   final snapshots = ref.read(snapshotServiceProvider);
-  return ref.read(_historySyncQueueProvider).run(() async {
+  return ref.read(historySyncQueueProvider).run(() async {
     if (superseded) return null;
     await calendar;
     if (superseded) return null;
@@ -439,7 +450,7 @@ final historySyncProvider = FutureProvider<BackfillResult?>((ref) {
     if (superseded || holdings.isEmpty) return null;
 
     final now = DateTime.now();
-    final yesterday = todayKey(now.subtract(const Duration(days: 1)));
+    final yesterday = todayKey(DateTime(now.year, now.month, now.day - 1));
     final hasPreTodayHolding = holdings.any((h) {
       final opened = h.purchaseDate ?? h.createdAt;
       return todayKey(opened).compareTo(yesterday) <= 0;
@@ -457,13 +468,16 @@ final historySyncProvider = FutureProvider<BackfillResult?>((ref) {
 
     // Gap-only light backfill to cover missed days (e.g. weekend / multi-day gap).
     var result = await backfill.backfill(forceRebuild: false);
-    // Cold-start quote refresh can update holding prices or write today's
-    // snapshot while gap backfill is in flight. Retry once against the settled
-    // inputs unless a ledger edit explicitly marked history dirty for manual
-    // rebuild.
-    if (!superseded &&
+    // Cold-start quote refresh or intraday live ticks can update holding prices
+    // or write today's snapshot while gap backfill is in flight. Retry up to
+    // twice against the settled inputs unless a ledger edit explicitly marked
+    // history dirty for manual rebuild.
+    var retries = 0;
+    while (!superseded &&
         result.inputsChanged &&
+        retries < 2 &&
         await dao.getSetting(historySyncDirtyKey) != historyDirtySet) {
+      retries++;
       result = await backfill.backfill(forceRebuild: false);
     }
     if (!superseded && !result.historyUnavailable && !result.wroteToday) {
@@ -537,7 +551,8 @@ final eventSyncServiceProvider = Provider<EventSyncService>(
   (ref) => EventSyncService(ref.watch(daoProvider)),
 );
 
-/// Per-product earnings through [year], with the prior baseline retained.
+/// Per-product earnings through [year] (or across all history when [year] == 0),
+/// with the prior baseline retained.
 final _productEarningsInputsProvider = FutureProvider.autoDispose.family((
   ref,
   int year,
@@ -545,8 +560,15 @@ final _productEarningsInputsProvider = FutureProvider.autoDispose.family((
   ref.watch(historySyncProvider);
   final snapshots = ref.watch(snapshotsProvider.future);
   final transactions = ref.watch(transactionsProvider.future);
-  final end = '$year-12-31';
   final observed = await snapshots;
+  if (year <= 0) {
+    return (
+      snapshots: observed,
+      nextSnapshot: null,
+      transactions: await transactions,
+    );
+  }
+  final end = '$year-12-31';
   return (
     snapshots: observed.where((s) => s.date.compareTo(end) <= 0).toList(),
     nextSnapshot: observed.where((s) => s.date.compareTo(end) > 0).firstOrNull,
@@ -562,7 +584,7 @@ final productEarningsProvider = FutureProvider.autoDispose
       return productsFromSnapshots(
         inputs.snapshots,
         transactions: inputs.transactions,
-        attributionRequiredFrom: '$year-01-01',
+        attributionRequiredFrom: year <= 0 ? null : '$year-01-01',
       );
     });
 
@@ -575,7 +597,7 @@ final productEarningsReportProvider = FutureProvider.autoDispose
       final products = productsFromSnapshots(
         inputs.snapshots,
         transactions: inputs.transactions,
-        attributionRequiredFrom: '$year-01-01',
+        attributionRequiredFrom: year <= 0 ? null : '$year-01-01',
         onIssue: issues.add,
       );
       const calculator = DailyEarningsCalculator();
@@ -583,15 +605,24 @@ final productEarningsReportProvider = FutureProvider.autoDispose
         ...inputs.snapshots,
         ?inputs.nextSnapshot,
       ]);
-      for (var month = 1; month <= 12; month++) {
-        if (calculator.monthOf(earnings, year, month).hasUnallocatedProfit) {
-          issues.add(
-            EarningsAttributionIssue(
-              date: todayKey(DateTime(year, month)),
-              message: '快照断档横跨月份，暂不能把区间收益拆分到本月。',
-              canRebuild: true,
-            ),
-          );
+      final yearsToCheck = year > 0
+          ? [year]
+          : (<int>{
+              for (final s in inputs.snapshots)
+                if (s.date.length >= 4 && int.tryParse(s.date.substring(0, 4)) != null)
+                  int.parse(s.date.substring(0, 4)),
+            }.toList()..sort());
+      for (final y in yearsToCheck) {
+        for (var month = 1; month <= 12; month++) {
+          if (calculator.monthOf(earnings, y, month).hasUnallocatedProfit) {
+            issues.add(
+              EarningsAttributionIssue(
+                date: todayKey(DateTime(y, month)),
+                message: '快照断档横跨月份，暂不能把区间收益拆分到本月。',
+                canRebuild: true,
+              ),
+            );
+          }
         }
       }
       issues.sort((a, b) => b.date.compareTo(a.date));

@@ -67,6 +67,16 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   }
 
   @override
+  void didUpdateWidget(covariant TransactionsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialDate != widget.initialDate ||
+        oldWidget.initialTransactionId != widget.initialTransactionId) {
+      _relatedDate = widget.initialDate;
+      _relatedId = widget.initialTransactionId;
+    }
+  }
+
+  @override
   void dispose() {
     _keywordCtrl.dispose();
     super.dispose();

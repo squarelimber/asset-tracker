@@ -552,6 +552,7 @@ class DesktopQuoteDetailPane extends StatelessWidget {
     required this.onOpenKline,
     required this.onOpenInstrument,
     required this.onToggleWatchlist,
+    this.hidden = false,
   });
 
   final SelectedMarketTarget? target;
@@ -559,6 +560,7 @@ class DesktopQuoteDetailPane extends StatelessWidget {
   final void Function(String symbol, String? name) onOpenKline;
   final void Function(String key, String title) onOpenInstrument;
   final void Function(WatchlistItem item) onToggleWatchlist;
+  final bool hidden;
 
   @override
   Widget build(BuildContext context) {
@@ -709,7 +711,9 @@ class DesktopQuoteDetailPane extends StatelessWidget {
                             Text('持仓交易均价', style: p.label(size: 11)),
                             const SizedBox(height: 2),
                             Text(
-                              Formats.smartNum(t.unitCost!),
+                              hidden
+                                  ? Formats.masked()
+                                  : Formats.smartNum(t.unitCost!),
                               style: p.mono(
                                 size: 15,
                                 weight: FontWeight.w600,

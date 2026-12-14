@@ -280,9 +280,17 @@ class PortfolioCalculator {
         missingCurrencies.add(t.currency.toUpperCase());
         continue;
       }
-      total += principal == null
-          ? legacyProfit * rate
-          : t.amount * rate - principal * costRateOf(holdingById[holdingId]!, cnyRates);
+      if (principal == null) {
+        total += legacyProfit * rate;
+      } else {
+        final holding = holdingById[holdingId]!;
+        final costRate = costRateOfOrNull(holding, cnyRates);
+        if (costRate == null) {
+          missingCurrencies.add(holding.currency.toUpperCase());
+          continue;
+        }
+        total += t.amount * rate - principal * costRate;
+      }
     }
     return total;
   }

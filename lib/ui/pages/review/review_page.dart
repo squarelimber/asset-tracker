@@ -44,6 +44,14 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
   late int _tab = widget.initialTab.clamp(0, 2);
 
   @override
+  void didUpdateWidget(covariant ReviewPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      _tab = widget.initialTab.clamp(0, 2);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final pad = Responsive.isPhone(context) ? T.s3 : T.s5;
@@ -845,8 +853,10 @@ class _HealthTab extends ConsumerWidget {
         if (type == AssetType.liability || type.isAmountBased) continue;
         var val = 0.0;
         for (final h in list) {
-          final p = h.latestPrice > 0 ? h.latestPrice : effectiveCostOf(h);
-          val += h.quantity * p * valueRateOf(h, rates);
+          if (h.archived || h.quantity <= 0) continue;
+          final rate = valueRateOfOrNull(h, rates);
+          if (rate == null) continue;
+          val += nativeHoldingValueOf(h) * rate;
         }
         final pct = val / totalAssets;
         if (pct > topPct) {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/formats.dart';
@@ -71,7 +72,7 @@ class _ProductEarningsCalendarPageState
 
   @override
   Widget build(BuildContext context) {
-    final queryYear = _period == _RankPeriod.all ? DateTime.now().year : _year;
+    final queryYear = _period == _RankPeriod.all ? 0 : _year;
     final reportAsync = ref.watch(productEarningsReportProvider(queryYear));
     final holdings =
         ref.watch(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
@@ -218,10 +219,18 @@ class _LeaderboardBody extends StatelessWidget {
           );
         case _RankPeriod.all:
           if (p.daily.isEmpty) continue;
+          final badYearMonths = <String>{
+            for (final issue in report.issues)
+              if (issue.date.length >= 7) issue.date.substring(0, 7),
+          };
           final dailyProfits = <double>[];
           double? base;
           for (var i = 0; i < p.daily.length; i++) {
             final cur = p.daily[i];
+            if (cur.date.length >= 7 &&
+                badYearMonths.contains(cur.date.substring(0, 7))) {
+              continue;
+            }
             final prev = i > 0 ? p.daily[i - 1] : null;
             if (cur.value == 0 &&
                 cur.cost == 0 &&
@@ -289,6 +298,13 @@ class _LeaderboardBody extends StatelessWidget {
         .firstOrNull;
     if (matched != null) {
       final key = instrumentKeyForHolding(matched);
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.push(
+          Uri(path: '/instrument', queryParameters: {'key': key}).toString(),
+        );
+        return;
+      }
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => InstrumentDetailPage(instrumentKey: key),
@@ -304,7 +320,13 @@ class _LeaderboardBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final affectedMonths = _affectedMonths(report.issues, year);
+    final affectedMonths = period == _RankPeriod.all
+        ? ({
+            for (final issue in report.issues)
+              if (issue.date.length >= 7)
+                int.tryParse(issue.date.substring(5, 7)) ?? 0,
+          }..remove(0))
+        : _affectedMonths(report.issues, year);
     final rows = _computeRows(affectedMonths);
     final totalProfit = rows.fold(0.0, (s, r) => s + r.profit);
     final gainCount = rows.where((r) => r.profit > 0.005).length;

@@ -209,6 +209,77 @@ class SyncService {
     return failure('同步冲突：服务器被并发更新，请重试');
   }
 
+  /// Replaces local synced tables with the authoritative server snapshot
+  /// (e.g. immediately after rolling back the cloud revision, so stale local
+  /// LWW timestamps do not overwrite the restored revision on the next sync).
+  Future<SyncResult> forcePullFromRemote({
+    ({String url, String? token})? target,
+  }) async {
+    final config =
+        target ??
+        await _dao.transaction<({String url, String? token})>(
+          () async => (
+            url: await _dao.getSetting(SyncSettingsKeys.serverUrl) ?? '',
+            token: await _dao.getSetting(SyncSettingsKeys.token),
+          ),
+        );
+    final url = config.url.trim();
+    if (url.isEmpty) {
+      return SyncResult.fail('未配置同步服务器地址');
+    }
+    final api = _apiFactory(url, config.token);
+    try {
+      final remote = await api.fetch();
+      final remoteTombstones = _parseTombstones(remote.tombstones);
+      var imported = 0;
+      await _dao.transaction(() async {
+        final local = await _exportLocal();
+        for (final table in SyncTables.all.reversed) {
+          for (final row
+              in (local[table] as List<Map<String, dynamic>>? ?? const [])) {
+            await _deleteLocalRow(
+              table,
+              syncRowKey(table, row),
+              writeTombstone: false,
+            );
+          }
+        }
+        for (final table in SyncTables.all) {
+          final rows =
+              (remote.snapshot[table] as List?)
+                  ?.whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList() ??
+              const <Map<String, dynamic>>[];
+          for (final row in rows) {
+            await _upsertLocalRow(table, row, force: true);
+            imported++;
+          }
+        }
+        await _replaceTombstones(remoteTombstones);
+        await _dao.setSetting(SyncSettingsKeys.lastRev, '${remote.rev}');
+        await _dao.setSetting(
+          SyncSettingsKeys.lastSyncAt,
+          DateTime.now().toIso8601String(),
+        );
+        await _dao.setSetting(SyncSettingsKeys.lastServerUrl, url);
+      });
+      return SyncResult(
+        ok: true,
+        rev: remote.rev,
+        conflicts: 0,
+        changed: imported,
+        dataChanged: true,
+        localMerged: true,
+        uploaded: false,
+      );
+    } catch (e) {
+      return SyncResult.fail(_failureMessage(e));
+    } finally {
+      api.close();
+    }
+  }
+
   Future<int> _reconcileConcurrentFlows(
     Map<String, dynamic> local,
     Map<String, dynamic> remote,
@@ -528,7 +599,11 @@ class SyncService {
     }
   }
 
-  Future<void> _upsertLocalRow(String table, Map<String, dynamic> row) async {
+  Future<void> _upsertLocalRow(
+    String table,
+    Map<String, dynamic> row, {
+    bool force = false,
+  }) async {
     final updatedAt = parseIso(row['updatedAt']) ?? DateTime.now();
     switch (table) {
       case SyncTables.accounts:
@@ -538,7 +613,7 @@ class SyncService {
         if (account != null) {
           // Mid-sync guard: a local row edited while the sync was in flight
           // (newer updatedAt) must not be rolled back by stale merged state.
-          if (account.updatedAt.isAfter(updatedAt)) return;
+          if (!force && account.updatedAt.isAfter(updatedAt)) return;
           await _dao.updateAccount(_rowToAccount(row), now: updatedAt);
         } else {
           await _dao.createAccount(
@@ -566,7 +641,7 @@ class SyncService {
         if (id == null) return;
         final holding = await _dao.getHolding(id);
         if (holding != null) {
-          if (holding.updatedAt.isAfter(updatedAt)) return;
+          if (!force && holding.updatedAt.isAfter(updatedAt)) return;
           await _dao.updateHolding(_rowToHolding(row), now: updatedAt);
         } else {
           await _dao.createHolding(
@@ -625,7 +700,7 @@ class SyncService {
         final txn = await _dao.getTransaction(id);
         if (txn == null) {
           await _dao.createTransaction(incoming.toCompanion(false));
-        } else if (!txn.updatedAt.isAfter(updatedAt)) {
+        } else if (force || !txn.updatedAt.isAfter(updatedAt)) {
           await _dao.updateTransaction(incoming, now: updatedAt);
         }
       case SyncTables.snapshots:
@@ -650,7 +725,7 @@ class SyncService {
         if (id == null) return;
         final rule = await _dao.getAlertRule(id);
         if (rule != null) {
-          if (rule.updatedAt.isAfter(updatedAt)) return;
+          if (!force && rule.updatedAt.isAfter(updatedAt)) return;
           await _dao.updateAlertRule(_rowToRule(row), now: updatedAt);
         } else {
           await _dao.createAlertRule(

@@ -196,6 +196,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
     final txnList = transactions.valueOrNull ?? const <TransactionRow>[];
     final markers = buildKlineTradeMarkers(txnList, holding.id);
     final unitCost = holdingTradeCostPrice(holding, txnList);
+    final displayCurrency = isFxLinked(holding) ? 'CNY' : holding.currency;
     final value = holding.quantity * holding.latestPrice;
     final profit = value - holding.quantity * unitCost;
     return Column(
@@ -211,12 +212,12 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
           runSpacing: T.s1,
           children: [
             Text(
-              '持有市值 ${hide ? '****' : Formats.money(value, holding.currency)}',
+              '持有市值 ${hide ? '****' : Formats.money(value, displayCurrency)}',
               style: context.palette.mono(size: 12),
             ),
             if (!isHoldingClosed(holding))
               Text(
-                '持仓收益 ${hide ? '****' : Formats.money(profit, holding.currency)}',
+                '持仓收益 ${hide ? '****' : Formats.money(profit, displayCurrency)}',
                 style: context.palette.mono(
                   size: 12,
                   color: hide ? context.palette.text1 : context.palette.changeColor(profit),

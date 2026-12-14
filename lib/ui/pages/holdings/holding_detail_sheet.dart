@@ -49,6 +49,7 @@ class HoldingDetailSheet extends ConsumerWidget {
         type != AssetType.liability &&
         hasTransferredCostGap(holding, unitCost);
     final marketValue = nativeHoldingValueOf(holding);
+    final displayCurrency = isFxLinked(holding) ? 'CNY' : holding.currency;
     final cost = isClosed && type.isAmountBased
         ? 0.0 // Fully redeemed: the principal came back, no residual cost.
         : type.isAmountBased
@@ -169,14 +170,14 @@ class HoldingDetailSheet extends ConsumerWidget {
                 )
               else if (isClosed && type.isAmountBased) ...[
                 // Fully redeemed (e.g. a deposit paid out): show it as settled.
-                InfoRow(label: '当前金额', value: Formats.money(0, holding.currency)),
+                InfoRow(label: '当前金额', value: Formats.money(0, displayCurrency)),
                 InfoRow(label: '状态', value: '已结清', valueColor: context.palette.text3),
               ] else if (isClosed) ...[
                 // Sold-out share-based position: realized P&L instead of
                 // live quotes.
                 InfoRow(
                   label: '已实现收益',
-                  value: '${realized >= 0 ? '+' : ''}${Formats.money(realized, holding.currency)}'
+                  value: '${realized >= 0 ? '+' : ''}${Formats.money(realized, displayCurrency)}'
                       '${realizedPct == null ? '' : ' (${Formats.pct(realizedPct)})'}',
                   valueColor: context.palette.changeColor(realized),
                 ),
@@ -190,11 +191,11 @@ class HoldingDetailSheet extends ConsumerWidget {
                 if (lastSell != null)
                   InfoRow(label: '清仓日期', value: Formats.date(lastSell)),
               ] else if (type.isAmountBased) ...[
-                InfoRow(label: '当前金额', value: Formats.money(marketValue, holding.currency)),
-                InfoRow(label: '累计投入', value: Formats.money(cost, holding.currency)),
+                InfoRow(label: '当前金额', value: Formats.money(marketValue, displayCurrency)),
+                InfoRow(label: '累计投入', value: Formats.money(cost, displayCurrency)),
                 InfoRow(
                   label: '收益',
-                  value: '${profit >= 0 ? '+' : ''}${Formats.money(profit, holding.currency)}'
+                  value: '${profit >= 0 ? '+' : ''}${Formats.money(profit, displayCurrency)}'
                       ' (${Formats.pct(profitPct)})',
                   valueColor: context.palette.changeColor(profit),
                 ),
@@ -235,7 +236,7 @@ class HoldingDetailSheet extends ConsumerWidget {
               if (todayProfit != null)
                 InfoRow(
                   label: '最新收益',
-                  value: '${todayProfit >= 0 ? '+' : ''}${Formats.money(todayProfit, holding.currency)}',
+                  value: '${todayProfit >= 0 ? '+' : ''}${Formats.money(todayProfit, displayCurrency)}',
                   valueColor: context.palette.changeColor(todayProfit),
                 ),
               if (annualized != null && type != AssetType.liability)

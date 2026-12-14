@@ -254,12 +254,30 @@ class MarketProxyService {
           } finally {
             stmt.dispose();
           }
-          final prevFrom =
-              covRows.isEmpty ? from : covRows.first['covered_from'] as String;
-          final prevTo =
-              covRows.isEmpty ? to : covRows.first['covered_to'] as String;
-          final mergedFrom = from.compareTo(prevFrom) < 0 ? from : prevFrom;
-          final mergedTo = to.compareTo(prevTo) > 0 ? to : prevTo;
+          String mergedFrom = from;
+          String mergedTo = to;
+          if (covRows.isNotEmpty) {
+            final prevFrom = covRows.first['covered_from'] as String;
+            final prevTo = covRows.first['covered_to'] as String;
+            final prevFromDate = DateTime.tryParse(prevFrom);
+            final prevToDate = DateTime.tryParse(prevTo);
+            final fromDate = DateTime.tryParse(from);
+            final toDate = DateTime.tryParse(to);
+            // Only merge coverage windows when they overlap or touch (<=1 day
+            // gap). Merging disjoint windows would falsely claim the unfetched
+            // middle gap is cached and serve incomplete history.
+            final contiguous =
+                prevFromDate != null &&
+                prevToDate != null &&
+                fromDate != null &&
+                toDate != null &&
+                !fromDate.isAfter(prevToDate.add(const Duration(days: 1))) &&
+                !toDate.isBefore(prevFromDate.subtract(const Duration(days: 1)));
+            if (contiguous) {
+              mergedFrom = from.compareTo(prevFrom) < 0 ? from : prevFrom;
+              mergedTo = to.compareTo(prevTo) > 0 ? to : prevTo;
+            }
+          }
           _db.execute(
             '''
             INSERT OR REPLACE INTO market_history_coverage

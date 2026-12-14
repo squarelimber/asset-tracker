@@ -21,9 +21,15 @@ import 'market_data_source.dart';
 class TencentQuoteSource extends MarketDataSource {
   TencentQuoteSource({http.Client? client, MarketSource source = MarketSource.sina})
       : _client = client ?? http.Client(),
+        _ownsClient = client == null,
         super(source);
 
   final http.Client _client;
+  final bool _ownsClient;
+
+  void close() {
+    if (_ownsClient) _client.close();
+  }
 
   static const _base = 'https://qt.gtimg.cn/q=';
 
