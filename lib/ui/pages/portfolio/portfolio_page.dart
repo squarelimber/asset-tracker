@@ -809,6 +809,18 @@ class _PortfolioTodoCard extends ConsumerWidget {
       if (daysUntil < 0 || daysUntil > window) continue;
       final isRepay = _isRepaymentLabel(label);
       if (isRepay) coveredDays.add(day);
+      final activeLiabilities = holdings
+          .where(
+            (h) =>
+                !h.archived &&
+                h.quantity > 0 &&
+                AssetType.fromStorage(h.assetType) == AssetType.liability,
+          )
+          .toList();
+      final matchedLiability = activeLiabilities
+          .where((h) => label.contains(h.name) || h.name.contains(label))
+          .firstOrNull ??
+          (activeLiabilities.length == 1 ? activeLiabilities.first : null);
       upcoming.add((
         daysUntil: daysUntil,
         text: daysUntil == 0
@@ -817,7 +829,25 @@ class _PortfolioTodoCard extends ConsumerWidget {
         cta: isRepay ? '去还款' : '去查看',
         warn: daysUntil <= 2,
         onTap: isRepay
-            ? () => showQuickRecordSheet(context, ref)
+            ? () {
+                if (matchedLiability != null) {
+                  showAccountTransactionDialog(
+                    context,
+                    ref,
+                    matchedLiability.accountId,
+                    initialTargetId: matchedLiability.id,
+                  );
+                } else if (holdings.isNotEmpty) {
+                  showAccountTransactionDialog(
+                    context,
+                    ref,
+                    holdings.first.accountId,
+                    allowAnySource: true,
+                  );
+                } else {
+                  showQuickRecordSheet(context, ref);
+                }
+              }
             : () => context.push('/alerts'),
       ));
     }
@@ -845,7 +875,12 @@ class _PortfolioTodoCard extends ConsumerWidget {
             : '「${h.name}」还有 $daysUntil 天还款（${due.month}月${due.day}日 · $amtText）',
         cta: '去还款',
         warn: daysUntil <= 2,
-        onTap: () => showAccountTransactionDialog(context, ref, h.accountId),
+        onTap: () => showAccountTransactionDialog(
+          context,
+          ref,
+          h.accountId,
+          initialTargetId: h.id,
+        ),
       ));
     }
 

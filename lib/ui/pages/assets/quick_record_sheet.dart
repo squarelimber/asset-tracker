@@ -82,32 +82,12 @@ class _QuickRecordSheet extends StatelessWidget {
       );
       return;
     }
-    if (accounts.length == 1) {
-      await showAccountTransactionDialog(parentContext, ref, accounts.first.id);
-      return;
-    }
-    final picked = await showModalBottomSheet<AccountRow>(
-      context: parentContext,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s4),
-        children: [
-          Text('选择发起转账/还款的账户', style: Theme.of(ctx).textTheme.titleMedium),
-          const SizedBox(height: T.s2),
-          for (final a in accounts)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(a.name),
-              onTap: () => Navigator.of(ctx).pop(a),
-            ),
-        ],
-      ),
+    await showAccountTransactionDialog(
+      parentContext,
+      ref,
+      accounts.first.id,
+      allowAnySource: true,
     );
-    if (picked != null && parentContext.mounted) {
-      await showAccountTransactionDialog(parentContext, ref, picked.id);
-    }
   }
 
   @override

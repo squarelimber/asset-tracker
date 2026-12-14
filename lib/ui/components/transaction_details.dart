@@ -67,10 +67,10 @@ class _TransactionDetails extends ConsumerWidget {
     }
 
     final type = TransactionType.fromStorage(transaction.type);
-    final repayment = repaymentOf(
+    final transfer = describeTransfer(
       transaction,
-      findHolding(transaction.cashSourceId),
-      findHolding(transaction.cashTargetId),
+      source: findHolding(transaction.cashSourceId),
+      target: findHolding(transaction.cashTargetId),
     );
     final product = findHolding(transaction.holdingId);
     final isAmountBased =
@@ -94,8 +94,10 @@ class _TransactionDetails extends ConsumerWidget {
       _ => (null, null),
     };
     final note = transaction.note?.trim();
+    final srcField = transfer?.sourceFieldLabel ?? '来源';
+    final tgtField = transfer?.targetFieldLabel ?? '去向';
     final rows = <(String, String)>[
-      ('交易类型', repayment?.label ?? type.label),
+      ('交易类型', transfer?.label ?? type.label),
       (
         '交易时间',
         DateFormat('yyyy-MM-dd HH:mm').format(transaction.occurredAt.toLocal()),
@@ -105,12 +107,11 @@ class _TransactionDetails extends ConsumerWidget {
       if (counterpartyLabel != null)
         if (counterparty(counterpartyId) case final name?)
           (counterpartyLabel, name),
-      if (type == TransactionType.transferIn ||
-          type == TransactionType.transferOut) ...[
+      if (transfer != null) ...[
         if (counterparty(transaction.cashSourceId) case final name?)
-          (repayment == null ? '来源' : '资金来源', name),
+          (srcField, name),
         if (counterparty(transaction.cashTargetId) case final name?)
-          (repayment == null ? '去向' : '还款账户', name),
+          (tgtField, name),
       ],
       if (!isAmountBased) ...[
         if (transaction.price case final price?)
@@ -138,10 +139,9 @@ class _TransactionDetails extends ConsumerWidget {
       if (product != null) '产品': product.id,
       if (counterpartyLabel != null && counterpartyId != null)
         counterpartyLabel: counterpartyId,
-      if (type == TransactionType.transferIn ||
-          type == TransactionType.transferOut) ...{
-        (repayment == null ? '来源' : '资金来源'): ?transaction.cashSourceId,
-        (repayment == null ? '去向' : '还款账户'): ?transaction.cashTargetId,
+      if (transfer != null) ...{
+        srcField: ?transaction.cashSourceId,
+        tgtField: ?transaction.cashTargetId,
       },
     };
     return SafeArea(

@@ -281,19 +281,21 @@ class HoldingDetailSheet extends ConsumerWidget {
     Map<int, HoldingRow> holdingsById,
     double unitCost,
   ) {
-    final repayment = repaymentOf(
+    final transfer = describeTransfer(
       transaction,
-      holdingsById[transaction.cashSourceId],
-      holdingsById[transaction.cashTargetId],
+      source: holdingsById[transaction.cashSourceId],
+      target: holdingsById[transaction.cashTargetId],
+      viewerHoldingIds: {holding.id},
     );
     return TransactionTile(
       txn: transaction,
       // Amount-based holdings store invested principal, not unit cost.
       costPrice: type.isAmountBased ? null : unitCost,
-      repaymentLabel: repayment?.label,
-      counterpartyText: repayment == null
-          ? null
-          : '资金来源：${repayment.source.name} · 还款账户：${repayment.target.name}',
+      repaymentLabel: transfer?.isRepayment == true ? transfer!.label : null,
+      overrideLabel: transfer?.label,
+      transferDirection: transfer?.direction,
+      neutralTransfer: transfer?.isNeutral ?? false,
+      counterpartyText: transfer?.counterpartySummary,
     );
   }
 }

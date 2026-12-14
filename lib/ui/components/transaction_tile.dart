@@ -25,6 +25,9 @@ class TransactionTile extends ConsumerWidget {
     this.accountName,
     this.counterpartyText,
     this.repaymentLabel,
+    this.overrideLabel,
+    this.transferDirection,
+    this.neutralTransfer = false,
     this.onEditDate,
   });
 
@@ -34,6 +37,11 @@ class TransactionTile extends ConsumerWidget {
   final String? accountName;
   final String? counterpartyText;
   final String? repaymentLabel;
+  final String? overrideLabel;
+
+  /// Optional viewer-relative direction for transfers: `-1` out, `0` neutral, `+1` in.
+  final int? transferDirection;
+  final bool neutralTransfer;
   final Future<void> Function()? onEditDate;
 
   @override
@@ -42,18 +50,34 @@ class TransactionTile extends ConsumerWidget {
     final hide = ref.watch(hideAmountsProvider);
     final isCalibration = type == TransactionType.calibration;
     final calibrationDelta = isCalibration ? (txn.quantity ?? txn.amount) : 0.0;
-    final isIn = isCalibration
+    final isNeutral =
+        repaymentLabel != null ||
+        neutralTransfer ||
+        transferDirection == 0 ||
+        type == TransactionType.split ||
+        (isCalibration && calibrationDelta == 0);
+    final isIn = transferDirection != null
+        ? transferDirection! > 0
+        : isCalibration
         ? calibrationDelta >= 0
         : (type == TransactionType.buy ||
               type == TransactionType.transferIn ||
               type == TransactionType.income ||
               type == TransactionType.dividend);
     final isSplit = type == TransactionType.split;
-    final color = repaymentLabel != null || isSplit
-        ? context.palette.text3
-        : (isCalibration && calibrationDelta == 0)
+    final color = isNeutral
         ? context.palette.text3
         : context.palette.changeColor(isIn ? 1 : -1);
+    final displayLabel = repaymentLabel ?? overrideLabel ?? type.label;
+    final displayIcon = repaymentLabel != null
+        ? Icons.payments_outlined
+        : transferDirection != null
+        ? (transferDirection == 0
+              ? Icons.swap_horiz
+              : (transferDirection! > 0
+                    ? Icons.south_west
+                    : Icons.north_east))
+        : type.icon;
     final realized =
         type == TransactionType.sell &&
             !txn.internalMove &&
@@ -84,7 +108,7 @@ class TransactionTile extends ConsumerWidget {
       child: Row(
         children: [
           Icon(
-            repaymentLabel != null ? Icons.payments_outlined : type.icon,
+            displayIcon,
             size: 17,
             color: color,
           ),
@@ -94,7 +118,7 @@ class TransactionTile extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  repaymentLabel ?? type.label,
+                  displayLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.palette.mono(
@@ -122,7 +146,7 @@ class TransactionTile extends ConsumerWidget {
                 ? '****'
                 : isSplit
                 ? '×${Formats.smartNum(txn.amount)}'
-                : '${repaymentLabel != null ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
+                : '${isNeutral ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
             textAlign: TextAlign.end,
             style: context.palette.mono(
               size: 12.5,

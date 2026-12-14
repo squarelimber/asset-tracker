@@ -124,6 +124,11 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
         return false;
       }
       if (kw.isNotEmpty) {
+        final transfer = describeTransfer(
+          t,
+          source: holdingsById[t.cashSourceId],
+          target: holdingsById[t.cashTargetId],
+        );
         final terms = [
           for (final holding in related) ...[
             holding.name,
@@ -131,7 +136,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
           ],
           for (final id in accountIds) accountName[id] ?? '',
           t.note ?? '',
-          repayment?.label ?? type.label,
+          transfer?.label ?? type.label,
         ].join(' ').toLowerCase();
         if (!terms.contains(kw)) return false;
       }
@@ -568,10 +573,10 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     Map<int, HoldingRow> holdingsById,
     Map<int, String> accountNames,
   ) {
-    final repayment = repaymentOf(
+    final transfer = describeTransfer(
       t,
-      holdingsById[t.cashSourceId],
-      holdingsById[t.cashTargetId],
+      source: holdingsById[t.cashSourceId],
+      target: holdingsById[t.cashTargetId],
     );
     final tradeCosts = ref.watch(holdingTradeCostPricesProvider);
     return Padding(
@@ -581,10 +586,13 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
         costPrice: _tileCostPrice(t, holdingsById, tradeCosts),
         holdingName: holdingsById[t.holdingId]?.name,
         accountName: accountNames[t.accountId],
-        repaymentLabel: repayment?.label,
-        counterpartyText: repayment == null
+        repaymentLabel: transfer?.isRepayment == true ? transfer!.label : null,
+        overrideLabel: transfer?.label,
+        transferDirection: transfer?.direction,
+        neutralTransfer: transfer?.isNeutral ?? false,
+        counterpartyText: transfer == null
             ? _counterpartyText(t, holdingsById)
-            : '资金来源：${repayment.source.name} · 还款账户：${repayment.target.name}',
+            : transfer.counterpartySummary,
         onEditDate: () => _editDate(t),
       ),
     );

@@ -248,7 +248,12 @@ Future<void> showHoldingTransactionDialog(
                             ),
                             segments: [
                               for (final t in available)
-                                ButtonSegment(value: t, label: Text(t.label)),
+                                ButtonSegment(
+                                  value: t,
+                                  label: Text(
+                                    _holdingTxnSegmentLabel(t, isLiability),
+                                  ),
+                                ),
                             ],
                             selected: {value},
                             onSelectionChanged: (s) => setState(() {
@@ -374,6 +379,42 @@ Future<void> showHoldingTransactionDialog(
                             ),
                           ],
                         ] else ...[
+                          if (isLiability &&
+                              currentType == TransactionType.transferIn &&
+                              holding.quantity > 0) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '还款金额（当前待还 ${hidden ? '****' : Formats.money(holding.quantity, holding.currency)}）',
+                                    style: palette.label(
+                                      size: 11,
+                                      color: palette.text3,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    amountCtrl.text = holding.quantity
+                                        .toStringAsFixed(2)
+                                        .replaceFirst(RegExp(r'\.?0+$'), '');
+                                  },
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    '全额还清',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                          ],
                           ValueListenableBuilder<TransactionType>(
                             valueListenable: txnType,
                             builder: (context, t, _) => TerminalTextField(
@@ -382,8 +423,10 @@ Future<void> showHoldingTransactionDialog(
                                 TransactionType.dividend => '分红金额',
                                 TransactionType.income => '收入金额',
                                 TransactionType.expense => '支出金额',
-                                TransactionType.transferIn => '转入金额',
-                                TransactionType.transferOut => '转出金额',
+                                TransactionType.transferIn =>
+                                  isLiability ? '还款金额' : '转入金额',
+                                TransactionType.transferOut =>
+                                  isLiability ? '借款金额' : '转出金额',
                                 TransactionType.consume => '消费金额',
                                 TransactionType.split => '折算比例',
                                 _ => '金额',
@@ -442,7 +485,11 @@ Future<void> showHoldingTransactionDialog(
                                     color: palette.text1,
                                   ),
                                   decoration: terminalDecoration(
-                                    counterpartyLabel(t, isShare),
+                                    counterpartyLabel(
+                                      t,
+                                      isShare,
+                                      isLiability: isLiability,
+                                    ),
                                   ),
                                   items: [
                                     if (canUseExternal)
@@ -497,6 +544,38 @@ Future<void> showHoldingTransactionDialog(
                                           size: 11.5,
                                           color: palette.text2,
                                         ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              if (!isShare &&
+                                  (t == TransactionType.transferIn ||
+                                      t == TransactionType.transferOut))
+                                ListenableBuilder(
+                                  listenable: Listenable.merge([
+                                    cashId,
+                                    amountCtrl,
+                                  ]),
+                                  builder: (context, _) {
+                                    final peer = dropdownHoldings
+                                        .where((h) => h.id == cashId.value)
+                                        .firstOrNull;
+                                    if (peer == null) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    final src = t == TransactionType.transferIn
+                                        ? peer
+                                        : holding;
+                                    final tgt = t == TransactionType.transferIn
+                                        ? holding
+                                        : peer;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: _TransferEffectBanner(
+                                        source: src,
+                                        target: tgt,
+                                        amountText: amountCtrl.text,
+                                        hidden: hidden,
                                       ),
                                     );
                                   },
@@ -768,13 +847,33 @@ String sellProfitText(
   return '${profit >= 0 ? '+' : ''}${Formats.money(profit, holding.currency)}';
 }
 
+String _holdingTxnSegmentLabel(TransactionType t, bool isLiability) {
+  if (!isLiability) return t.label;
+  return switch (t) {
+    TransactionType.transferIn => '还款',
+    TransactionType.transferOut => '借款',
+    _ => t.label,
+  };
+}
+
 /// Label of the counterparty dropdown for the current transaction type.
-String counterpartyLabel(TransactionType t, bool isShare) {
+String counterpartyLabel(
+  TransactionType t,
+  bool isShare, {
+  bool isLiability = false,
+}) {
   if (isShare) {
     return switch (t) {
       TransactionType.buy => '扣款来源',
       TransactionType.sell => '回款去向',
       _ => '入账现金持仓',
+    };
+  }
+  if (isLiability) {
+    return switch (t) {
+      TransactionType.transferIn => '还款资金来源',
+      TransactionType.transferOut => '借款入账去向',
+      _ => '对方持仓',
     };
   }
   return switch (t) {
@@ -785,9 +884,12 @@ String counterpartyLabel(TransactionType t, bool isShare) {
 }
 
 /// Dropdown label for a funding source: cash shows its balance,
-/// share-based holdings show their current market value.
+/// liability shows debt to repay, share-based holdings show current market value.
 String _sourceItemLabel(HoldingRow h, bool hidden) {
   final t = AssetType.fromStorage(h.assetType);
+  if (t == AssetType.liability) {
+    return '${h.name} (${t.label}) · 待还 ${hidden ? '****' : Formats.amount(h.quantity)}';
+  }
   // Same fallback chain as the save-time deduction check
   // (transaction_service: latestPrice -> costPrice -> 1.0), so a share-based
   // holding with both prices at 0 cannot show "可用 0" while the save still
@@ -839,11 +941,19 @@ void syncAmount(
 
 /// Dialog for recording account-level flows
 /// (transfer/repayment, income, expense).
+///
+/// When [initialTargetId] points to a liability (e.g. tapping「去还款」on a
+/// credit card) or when [accountId] only holds liabilities, the dialog
+/// automatically enters repayment orientation: pre-filling the liability as
+/// the target (`资金去向`) and unlocking all accounts' cash holdings as the
+/// funding source (`资金来源`).
 Future<void> showAccountTransactionDialog(
   BuildContext context,
   WidgetRef ref,
-  int accountId,
-) async {
+  int accountId, {
+  int? initialTargetId,
+  bool allowAnySource = false,
+}) async {
   final List<HoldingRow> holdings;
   final List<AccountRow> accounts;
   try {
@@ -864,26 +974,83 @@ Future<void> showAccountTransactionDialog(
         return !h.archived && (t.isAmountBased || t == AssetType.liability);
       })
       .toList();
+  final allCashHoldings = moneyHoldings
+      .where((h) => AssetType.fromStorage(h.assetType).isAmountBased)
+      .toList();
   final accountHoldings =
       moneyHoldings.where((h) => h.accountId == accountId).toList();
   final cashAccountHoldings = accountHoldings
       .where((h) => AssetType.fromStorage(h.assetType).isAmountBased)
       .toList();
   final accountNames = {for (final account in accounts) account.id: account.name};
-  if (accountHoldings.isEmpty) {
+
+  final initialTarget = initialTargetId == null
+      ? null
+      : moneyHoldings.where((h) => h.id == initialTargetId).firstOrNull;
+  final liabilityOnlyAccount =
+      initialTarget == null &&
+      !allowAnySource &&
+      cashAccountHoldings.isEmpty &&
+      accountHoldings.isNotEmpty;
+  final isRepaymentPrefill =
+      (initialTarget != null &&
+          AssetType.fromStorage(initialTarget.assetType) ==
+              AssetType.liability) ||
+      liabilityOnlyAccount;
+
+  final transferSourceHoldings = isRepaymentPrefill
+      ? (allCashHoldings.isNotEmpty ? allCashHoldings : moneyHoldings)
+      : allowAnySource
+      ? moneyHoldings
+      : accountHoldings;
+  final incomeExpenseHoldings = (isRepaymentPrefill || allowAnySource)
+      ? allCashHoldings
+      : cashAccountHoldings;
+
+  if (transferSourceHoldings.isEmpty && incomeExpenseHoldings.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('请先为当前账户添加现金、存款或负债持仓')),
+      const SnackBar(content: Text('请先添加现金、存款或负债持仓')),
     );
     return;
   }
 
   final hidden = ref.read(hideAmountsProvider);
   final txnType = ValueNotifier<TransactionType>(TransactionType.transferOut);
-  final sourceId = ValueNotifier<int?>(accountHoldings.first.id);
-  final targetId = ValueNotifier<int?>(null);
+
+  int? defaultSourceId;
+  int? defaultTargetId;
+  if (isRepaymentPrefill) {
+    final repayTarget = initialTarget ?? accountHoldings.first;
+    defaultTargetId = repayTarget.id;
+    // Prefer the same-currency cash holding with the largest balance as default source.
+    final sameCurrencyCash =
+        allCashHoldings
+            .where(
+              (h) =>
+                  h.id != repayTarget.id &&
+                  h.currency.toUpperCase() ==
+                      repayTarget.currency.toUpperCase(),
+            )
+            .toList()
+          ..sort((a, b) => b.quantity.compareTo(a.quantity));
+    defaultSourceId = sameCurrencyCash.firstOrNull?.id;
+  } else if (allowAnySource) {
+    defaultSourceId =
+        allCashHoldings.firstOrNull?.id ?? transferSourceHoldings.firstOrNull?.id;
+    defaultTargetId = null;
+  } else {
+    defaultSourceId = accountHoldings.firstOrNull?.id;
+    defaultTargetId = null;
+  }
+
+  final sourceId = ValueNotifier<int?>(defaultSourceId);
+  final targetId = ValueNotifier<int?>(defaultTargetId);
   final amountCtrl = TextEditingController();
   final noteCtrl = TextEditingController();
   final occurredAt = ValueNotifier<DateTime>(DateTime.now());
+
+  HoldingRow? findHolding(int? id) =>
+      id == null ? null : moneyHoldings.where((h) => h.id == id).firstOrNull;
 
   var saving = false;
   String? saveError;
@@ -894,29 +1061,42 @@ Future<void> showAccountTransactionDialog(
       builder: (context, setState) {
         final palette = context.palette;
         final currentType = txnType.value;
-        final (headerIcon, headerColor, headerSubtitle) = switch (currentType) {
-          TransactionType.income => (
-            Icons.south_west_rounded,
-            palette.up,
-            '$accountLabel · 记录资金收入',
-          ),
-          TransactionType.expense => (
-            Icons.north_east_rounded,
-            palette.down,
-            '$accountLabel · 记录资金支出',
-          ),
-          _ => (
-            Icons.compare_arrows_rounded,
-            palette.accent,
-            '$accountLabel · 跨账户划转与信用卡还款',
-          ),
-        };
+        final currentTarget = findHolding(targetId.value);
+        final targetIsLiability =
+            currentTarget != null &&
+            AssetType.fromStorage(currentTarget.assetType) ==
+                AssetType.liability;
+        final (headerIcon, headerColor, headerTitle, headerSubtitle) =
+            switch (currentType) {
+              TransactionType.income => (
+                Icons.south_west_rounded,
+                palette.up,
+                '记流水',
+                '${allowAnySource ? '全部账户' : accountLabel} · 记录资金收入',
+              ),
+              TransactionType.expense => (
+                Icons.north_east_rounded,
+                palette.down,
+                '记流水',
+                '${allowAnySource ? '全部账户' : accountLabel} · 记录资金支出',
+              ),
+              _ => (
+                targetIsLiability
+                    ? Icons.payments_outlined
+                    : Icons.compare_arrows_rounded,
+                palette.accent,
+                isRepaymentPrefill && targetIsLiability ? '信用卡/负债还款' : '记流水',
+                isRepaymentPrefill && targetIsLiability
+                    ? '从现金账户扣款，归还「${currentTarget.name}」欠款'
+                    : '${(allowAnySource || isRepaymentPrefill) ? '跨账户' : accountLabel} · 转账、还款与借款',
+              ),
+            };
         return PopScope(
           canPop: !saving,
           child: ModernDialog(
             icon: headerIcon,
             iconColor: headerColor,
-            title: '记流水',
+            title: headerTitle,
             subtitle: headerSubtitle,
             closeDisabled: saving,
             body: AbsorbPointer(
@@ -963,17 +1143,18 @@ Future<void> showAccountTransactionDialog(
                               final next = s.first;
                               txnType.value = next;
                               if (next == TransactionType.transferOut) {
-                                if (!accountHoldings.any(
-                                  (h) => h.id == sourceId.value,
-                                )) {
-                                  sourceId.value = accountHoldings.firstOrNull?.id;
-                                }
-                              } else {
-                                if (!cashAccountHoldings.any(
+                                if (!transferSourceHoldings.any(
                                   (h) => h.id == sourceId.value,
                                 )) {
                                   sourceId.value =
-                                      cashAccountHoldings.firstOrNull?.id;
+                                      transferSourceHoldings.firstOrNull?.id;
+                                }
+                              } else {
+                                if (!incomeExpenseHoldings.any(
+                                  (h) => h.id == sourceId.value,
+                                )) {
+                                  sourceId.value =
+                                      incomeExpenseHoldings.firstOrNull?.id;
                                 }
                               }
                             }),
@@ -984,14 +1165,27 @@ Future<void> showAccountTransactionDialog(
                           valueListenable: txnType,
                           builder: (context, value, _) {
                             if (value == TransactionType.transferOut) {
+                              final canSwap =
+                                  sourceId.value != null &&
+                                  targetId.value != null &&
+                                  transferSourceHoldings.any(
+                                    (h) => h.id == targetId.value,
+                                  ) &&
+                                  moneyHoldings.any(
+                                    (h) => h.id == sourceId.value,
+                                  );
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   MoneyDropdown(
-                                    label: '资金来源（现金转出 / 负债还款）',
-                                    holdings: accountHoldings,
+                                    label: isRepaymentPrefill
+                                        ? '还款资金来源（扣款现金）'
+                                        : '资金来源（现金扣款 / 负债借款）',
+                                    holdings: transferSourceHoldings,
                                     accountNames: accountNames,
                                     value: sourceId,
+                                    hidden: hidden,
+                                    onChanged: () => setState(() {}),
                                   ),
                                   Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -1005,16 +1199,53 @@ Future<void> showAccountTransactionDialog(
                                             color: palette.borderSoft,
                                           ),
                                         ),
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
+                                        if (canSwap)
+                                          InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              T.rPill,
+                                            ),
+                                            onTap: () => setState(() {
+                                              final prevSrc = sourceId.value;
+                                              sourceId.value = targetId.value;
+                                              targetId.value = prevSrc;
+                                            }),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 2,
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.swap_vert_rounded,
+                                                    size: 14,
+                                                    color: palette.accent,
+                                                  ),
+                                                  const SizedBox(width: 2),
+                                                  Text(
+                                                    '互换方向',
+                                                    style: palette.label(
+                                                      size: 10.5,
+                                                      color: palette.accent,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
+                                            child: Icon(
+                                              Icons.arrow_downward_rounded,
+                                              size: 14,
+                                              color: palette.text3,
+                                            ),
                                           ),
-                                          child: Icon(
-                                            Icons.arrow_downward_rounded,
-                                            size: 14,
-                                            color: palette.text3,
-                                          ),
-                                        ),
                                         Expanded(
                                           child: Divider(
                                             height: 1,
@@ -1025,25 +1256,48 @@ Future<void> showAccountTransactionDialog(
                                     ),
                                   ),
                                   MoneyDropdown(
-                                    label: '资金去向（现金转入 / 负债还款）',
+                                    label: isRepaymentPrefill
+                                        ? '还款目标（负债账户）'
+                                        : '资金去向（现金入账 / 负债还款）',
                                     holdings: moneyHoldings,
                                     accountNames: accountNames,
                                     value: targetId,
+                                    hidden: hidden,
+                                    onChanged: () => setState(() {}),
                                   ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    '从现金转到负债 = 还款；从负债转到现金 = 借款',
-                                    style: palette.label(
-                                      size: 11,
-                                      color: palette.text3,
-                                    ),
+                                  const SizedBox(height: 8),
+                                  ListenableBuilder(
+                                    listenable: Listenable.merge([
+                                      sourceId,
+                                      targetId,
+                                      amountCtrl,
+                                    ]),
+                                    builder: (context, _) {
+                                      final src = findHolding(sourceId.value);
+                                      final tgt = findHolding(targetId.value);
+                                      if (src == null || tgt == null) {
+                                        return Text(
+                                          '还款方向：现金（来源）→ 负债（去向）；借款方向：负债（来源）→ 现金（去向）',
+                                          style: palette.label(
+                                            size: 11,
+                                            color: palette.text3,
+                                          ),
+                                        );
+                                      }
+                                      return _TransferEffectBanner(
+                                        source: src,
+                                        target: tgt,
+                                        amountText: amountCtrl.text,
+                                        hidden: hidden,
+                                      );
+                                    },
                                   ),
                                 ],
                               );
                             }
-                            if (cashAccountHoldings.isEmpty) {
+                            if (incomeExpenseHoldings.isEmpty) {
                               return Text(
-                                '当前账户暂无现金/存款类持仓，无法记录${value == TransactionType.income ? '收入' : '支出'}',
+                                '当前暂无现金/存款类持仓，无法记录${value == TransactionType.income ? '收入' : '支出'}',
                                 style: palette.label(
                                   size: 12,
                                   color: palette.warning,
@@ -1054,9 +1308,11 @@ Future<void> showAccountTransactionDialog(
                               label: value == TransactionType.income
                                   ? '收入入账持仓'
                                   : '支出扣款持仓',
-                              holdings: cashAccountHoldings,
+                              holdings: incomeExpenseHoldings,
                               accountNames: accountNames,
                               value: sourceId,
+                              hidden: hidden,
+                              onChanged: () => setState(() {}),
                             );
                           },
                         ),
@@ -1069,9 +1325,48 @@ Future<void> showAccountTransactionDialog(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (currentType == TransactionType.transferOut &&
+                            targetIsLiability &&
+                            currentTarget.quantity > 0) ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '待还 ${hidden ? '****' : Formats.money(currentTarget.quantity, currentTarget.currency)}',
+                                  style: palette.label(
+                                    size: 11,
+                                    color: palette.text3,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  amountCtrl.text = currentTarget.quantity
+                                      .toStringAsFixed(2)
+                                      .replaceFirst(RegExp(r'\.?0+$'), '');
+                                },
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                ),
+                                child: const Text(
+                                  '全额还清',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                        ],
                         TerminalTextField(
                           controller: amountCtrl,
-                          label: '金额',
+                          label: currentType == TransactionType.transferOut &&
+                                  targetIsLiability
+                              ? '还款金额'
+                              : '金额',
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
@@ -1127,6 +1422,13 @@ Future<void> showAccountTransactionDialog(
                         }
                         final txnTypeValue = txnType.value;
                         if (txnTypeValue == TransactionType.transferOut &&
+                            sourceId.value == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('请选择资金来源')),
+                          );
+                          return;
+                        }
+                        if (txnTypeValue == TransactionType.transferOut &&
                             targetId.value == null) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('请选择资金去向')),
@@ -1144,12 +1446,8 @@ Future<void> showAccountTransactionDialog(
                         // user gets a precise message before anything is written):
                         // same-currency only, and a cash source cannot be overdrawn.
                         if (txnTypeValue == TransactionType.transferOut) {
-                          HoldingRow? src;
-                          HoldingRow? tgt;
-                          for (final h in holdings) {
-                            if (h.id == sourceId.value) src = h;
-                            if (h.id == targetId.value) tgt = h;
-                          }
+                          final src = findHolding(sourceId.value);
+                          final tgt = findHolding(targetId.value);
                           if (src != null &&
                               tgt != null &&
                               src.currency != tgt.currency) {
@@ -1184,15 +1482,7 @@ Future<void> showAccountTransactionDialog(
                             }
                           }
                         }
-                        // Record the flow in the source holding's currency so foreign
-                        // income/expense rows no longer enter the stats as CNY amounts.
-                        HoldingRow? srcHolding;
-                        for (final h in holdings) {
-                          if (h.id == sourceId.value) {
-                            srcHolding = h;
-                            break;
-                          }
-                        }
+                        final srcHolding = findHolding(sourceId.value);
                         setState(() {
                           saving = true;
                           saveError = null;
@@ -1205,7 +1495,7 @@ Future<void> showAccountTransactionDialog(
                               ? service.recordHistorical
                               : service.record;
                           final result = await record(
-                            accountId: accountId,
+                            accountId: srcHolding?.accountId ?? accountId,
                             occurredAt: when,
                             type: txnTypeValue,
                             amount: amount,
@@ -1264,6 +1554,86 @@ Future<void> showAccountTransactionDialog(
   occurredAt.dispose();
 }
 
+class _TransferEffectBanner extends StatelessWidget {
+  const _TransferEffectBanner({
+    required this.source,
+    required this.target,
+    required this.amountText,
+    required this.hidden,
+  });
+
+  final HoldingRow source;
+  final HoldingRow target;
+  final String amountText;
+  final bool hidden;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final srcType = AssetType.fromStorage(source.assetType);
+    final tgtType = AssetType.fromStorage(target.assetType);
+    final srcDebt = srcType == AssetType.liability;
+    final tgtDebt = tgtType == AssetType.liability;
+    final parsed = double.tryParse(amountText.trim());
+    final amount = parsed != null && parsed.isFinite && parsed > 0
+        ? parsed
+        : null;
+    final amtStr = amount == null
+        ? ''
+        : (hidden ? ' ****' : ' ${Formats.money(amount, source.currency)}');
+
+    late final String summary;
+    late final bool warn;
+    String? extraWarning;
+    if (!srcDebt && tgtDebt) {
+      summary = '还款：从「${source.name}」扣款$amtStr →「${target.name}」欠款减少$amtStr';
+      warn = false;
+      if (amount != null && amount > target.quantity + 1e-6) {
+        extraWarning = '还款金额大于当前欠款，保存后负债将变为负值（溢缴款）';
+      }
+    } else if (srcDebt && !tgtDebt) {
+      summary = '借款：「${source.name}」欠款增加$amtStr →「${target.name}」余额增加$amtStr';
+      warn = true;
+      extraWarning = '注意：当前方向为负债借款（非还款），如需还款请互换方向';
+    } else if (!srcDebt && !tgtDebt) {
+      summary = '转账：「${source.name}」转出$amtStr →「${target.name}」转入$amtStr';
+      warn = false;
+    } else {
+      summary = '负债划转：「${source.name}」欠款增加$amtStr →「${target.name}」欠款减少$amtStr';
+      warn = true;
+    }
+
+    final tint = warn ? palette.warning : palette.accent;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(T.rInput),
+        border: Border.all(color: tint.withValues(alpha: 0.30)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            summary,
+            style: palette.label(
+              size: 11.5,
+              color: warn ? palette.warning : palette.text1,
+            ),
+          ),
+          if (extraWarning != null) ...[
+            const SizedBox(height: 3),
+            Text(
+              extraWarning,
+              style: palette.label(size: 10.5, color: palette.warning),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class MoneyDropdown extends StatelessWidget {
   const MoneyDropdown({
     super.key,
@@ -1271,35 +1641,56 @@ class MoneyDropdown extends StatelessWidget {
     required this.holdings,
     required this.value,
     required this.accountNames,
+    this.hidden = false,
+    this.onChanged,
   });
 
   final String label;
   final List<HoldingRow> holdings;
   final ValueNotifier<int?> value;
   final Map<int, String> accountNames;
+  final bool hidden;
+  final VoidCallback? onChanged;
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<int?>(
       valueListenable: value,
-      builder: (context, current, _) => DropdownButtonFormField<int>(
-        initialValue: current,
-        isExpanded: true,
-        style: TextStyle(fontSize: 13, color: context.palette.text1),
-        decoration: terminalDecoration(label).copyWith(hintText: '请选择'),
-        items: [
-          for (final h in holdings)
-            DropdownMenuItem(
-              value: h.id,
-              child: Text(
-                '${accountNames[h.accountId] ?? '账户 #${h.accountId}'} · '
-                '${h.name} (${AssetType.fromStorage(h.assetType).label})',
-                overflow: TextOverflow.ellipsis,
+      builder: (context, current, _) {
+        final validCurrent =
+            current != null && holdings.any((h) => h.id == current)
+            ? current
+            : null;
+        return DropdownButtonFormField<int>(
+          key: ValueKey('${label}_${validCurrent ?? 'none'}_${holdings.length}'),
+          initialValue: validCurrent,
+          isExpanded: true,
+          style: TextStyle(fontSize: 13, color: context.palette.text1),
+          decoration: terminalDecoration(label).copyWith(hintText: '请选择'),
+          items: [
+            for (final h in holdings)
+              DropdownMenuItem(
+                value: h.id,
+                child: Text(
+                  _moneyOptionLabel(h),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-        ],
-        onChanged: (v) => value.value = v,
-      ),
+          ],
+          onChanged: (v) {
+            value.value = v;
+            onChanged?.call();
+          },
+        );
+      },
     );
+  }
+
+  String _moneyOptionLabel(HoldingRow h) {
+    final acc = accountNames[h.accountId] ?? '账户 #${h.accountId}';
+    final type = AssetType.fromStorage(h.assetType);
+    final balTag = type == AssetType.liability ? '待还' : '可用';
+    final bal = hidden ? '****' : Formats.amount(h.quantity);
+    return '$acc · ${h.name} (${type.label} · $balTag $bal)';
   }
 }

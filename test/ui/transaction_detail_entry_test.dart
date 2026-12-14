@@ -246,7 +246,7 @@ void main() {
     await tester.tap(find.text('交易流水'));
     await tester.pumpAndSettle();
     expect(find.text('信用卡还款'), findsNWidgets(2));
-    expect(find.text('账户内转账'), findsOneWidget);
+    expect(find.text('借款'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 1));
   });

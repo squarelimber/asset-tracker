@@ -13,6 +13,8 @@ import '../../../domain/tracking_series.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
 import '../../components/tracking_charts.dart';
+import '../../components/transaction_details.dart';
+import '../../components/transaction_presentation.dart';
 import '../../tokens.dart';
 import '../holdings/holding_dialogs.dart';
 import '../holdings/holding_nav_trend.dart';
@@ -101,6 +103,10 @@ class InstrumentDetailPage extends ConsumerWidget {
           )
         : null;
 
+    final holdingsById = <int, HoldingRow>{
+      for (final list in groups.values)
+        for (final h in list) h.id: h,
+    };
     final holdingIds = items.map((h) => h.id).toSet();
     final relatedTxns = allTxns
         .where(
@@ -375,7 +381,12 @@ class InstrumentDetailPage extends ConsumerWidget {
                       i < (relatedTxns.length > 10 ? 10 : relatedTxns.length);
                       i++) ...[
                     if (i > 0) Divider(height: 1, color: palette.borderSoft),
-                    _CompactTxnRow(txn: relatedTxns[i], hidden: hidden),
+                    _CompactTxnRow(
+                      txn: relatedTxns[i],
+                      hidden: hidden,
+                      holdingsById: holdingsById,
+                      viewerHoldingIds: holdingIds,
+                    ),
                   ],
               ],
             ),
@@ -747,54 +758,100 @@ class _AccountPositionRow extends StatelessWidget {
 }
 
 class _CompactTxnRow extends StatelessWidget {
-  const _CompactTxnRow({required this.txn, required this.hidden});
+  const _CompactTxnRow({
+    required this.txn,
+    required this.hidden,
+    required this.holdingsById,
+    required this.viewerHoldingIds,
+  });
 
   final TransactionRow txn;
   final bool hidden;
+  final Map<int, HoldingRow> holdingsById;
+  final Set<int> viewerHoldingIds;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final type = TransactionType.fromStorage(txn.type);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: palette.surface2,
-              border: Border.all(color: palette.border),
-              borderRadius: BorderRadius.circular(2),
-            ),
-            child: Text(
-              type.label,
-              style: TextStyle(fontSize: 10, color: palette.text2),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  txn.note?.isNotEmpty == true ? txn.note! : type.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: palette.text1),
+    final transfer = describeTransfer(
+      txn,
+      source: holdingsById[txn.cashSourceId],
+      target: holdingsById[txn.cashTargetId],
+      viewerHoldingIds: viewerHoldingIds,
+    );
+    final badgeLabel = transfer?.label ?? type.label;
+    final subtitleParts = <String>[
+      Formats.dateTime(txn.occurredAt.toLocal()),
+      if (transfer?.counterpartySummary != null) transfer!.counterpartySummary!,
+    ];
+    final isNeutral = transfer?.isNeutral ?? (type == TransactionType.split);
+    final isIn = transfer != null
+        ? transfer.direction > 0
+        : (type == TransactionType.buy ||
+              type == TransactionType.income ||
+              type == TransactionType.dividend ||
+              type == TransactionType.transferIn);
+    final amountColor = isNeutral
+        ? palette.text1
+        : palette.changeColor(isIn ? 1 : -1);
+    final amountPrefix = isNeutral ? '' : (isIn ? '+' : '-');
+    return InkWell(
+      borderRadius: BorderRadius.circular(T.rInput),
+      onTap: () => showTransactionDetails(context, txn),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: palette.surface2,
+                border: Border.all(color: palette.borderSoft),
+                borderRadius: BorderRadius.circular(T.rInput),
+              ),
+              child: Text(
+                badgeLabel,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: palette.text2,
                 ),
-                Text(
-                  Formats.dateTime(txn.occurredAt.toLocal()),
-                  style: palette.mono(size: 10, color: palette.text3),
-                ),
-              ],
+              ),
             ),
-          ),
-          Text(
-            hidden ? Formats.masked() : Formats.money(txn.amount, txn.currency),
-            style: palette.mono(size: 12, color: palette.text1),
-          ),
-        ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    txn.note?.isNotEmpty == true ? txn.note! : badgeLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: palette.text1),
+                  ),
+                  Text(
+                    subtitleParts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: palette.mono(size: 10, color: palette.text3),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              hidden
+                  ? Formats.masked()
+                  : '$amountPrefix${Formats.money(txn.amount, txn.currency)}',
+              style: palette.mono(
+                size: 12,
+                weight: FontWeight.w600,
+                color: amountColor,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

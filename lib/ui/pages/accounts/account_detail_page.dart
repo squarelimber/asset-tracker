@@ -241,41 +241,24 @@ class _TransactionRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final type = TransactionType.fromStorage(txn.type);
-    final repayment = repaymentOf(
+    final transfer = describeTransfer(
       txn,
-      holdingsById[txn.cashSourceId],
-      holdingsById[txn.cashTargetId],
+      source: holdingsById[txn.cashSourceId],
+      target: holdingsById[txn.cashTargetId],
+      viewerAccountId: accountId,
     );
-    final isTransfer =
-        type == TransactionType.transferIn ||
-        type == TransactionType.transferOut;
-    final sourceInAccount =
-        holdingsById[txn.cashSourceId]?.accountId == accountId;
-    final targetInAccount =
-        holdingsById[txn.cashTargetId]?.accountId == accountId;
-    final directionKnown =
-        holdingsById[txn.cashSourceId] != null &&
-        holdingsById[txn.cashTargetId] != null &&
-        (sourceInAccount || targetInAccount);
-    final isInternal = isTransfer && sourceInAccount && targetInAccount;
-    final neutralTransfer =
-        isTransfer && (!directionKnown || isInternal || repayment != null);
-    final isIn = isTransfer && sourceInAccount != targetInAccount
-        ? targetInAccount
+    final isTransfer = transfer != null;
+    final neutralTransfer = transfer?.isNeutral ?? false;
+    final isIn = transfer != null
+        ? transfer.direction > 0
         : type == TransactionType.buy ||
               type == TransactionType.transferIn ||
               type == TransactionType.income ||
               type == TransactionType.dividend;
-    final label =
-        repayment?.label ??
-        (isInternal
-            ? '账户内转账'
-            : isTransfer && !directionKnown
-            ? '转账'
-            : isTransfer && sourceInAccount != targetInAccount
-            ? (isIn ? '转入' : '转出')
-            : type.label);
-    final color = neutralTransfer ? context.palette.text2 : (isIn ? context.palette.up : context.palette.down);
+    final label = transfer?.label ?? type.label;
+    final color = neutralTransfer
+        ? context.palette.text2
+        : (isIn ? context.palette.up : context.palette.down);
     final hide = ref.watch(hideAmountsProvider);
     String? holdingName(int? id) {
       final holding = holdingsById[id];
@@ -294,13 +277,13 @@ class _TransactionRow extends ConsumerWidget {
       TransactionType.income ||
       TransactionType.dividend ||
       TransactionType.sell => '入账',
-      _ => '去向',
+      _ => transfer?.targetFieldLabel ?? '去向',
     };
     final contextParts = <String>[];
     if (product != null) contextParts.add(product);
     contextParts.addAll([
-      if (source != null) '${repayment == null ? '来源' : '资金来源'} $source',
-      if (target != null) '${repayment == null ? targetLabel : '还款账户'} $target',
+      if (source != null) '${transfer?.sourceFieldLabel ?? '来源'} $source',
+      if (target != null) '$targetLabel $target',
       if (txn.note != null && txn.note!.isNotEmpty) txn.note!,
       Formats.dateTime(txn.occurredAt.toLocal()),
     ]);
@@ -311,7 +294,7 @@ class _TransactionRow extends ConsumerWidget {
       child: Row(
         children: [
           Icon(
-            repayment != null
+            transfer?.isRepayment == true
                 ? Icons.payments_outlined
                 : isTransfer && !neutralTransfer
                 ? (isIn ? Icons.south_west : Icons.north_east)
