@@ -49,9 +49,11 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
               const SizedBox(height: T.s2),
             ],
             if (_showTrend && widget.intradayKey != null)
-              PortfolioIntradayTrend(day: widget.intradayKey!)
-            else
-              DayEarningsPanel(date: widget.date),
+              PortfolioIntradayTrend(day: widget.intradayKey!),
+            Offstage(
+              offstage: _showTrend && widget.intradayKey != null,
+              child: DayEarningsPanel(date: widget.date),
+            ),
           ],
         ),
       ),

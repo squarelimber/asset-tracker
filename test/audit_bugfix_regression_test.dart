@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:asset_tracker/app/category_earnings_provider.dart';
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/app/theme.dart';
 import 'package:asset_tracker/core/enums.dart';
@@ -7,6 +8,7 @@ import 'package:asset_tracker/core/formats.dart';
 import 'package:asset_tracker/core/history_sync.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
+import 'package:asset_tracker/domain/holding_valuation.dart';
 import 'package:asset_tracker/domain/instrument_registry.dart';
 import 'package:asset_tracker/domain/nice_ticks.dart';
 import 'package:asset_tracker/domain/performance_metrics.dart';
@@ -21,9 +23,11 @@ import 'package:asset_tracker/services/market/server_market_proxy.dart';
 import 'package:asset_tracker/sync/event_sync_service.dart';
 import 'package:asset_tracker/sync/sync_api.dart';
 import 'package:asset_tracker/sync/sync_service.dart';
+import 'package:asset_tracker/ui/components/day_earnings_panel.dart';
 import 'package:asset_tracker/ui/pages/assets/balance_calibration_sheet.dart';
 import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/markets/kline_page.dart';
+import 'package:asset_tracker/ui/pages/stats/category_earnings_page.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -836,6 +840,170 @@ void main() {
       expect(stub.requestedIntradaySymbols, contains('sz399001'));
       expect(stub.requestedBarSymbols, contains('sz399001'));
       expect(find.text('10,474.5'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'DayEarningsPanel and CategoryEarningsPage render synchronously without loading flicker on open or live price ticks',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final dao = AssetDao(db);
+      final today = DateUtils.dateOnly(DateTime.now());
+      final yesterday = DateTime(today.year, today.month, today.day - 1);
+      late final int etfId;
+      await tester.runAsync(() async {
+        final accId = await dao.createAccount(
+          AccountsCompanion.insert(name: '证券账户', type: 'stock'),
+        );
+        etfId = await dao.createHolding(
+          HoldingsCompanion.insert(
+            accountId: accId,
+            name: '黄金ETF',
+            assetType: AssetType.etf.storageName,
+            symbol: const Value('sh518880'),
+            marketSource: const Value('sina'),
+            quantity: const Value(1000),
+            costPrice: const Value(6.0),
+            latestPrice: const Value(6.2),
+          ),
+        );
+        await dao.upsertSnapshot(
+          SnapshotsCompanion.insert(
+            date: todayKey(yesterday),
+            totalValue: 6100,
+            totalCost: 6000,
+            holdingValues: Value(
+              encodeHoldingValues([
+                DayHoldingValue(
+                  holdingId: etfId,
+                  name: '黄金ETF',
+                  type: AssetType.etf,
+                  value: 6100,
+                  cost: 6000,
+                  liability: false,
+                ),
+              ]),
+            ),
+          ),
+        );
+        await dao.upsertSnapshot(
+          SnapshotsCompanion.insert(
+            date: todayKey(today),
+            totalValue: 6200,
+            totalCost: 6000,
+            holdingValues: Value(
+              encodeHoldingValues([
+                DayHoldingValue(
+                  holdingId: etfId,
+                  name: '黄金ETF',
+                  type: AssetType.etf,
+                  value: 6200,
+                  cost: 6000,
+                  liability: false,
+                ),
+              ]),
+            ),
+          ),
+        );
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          historySyncProvider.overrideWith((ref) => null),
+          hideAmountsProvider.overrideWith((ref) => false),
+          cnyRatesProvider.overrideWith((ref) async => const {}),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await tester.runAsync(db.close);
+      });
+
+      // Warm up upstream streams (mirroring PortfolioPage already mounted).
+      late final ProviderSubscription<AsyncValue<List<SnapshotRow>>> sSub;
+      late final ProviderSubscription<AsyncValue<List<HoldingRow>>> hSub;
+      late final ProviderSubscription<AsyncValue<List<TransactionRow>>> tSub;
+      late final ProviderSubscription<AsyncValue<StructuralHoldings>> stSub;
+      var structureNotifications = 0;
+      await tester.runAsync(() async {
+        sSub = container.listen(snapshotsProvider, (_, _) {});
+        hSub = container.listen(holdingsProvider, (_, _) {});
+        tSub = container.listen(transactionsProvider, (_, _) {});
+        await container.read(snapshotsProvider.future);
+        await container.read(holdingsProvider.future);
+        await container.read(transactionsProvider.future);
+        stSub = container.listen(holdingsStructureProvider, (_, _) {
+          structureNotifications++;
+        });
+      });
+
+      // 1. DayEarningsPanel must render holding row synchronously on frame 0
+      //    (zero CircularProgressIndicator flash).
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(body: DayEarningsPanel(date: today)),
+          ),
+        ),
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('黄金ETF'), findsOneWidget);
+
+      // Simulate live price tick: structure provider must NOT fire and panel
+      // must keep showing the holding without flashing a spinner.
+      await tester.runAsync(() async {
+        await dao.updateHoldingPrice(etfId, 6.35);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      await tester.pump();
+      expect(structureNotifications, 0);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('黄金ETF'), findsOneWidget);
+
+      // 2. CategoryEarningsPage must also render synchronously on frame 0
+      //    without flashing a spinner, and stay steady across live price ticks.
+      final period = (
+        from: todayKey(DateTime(today.year, today.month)),
+        to: todayKey(today),
+      );
+      expect(container.read(categoryEarningsProvider(period)).hasValue, isTrue);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: const CategoryEarningsPage(
+              initialCategory: AssetCategory.equity,
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('权益'), findsWidgets);
+
+      await tester.runAsync(() async {
+        await dao.updateHoldingPrice(etfId, 6.40);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      await tester.pump();
+      expect(structureNotifications, 0);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('权益'), findsWidgets);
+
+      stSub.close();
+      sSub.close();
+      hSub.close();
+      tSub.close();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
     },
   );
 }

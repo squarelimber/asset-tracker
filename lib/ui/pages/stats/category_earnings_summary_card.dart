@@ -35,6 +35,8 @@ class CategoryEarningsSummaryCard extends ConsumerWidget {
             ],
           ),
           report.when(
+            skipLoadingOnReload: true,
+            skipLoadingOnRefresh: true,
             loading: () => Text('正在加载分类收益…', style: context.palette.label()),
             error: (_, _) => Row(
               children: [

@@ -30,6 +30,8 @@ class DayEarningsPanel extends ConsumerWidget {
     return TerminalCard(
       margin: EdgeInsets.zero,
       child: detail.when(
+        skipLoadingOnReload: true,
+        skipLoadingOnRefresh: true,
         loading: () => const SizedBox(
           height: 80,
           child: Center(child: CircularProgressIndicator()),

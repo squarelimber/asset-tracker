@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -211,34 +212,66 @@ final historyBackfillServiceProvider = Provider<HistoryBackfillService>(
   ),
 );
 
+/// Whether an [AsyncValue] already holds a non-error value ready for a
+/// synchronous fast-path (including previous data while reloading).
+///
+/// Providers check this via `ref.read(upstream)` BEFORE deciding whether to
+/// `ref.watch(upstream)` (synchronous return, zero loading-spinner flicker) or
+/// `ref.watch(upstream.future)` (cold-start / error propagation without marking
+/// the dependent dirty mid-load).
+bool hasReadyAsyncValue<T>(AsyncValue<T> state) =>
+    state.hasValue && !state.hasError;
+
 /// Per-holding values recorded with the day's aggregate snapshot. Missing or
 /// invalid historical detail stays unavailable instead of being revalued.
 final dayHoldingsBreakdownProvider = FutureProvider.autoDispose
-    .family<List<DayHoldingValue>, DateTime>((ref, day) async {
-      final snapshots = await ref.watch(snapshotsProvider.future);
-      final snapshot = snapshots
-          .where((s) => s.date == todayKey(day))
-          .firstOrNull;
-      if (snapshot == null) return const [];
-      return snapshotHoldingValues(snapshot) ?? const [];
+    .family<List<DayHoldingValue>, DateTime>((ref, day) {
+      List<DayHoldingValue> extract(List<SnapshotRow> snapshots) {
+        final snapshot = snapshots
+            .where((s) => s.date == todayKey(day))
+            .firstOrNull;
+        if (snapshot == null) return const [];
+        return snapshotHoldingValues(snapshot) ?? const [];
+      }
+
+      if (hasReadyAsyncValue(ref.read(snapshotsProvider))) {
+        return extract(ref.watch(snapshotsProvider).requireValue);
+      }
+      return ref.watch(snapshotsProvider.future).then(extract);
     });
 
-final dailyEarningsProvider = FutureProvider<List<DailyEarning>>((ref) async {
-  final snapshots = await ref.watch(snapshotsProvider.future);
-  return const DailyEarningsCalculator().compute(snapshots);
+final dailyEarningsProvider = FutureProvider<List<DailyEarning>>((ref) {
+  if (hasReadyAsyncValue(ref.read(snapshotsProvider))) {
+    return const DailyEarningsCalculator().compute(
+      ref.watch(snapshotsProvider).requireValue,
+    );
+  }
+  return ref
+      .watch(snapshotsProvider.future)
+      .then((s) => const DailyEarningsCalculator().compute(s));
 });
 
 final earningsBreakdownProvider = FutureProvider.autoDispose
-    .family<EarningsBreakdown, DateTime>((ref, day) async {
-      final snapshotsFuture = ref.watch(snapshotsProvider.future);
-      final transactionsFuture = ref.watch(transactionsProvider.future);
-      final snapshots = await snapshotsFuture;
-      final transactions = await transactionsFuture;
-      return earningsBreakdownOf(
-        snapshots,
-        todayKey(day),
-        transactions: transactions,
-      );
+    .family<EarningsBreakdown, DateTime>((ref, day) {
+      if (hasReadyAsyncValue(ref.read(snapshotsProvider)) &&
+          hasReadyAsyncValue(ref.read(transactionsProvider))) {
+        final snapshots = ref.watch(snapshotsProvider).requireValue;
+        final transactions = ref.watch(transactionsProvider).requireValue;
+        return earningsBreakdownOf(
+          snapshots,
+          todayKey(day),
+          transactions: transactions,
+        );
+      }
+      return () async {
+        final snapshots = await ref.watch(snapshotsProvider.future);
+        final transactions = await ref.watch(transactionsProvider.future);
+        return earningsBreakdownOf(
+          snapshots,
+          todayKey(day),
+          transactions: transactions,
+        );
+      }();
     });
 
 /// Records one net-worth snapshot per day.
@@ -551,82 +584,125 @@ final eventSyncServiceProvider = Provider<EventSyncService>(
   (ref) => EventSyncService(ref.watch(daoProvider)),
 );
 
-/// Per-product earnings through [year] (or across all history when [year] == 0),
-/// with the prior baseline retained.
-final _productEarningsInputsProvider = FutureProvider.autoDispose.family((
-  ref,
+typedef _ProductEarningsInputs = ({
+  List<SnapshotRow> snapshots,
+  SnapshotRow? nextSnapshot,
+  List<TransactionRow> transactions,
+});
+
+_ProductEarningsInputs _buildProductEarningsInputs(
   int year,
-) async {
-  ref.watch(historySyncProvider);
-  final snapshots = ref.watch(snapshotsProvider.future);
-  final transactions = ref.watch(transactionsProvider.future);
-  final observed = await snapshots;
+  List<SnapshotRow> observed,
+  List<TransactionRow> transactions,
+) {
   if (year <= 0) {
     return (
       snapshots: observed,
       nextSnapshot: null,
-      transactions: await transactions,
+      transactions: transactions,
     );
   }
   final end = '$year-12-31';
   return (
     snapshots: observed.where((s) => s.date.compareTo(end) <= 0).toList(),
     nextSnapshot: observed.where((s) => s.date.compareTo(end) > 0).firstOrNull,
-    transactions: await transactions,
+    transactions: transactions,
   );
-});
+}
+
+ProductEarningsReport _buildProductEarningsReport(
+  int year,
+  _ProductEarningsInputs inputs,
+) {
+  final issues = <EarningsAttributionIssue>[];
+  final products = productsFromSnapshots(
+    inputs.snapshots,
+    transactions: inputs.transactions,
+    attributionRequiredFrom: year <= 0 ? null : '$year-01-01',
+    onIssue: issues.add,
+  );
+  const calculator = DailyEarningsCalculator();
+  final earnings = calculator.compute([
+    ...inputs.snapshots,
+    ?inputs.nextSnapshot,
+  ]);
+  final yearsToCheck = year > 0
+      ? [year]
+      : (<int>{
+          for (final s in inputs.snapshots)
+            if (s.date.length >= 4 &&
+                int.tryParse(s.date.substring(0, 4)) != null)
+              int.parse(s.date.substring(0, 4)),
+        }.toList()..sort());
+  for (final y in yearsToCheck) {
+    for (var month = 1; month <= 12; month++) {
+      if (calculator.monthOf(earnings, y, month).hasUnallocatedProfit) {
+        issues.add(
+          EarningsAttributionIssue(
+            date: todayKey(DateTime(y, month)),
+            message: '快照断档横跨月份，暂不能把区间收益拆分到本月。',
+            canRebuild: true,
+          ),
+        );
+      }
+    }
+  }
+  issues.sort((a, b) => b.date.compareTo(a.date));
+  return ProductEarningsReport(products, issues: issues);
+}
+
+/// Per-product earnings through [year] (or across all history when [year] == 0),
+/// with the prior baseline retained.
+final _productEarningsInputsProvider = FutureProvider.autoDispose
+    .family<_ProductEarningsInputs, int>((ref, year) {
+      ref.watch(historySyncProvider);
+      if (hasReadyAsyncValue(ref.read(snapshotsProvider)) &&
+          hasReadyAsyncValue(ref.read(transactionsProvider))) {
+        final snapshots = ref.watch(snapshotsProvider).requireValue;
+        final transactions = ref.watch(transactionsProvider).requireValue;
+        return _buildProductEarningsInputs(year, snapshots, transactions);
+      }
+      return () async {
+        final snapshots = await ref.watch(snapshotsProvider.future);
+        final transactions = await ref.watch(transactionsProvider.future);
+        return _buildProductEarningsInputs(year, snapshots, transactions);
+      }();
+    });
 
 final productEarningsProvider = FutureProvider.autoDispose
-    .family<List<ProductEarnings>, int>((ref, year) async {
-      final inputs = await ref.watch(
-        _productEarningsInputsProvider(year).future,
-      );
-      return productsFromSnapshots(
-        inputs.snapshots,
-        transactions: inputs.transactions,
-        attributionRequiredFrom: year <= 0 ? null : '$year-01-01',
-      );
+    .family<List<ProductEarnings>, int>((ref, year) {
+      if (hasReadyAsyncValue(ref.read(_productEarningsInputsProvider(year)))) {
+        final inputs = ref
+            .watch(_productEarningsInputsProvider(year))
+            .requireValue;
+        return productsFromSnapshots(
+          inputs.snapshots,
+          transactions: inputs.transactions,
+          attributionRequiredFrom: year <= 0 ? null : '$year-01-01',
+        );
+      }
+      return ref
+          .watch(_productEarningsInputsProvider(year).future)
+          .then(
+            (i) => productsFromSnapshots(
+              i.snapshots,
+              transactions: i.transactions,
+              attributionRequiredFrom: year <= 0 ? null : '$year-01-01',
+            ),
+          );
     });
 
 final productEarningsReportProvider = FutureProvider.autoDispose
-    .family<ProductEarningsReport, int>((ref, year) async {
-      final inputs = await ref.watch(
-        _productEarningsInputsProvider(year).future,
-      );
-      final issues = <EarningsAttributionIssue>[];
-      final products = productsFromSnapshots(
-        inputs.snapshots,
-        transactions: inputs.transactions,
-        attributionRequiredFrom: year <= 0 ? null : '$year-01-01',
-        onIssue: issues.add,
-      );
-      const calculator = DailyEarningsCalculator();
-      final earnings = calculator.compute([
-        ...inputs.snapshots,
-        ?inputs.nextSnapshot,
-      ]);
-      final yearsToCheck = year > 0
-          ? [year]
-          : (<int>{
-              for (final s in inputs.snapshots)
-                if (s.date.length >= 4 && int.tryParse(s.date.substring(0, 4)) != null)
-                  int.parse(s.date.substring(0, 4)),
-            }.toList()..sort());
-      for (final y in yearsToCheck) {
-        for (var month = 1; month <= 12; month++) {
-          if (calculator.monthOf(earnings, y, month).hasUnallocatedProfit) {
-            issues.add(
-              EarningsAttributionIssue(
-                date: todayKey(DateTime(y, month)),
-                message: '快照断档横跨月份，暂不能把区间收益拆分到本月。',
-                canRebuild: true,
-              ),
-            );
-          }
-        }
+    .family<ProductEarningsReport, int>((ref, year) {
+      if (hasReadyAsyncValue(ref.read(_productEarningsInputsProvider(year)))) {
+        final inputs = ref
+            .watch(_productEarningsInputsProvider(year))
+            .requireValue;
+        return _buildProductEarningsReport(year, inputs);
       }
-      issues.sort((a, b) => b.date.compareTo(a.date));
-      return ProductEarningsReport(products, issues: issues);
+      return ref
+          .watch(_productEarningsInputsProvider(year).future)
+          .then((i) => _buildProductEarningsReport(year, i));
     });
 
 // ---------------------------------------------------------------------------
@@ -648,6 +724,33 @@ final accountProvider = FutureProvider.family<AccountRow?, int>(
 final holdingsProvider = StreamProvider<List<HoldingRow>>(
   (ref) => ref.watch(daoProvider).watchHoldings(),
 );
+
+/// Value-equal wrapper for holdings with volatile market `latestPrice`
+/// normalized to 0. Historical snapshot and category-earnings providers watch
+/// [holdingsStructureProvider] so 15-second live quote updates never trigger
+/// spurious reloads or loading-spinner flickers.
+class StructuralHoldings {
+  const StructuralHoldings(this.items);
+  final List<HoldingRow> items;
+
+  @override
+  bool operator ==(Object other) =>
+      other is StructuralHoldings && listEquals(items, other.items);
+
+  @override
+  int get hashCode => Object.hashAll(items);
+}
+
+final holdingsStructureProvider = Provider<AsyncValue<StructuralHoldings>>((
+  ref,
+) {
+  final raw = ref.watch(holdingsProvider);
+  return raw.whenData(
+    (list) => StructuralHoldings([
+      for (final h in list) h.copyWith(latestPrice: 0),
+    ]),
+  );
+});
 
 final holdingsByAccountProvider = StreamProvider.family<List<HoldingRow>, int>(
   (ref, accountId) => ref.watch(daoProvider).watchHoldingsByAccount(accountId),
@@ -711,7 +814,7 @@ final snapshotsProvider = StreamProvider<List<SnapshotRow>>(
     if (transactions == null || !transactions.any(isExternalSale)) {
       return stream;
     }
-    final holdings = ref.watch(holdingsProvider).valueOrNull;
+    final holdings = ref.watch(holdingsStructureProvider).valueOrNull?.items;
     if (holdings == null) return stream;
     final rates =
         transactions.any((t) => isExternalSale(t) && t.currency != 'CNY')

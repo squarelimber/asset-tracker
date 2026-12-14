@@ -157,6 +157,8 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
               ),
               const SizedBox(height: T.s4),
               ...report.when(
+                skipLoadingOnReload: true,
+                skipLoadingOnRefresh: true,
                 data: (value) => _reportWidgets(value, hidden),
                 loading: () => const [
                   TerminalCard(

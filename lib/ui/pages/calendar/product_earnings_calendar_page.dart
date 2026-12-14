@@ -84,6 +84,8 @@ class _ProductEarningsCalendarPageState
         title: const Text('标的收益排行'),
       ),
       body: reportAsync.when(
+        skipLoadingOnReload: true,
+        skipLoadingOnRefresh: true,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => ErrorState(
           message: e is StateError ? e.message.toString() : '标的收益数据加载失败，请重试',

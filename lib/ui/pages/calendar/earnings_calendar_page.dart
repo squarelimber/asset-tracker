@@ -140,6 +140,8 @@ class _EarningsCalendarCardState extends ConsumerState<EarningsCalendarCard> {
           ),
           const SizedBox(height: T.s2),
           earnings.when(
+            skipLoadingOnReload: true,
+            skipLoadingOnRefresh: true,
             loading: () => const SizedBox(
               height: 180,
               child: Center(child: CircularProgressIndicator()),
@@ -436,6 +438,8 @@ class _EarningsCalendarPageState extends ConsumerState<EarningsCalendarPage> {
         title: const Text('收益日历'),
       ),
       body: earnings.when(
+        skipLoadingOnReload: true,
+        skipLoadingOnRefresh: true,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => ErrorState(
           message: '收益日历加载失败，请重试',

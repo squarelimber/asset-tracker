@@ -7,19 +7,39 @@ typedef CategoryEarningsPeriod = ({String from, String to});
 
 /// Shares recorded historical values with the calendar. Current holdings are
 /// used only to resolve the allocation category, never to reprice history.
+///
+/// Watches [holdingsStructureProvider] so 15-second live quote updates do not
+/// reload the report, and computes synchronously when upstream streams already
+/// have cached values to eliminate initial-frame spinner flicker.
 final categoryEarningsProvider = FutureProvider.autoDispose
-    .family<CategoryEarningsReport, CategoryEarningsPeriod>((
-      ref,
-      period,
-    ) async {
-      final snapshots = ref.watch(snapshotsProvider.future);
-      final holdings = ref.watch(holdingsProvider.future);
-      final transactions = ref.watch(transactionsProvider.future);
-      return categoryEarningsOf(
-        await snapshots,
-        holdings: await holdings,
-        transactions: await transactions,
-        from: period.from,
-        to: period.to,
-      );
+    .family<CategoryEarningsReport, CategoryEarningsPeriod>((ref, period) {
+      if (hasReadyAsyncValue(ref.read(snapshotsProvider)) &&
+          hasReadyAsyncValue(ref.read(holdingsStructureProvider)) &&
+          hasReadyAsyncValue(ref.read(transactionsProvider))) {
+        final snapshots = ref.watch(snapshotsProvider).requireValue;
+        final holdings = ref
+            .watch(holdingsStructureProvider)
+            .requireValue
+            .items;
+        final transactions = ref.watch(transactionsProvider).requireValue;
+        return categoryEarningsOf(
+          snapshots,
+          holdings: holdings,
+          transactions: transactions,
+          from: period.from,
+          to: period.to,
+        );
+      }
+      return () async {
+        final snapshots = await ref.watch(snapshotsProvider.future);
+        final holdings = await ref.watch(holdingsProvider.future);
+        final transactions = await ref.watch(transactionsProvider.future);
+        return categoryEarningsOf(
+          snapshots,
+          holdings: holdings,
+          transactions: transactions,
+          from: period.from,
+          to: period.to,
+        );
+      }();
     });
