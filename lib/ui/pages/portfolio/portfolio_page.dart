@@ -10,9 +10,11 @@ import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/market_session.dart';
+import '../../../core/nav_history.dart';
 import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/closed_holding.dart';
 import '../../../domain/credit_card_cycle.dart';
 import '../../../domain/portfolio_calculator.dart';
 import '../../../domain/portfolio_intraday.dart';
@@ -883,6 +885,47 @@ class _PortfolioTodoCard extends ConsumerWidget {
       ));
     }
 
+    // 2b. Manual-NAV holding update cadence reminder (>= 7 days since last NAV).
+    final manualNavHoldings = holdings
+        .where((h) => !h.archived && !isHoldingClosed(h) && hasManualNav(h))
+        .toList();
+    if (manualNavHoldings.isNotEmpty) {
+      var staleCount = 0;
+      int? maxStaleDays;
+      for (final h in manualNavHoldings) {
+        final hist = decodeNavHistory(h.manualNavHistory);
+        if (hist.isEmpty) {
+          staleCount++;
+          continue;
+        }
+        final latestKey = hist.keys.reduce(
+          (a, b) => a.compareTo(b) >= 0 ? a : b,
+        );
+        final latestDate = DateTime.tryParse(latestKey);
+        if (latestDate == null) {
+          staleCount++;
+          continue;
+        }
+        final ageDays = today.difference(DateUtils.dateOnly(latestDate)).inDays;
+        if (ageDays >= 7) {
+          staleCount++;
+          if (maxStaleDays == null || ageDays > maxStaleDays) {
+            maxStaleDays = ageDays;
+          }
+        }
+      }
+      if (staleCount > 0) {
+        todos.add((
+          text: maxStaleDays == null
+              ? '$staleCount 只净值产品尚未记录最新净值'
+              : '$staleCount 只净值产品已 $maxStaleDays 天未更新净值',
+          cta: '去更新',
+          warn: true,
+          onTap: () => showBalanceCalibrationSheet(context, initialTab: 1),
+        ));
+      }
+    }
+
     // 3. Target allocation drift (shared 0–100 unit formula; opens editor directly).
     final worstDev = maxAllocationDeviation(
       categoryValues: {
@@ -937,6 +980,12 @@ class _PortfolioTodoCard extends ConsumerWidget {
               TextButton(
                 onPressed: () => showBalanceCalibrationSheet(context),
                 child: const Text('余额校准'),
+              ),
+            if (manualNavHoldings.isNotEmpty)
+              TextButton(
+                onPressed: () =>
+                    showBalanceCalibrationSheet(context, initialTab: 1),
+                child: const Text('更新净值'),
               ),
             TextButton(
               onPressed: () => context.push('/alerts'),

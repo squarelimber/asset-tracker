@@ -1193,27 +1193,95 @@ Future<void> showUpdatePriceDialog(
   final priceText =
       holding.latestPrice > 0 ? Formats.plainNum(holding.latestPrice) : '';
   final priceCtrl = TextEditingController(text: priceText);
+  String? error;
   final ok = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('更新单价'),
-      content: TerminalTextField(
-        controller: priceCtrl,
-        label: '最新单价',
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        autofocus: true,
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-        FilledButton(
-          onPressed: () {
-            final price = double.tryParse(priceCtrl.text.trim());
-            if (price == null || !price.isFinite || price <= 0) return;
-            Navigator.pop(context, true);
-          },
-          child: const Text('保存'),
-        ),
-      ],
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setState) {
+        final p = dialogContext.palette;
+        final parsed = double.tryParse(priceCtrl.text.trim());
+        final hasDelta =
+            parsed != null &&
+            parsed.isFinite &&
+            parsed > 0 &&
+            holding.latestPrice > 0 &&
+            (parsed - holding.latestPrice).abs() >= 1e-8;
+        final valueDelta = hasDelta
+            ? (parsed - holding.latestPrice) * holding.quantity
+            : null;
+        return ModernDialog(
+          icon: Icons.update,
+          iconColor: p.accent,
+          title: '更新单价',
+          subtitle: holding.name,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DialogSectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TerminalTextField(
+                      controller: priceCtrl,
+                      label: '最新单价',
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      autofocus: true,
+                      onChanged: (_) => setState(() => error = null),
+                    ),
+                    if (error != null) ...[
+                      const SizedBox(height: 6),
+                      Text(error!, style: p.label(size: 11.5, color: p.up)),
+                    ] else if (valueDelta != null) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text(
+                            '预计市值变动',
+                            style: p.label(size: 11.5, color: p.text3),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${valueDelta >= 0 ? '+' : ''}${Formats.amount(valueDelta)} ${holding.currency}',
+                              textAlign: TextAlign.right,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: p.mono(
+                                size: 12,
+                                weight: FontWeight.w600,
+                                color: p.changeColor(valueDelta),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final price = double.tryParse(priceCtrl.text.trim());
+                if (price == null || !price.isFinite || price <= 0) {
+                  setState(() => error = '请输入大于 0 的单价');
+                  return;
+                }
+                Navigator.pop(dialogContext, true);
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        );
+      },
     ),
   );
   if (ok == true) {
@@ -1222,37 +1290,61 @@ Future<void> showUpdatePriceDialog(
     // actually edited — otherwise saving would round the stored price.
     if (priceCtrl.text.trim() != priceText && price != null && price > 0) {
       await ref.read(daoProvider).updateHoldingPrice(holding.id, price);
+      await ref
+          .read(snapshotServiceProvider)
+          .ensureTodaySnapshot(force: true)
+          .catchError((_) {});
     }
   }
   await Future<void>.delayed(const Duration(milliseconds: 350));
   priceCtrl.dispose();
 }
 
-Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, HoldingRow holding) async {
+Future<void> showRecordBankNavDialog(
+  BuildContext context,
+  WidgetRef ref,
+  HoldingRow holding,
+) async {
   final dao = ref.read(daoProvider);
   final today = DateUtils.dateOnly(DateTime.now());
-  final history = HistoryPriceLookup(decodeNavHistory(holding.manualNavHistory));
+  final yesterday = DateTime(today.year, today.month, today.day - 1);
+  final history = HistoryPriceLookup(
+    decodeNavHistory(holding.manualNavHistory),
+  );
   String prefill(DateTime date) {
     final recorded = history.priceOnOrBefore(todayKey(date));
     if (recorded != null) return recorded.toString();
     final latest = holding.latestPrice;
-    if (date == today && latest.isFinite && latest > 0) return latest.toString();
+    if (date == today && latest.isFinite && latest > 0) {
+      return latest.toString();
+    }
     return '';
   }
 
   var day = today;
   var saving = false;
+  var syncLatestOnPastDay = false;
   String? error;
   final controller = TextEditingController(text: prefill(day));
   var confirmingDiscard = false;
+
   Future<void> closeEditor(BuildContext context) async {
     if (saving || confirmingDiscard) return;
     if (controller.text.trim() != prefill(day)) {
       confirmingDiscard = true;
       final discard = await showDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('放弃本次净值修改？'),
+        builder: (dialogContext) => ModernDialog(
+          icon: Icons.warning_amber_rounded,
+          iconColor: dialogContext.palette.warning,
+          title: '放弃本次净值修改？',
+          body: Text(
+            '当前输入的单位净值尚未保存，关闭后修改将丢失。',
+            style: dialogContext.palette.label(
+              size: 13,
+              color: dialogContext.palette.text2,
+            ),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, true),
@@ -1273,72 +1365,256 @@ Future<void> showRecordBankNavDialog(BuildContext context, WidgetRef ref, Holdin
 
   await showDialog<void>(
     context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) => PopScope(
-        // Check the live input on dismissal, even before the next frame.
-        canPop: false,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) closeEditor(context);
-        },
-        child: AlertDialog(
-          title: const Text('记录单位净值'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextButton.icon(
-                onPressed: saving ? null : () async {
-                  final selected = await showDatePicker(
-                    context: context,
-                    initialDate: day,
-                    firstDate: DateTime(1990),
-                    lastDate: today,
-                  );
-                  if (selected == null || !context.mounted) return;
-                  setState(() {
-                    if (selected != day) controller.text = prefill(selected);
-                    day = selected;
-                    error = null;
-                  });
-                },
-                icon: const Icon(Icons.calendar_today_outlined, size: 16),
-                label: Text(Formats.date(day)),
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setState) {
+        final p = dialogContext.palette;
+        final parsed = double.tryParse(controller.text.trim());
+        final hasDelta =
+            parsed != null &&
+            parsed.isFinite &&
+            parsed > 0 &&
+            holding.latestPrice > 0 &&
+            (parsed - holding.latestPrice).abs() >= 1e-8;
+        final valueDelta = hasDelta
+            ? (parsed - holding.latestPrice) * holding.quantity
+            : null;
+        final pctDelta = hasDelta
+            ? (parsed - holding.latestPrice) / holding.latestPrice
+            : null;
+
+        void switchDay(DateTime selected) {
+          setState(() {
+            if (selected != day) controller.text = prefill(selected);
+            day = selected;
+            syncLatestOnPastDay = false;
+            error = null;
+          });
+        }
+
+        return PopScope(
+          // Check the live input on dismissal, even before the next frame.
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) closeEditor(dialogContext);
+          },
+          child: ModernDialog(
+            icon: Icons.show_chart,
+            iconColor: p.accent,
+            title: '记录单位净值',
+            subtitle: holding.name,
+            closeDisabled: saving,
+            onClose: () => closeEditor(dialogContext),
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DialogSectionCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '净值日期',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: p.text2,
+                            ),
+                          ),
+                          const Spacer(),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                            ),
+                            onPressed: saving
+                                ? null
+                                : () async {
+                                    final selected = await showDatePicker(
+                                      context: dialogContext,
+                                      initialDate: day,
+                                      firstDate: DateTime(1990),
+                                      lastDate: today,
+                                    );
+                                    if (selected == null ||
+                                        !dialogContext.mounted) {
+                                      return;
+                                    }
+                                    switchDay(DateUtils.dateOnly(selected));
+                                  },
+                            icon: const Icon(
+                              Icons.calendar_today_outlined,
+                              size: 14,
+                            ),
+                            label: Text(Formats.date(day)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('今天'),
+                            selected: day == today,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: saving
+                                ? null
+                                : (_) => switchDay(today),
+                          ),
+                          ChoiceChip(
+                            label: const Text('昨天'),
+                            selected: day == yesterday,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: saving
+                                ? null
+                                : (_) => switchDay(yesterday),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: T.s3),
+                      TerminalTextField(
+                        controller: controller,
+                        label: '单位净值',
+                        enabled: !saving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (_) => setState(() => error = null),
+                      ),
+                      if (day != today) ...[
+                        const SizedBox(height: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: saving
+                              ? null
+                              : () => setState(
+                                  () => syncLatestOnPastDay =
+                                      !syncLatestOnPastDay,
+                                ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: Checkbox(
+                                  value: syncLatestOnPastDay,
+                                  onChanged: saving
+                                      ? null
+                                      : (v) => setState(
+                                          () =>
+                                              syncLatestOnPastDay = v ?? false,
+                                        ),
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '同时更新为当前最新单价（适合 T+1 昨日净值）',
+                                  style: p.label(size: 11.5, color: p.text2),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (valueDelta != null) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Text(
+                              '预计市值变动',
+                              style: p.label(size: 11.5, color: p.text3),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${pctDelta != null ? '${pctDelta >= 0 ? '+' : ''}${Formats.pct(pctDelta)} · ' : ''}'
+                                '${valueDelta >= 0 ? '+' : ''}${Formats.amount(valueDelta)}',
+                                textAlign: TextAlign.right,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: p.mono(
+                                  size: 12,
+                                  weight: FontWeight.w600,
+                                  color: p.changeColor(valueDelta),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        error ??
+                            (day == today
+                                ? '保存今天的净值会同时更新最新单价并刷新今日快照。'
+                                : '补录历史日期净值不会自动改写今日单价，除非勾选上方选项。'),
+                        style: p.label(
+                          size: 11.5,
+                          color: error == null ? p.text3 : p.up,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => closeEditor(dialogContext),
+                child: const Text('取消'),
               ),
-              TerminalTextField(
-                controller: controller,
-                label: '单位净值',
-                enabled: !saving,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              FilledButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final value = double.tryParse(controller.text.trim());
+                        if (value == null || !value.isFinite || value <= 0) {
+                          setState(() => error = '请输入大于 0 的单位净值');
+                          return;
+                        }
+                        setState(() {
+                          saving = true;
+                          error = null;
+                        });
+                        final updateLatest =
+                            day == today ? true : syncLatestOnPastDay;
+                        try {
+                          await dao.recordManualNav(
+                            holding.id,
+                            day,
+                            value,
+                            updateLatestPrice: updateLatest,
+                          );
+                          if (updateLatest) {
+                            await ref
+                                .read(snapshotServiceProvider)
+                                .ensureTodaySnapshot(force: true)
+                                .catchError((_) {});
+                          }
+                        } catch (_) {
+                          if (dialogContext.mounted) {
+                            setState(() {
+                              saving = false;
+                              error = '保存失败，请重试';
+                            });
+                          }
+                          return;
+                        }
+                        if (dialogContext.mounted) Navigator.pop(dialogContext);
+                      },
+                child: Text(saving ? '保存中…' : '保存'),
               ),
-              const SizedBox(height: 8),
-              Text(error ?? '保存今天的净值会同时更新最新单价。', style: context.palette.label(color: error == null ? context.palette.text3 : context.palette.down)),
             ],
           ),
-          actions: [
-            TextButton(onPressed: saving ? null : () => closeEditor(context), child: const Text('取消')),
-            FilledButton(
-              onPressed: saving ? null : () async {
-                final value = double.tryParse(controller.text.trim());
-                if (value == null || !value.isFinite || value <= 0) {
-                  setState(() => error = '请输入大于 0 的单位净值');
-                  return;
-                }
-                setState(() { saving = true; error = null; });
-                try {
-                  await dao.recordManualNav(holding.id, day, value);
-                } catch (_) {
-                  if (context.mounted) {
-                    setState(() { saving = false; error = '保存失败，请重试'; });
-                  }
-                  return;
-                }
-                if (context.mounted) Navigator.pop(context);
-              },
-              child: Text(saving ? '保存中…' : '保存'),
-            ),
-          ],
-        ),
-      ),
+        );
+      },
     ),
   );
   await Future<void>.delayed(const Duration(milliseconds: 350));

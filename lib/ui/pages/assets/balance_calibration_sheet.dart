@@ -4,25 +4,37 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
+import '../../../core/nav_history.dart';
+import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/closed_holding.dart';
 import '../../../domain/transaction_service.dart';
+import '../../../services/market/history_lookup.dart';
 import '../../tokens.dart';
 
-/// Opens the Solution A batch balance calibration bottom sheet ("对账模式").
+/// Opens the batch reconciliation bottom sheet ("对账模式"), supporting both:
+/// - Tab 0 (`余额校准`): cash / deposit / liquid wealth / liability balances
+/// - Tab 1 (`净值更新`): batch NAV & manual unit-price updates for bank wealth
+///   and manually-priced holdings
 ///
-/// Returns `true` if at least one holding balance was calibrated.
-Future<bool?> showBalanceCalibrationSheet(BuildContext context) {
+/// Returns `true` if at least one holding balance or NAV was saved.
+Future<bool?> showBalanceCalibrationSheet(
+  BuildContext context, {
+  int initialTab = 0,
+}) {
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => const _BalanceCalibrationSheet(),
+    builder: (_) => _BalanceCalibrationSheet(initialTab: initialTab),
   );
 }
 
 class _BalanceCalibrationSheet extends ConsumerStatefulWidget {
-  const _BalanceCalibrationSheet();
+  const _BalanceCalibrationSheet({this.initialTab = 0});
+
+  final int initialTab;
 
   @override
   ConsumerState<_BalanceCalibrationSheet> createState() =>
@@ -31,20 +43,21 @@ class _BalanceCalibrationSheet extends ConsumerStatefulWidget {
 
 class _BalanceCalibrationSheetState
     extends ConsumerState<_BalanceCalibrationSheet> {
-  final Map<int, TextEditingController> _controllers = {};
+  late int _tab = widget.initialTab.clamp(0, 1);
 
-  /// Per-transaction attribution override for the current calibration pass:
-  /// `true` = 日常收支 (adjusts principal, zero investment P/L),
-  /// `false` = 结息/收益 (keeps principal fixed, delta counts as yield).
+  // ── Tab 0: Balance calibration state ───────────────────────────────────────
+  final Map<int, TextEditingController> _controllers = {};
+  final Map<int, String> _initialText = {};
   final Map<int, bool> _operatingOverride = {};
   bool _submitting = false;
 
-  /// Smart per-transaction default based on asset type and movement direction:
-  /// - Liabilities always reconcile debt balance only (no investment P/L).
-  /// - Any balance decrease on cash/deposit/MMF defaults to 日常收支 so
-  ///   spending or transfers never create fake investment losses.
-  /// - Balance increases on liquid wealth / bank deposit default to 结息/收益;
-  ///   plain cash increases default to 日常收支 (e.g. income/salary).
+  // ── Tab 1: Batch manual NAV / price update state ───────────────────────────
+  final Map<int, TextEditingController> _navControllers = {};
+  final Map<int, String> _navInitialText = {};
+  late DateTime _navDate = DateUtils.dateOnly(DateTime.now());
+  bool _syncLatestForPastDate = true;
+  bool _submittingNav = false;
+
   static bool _autoOperatingFor(HoldingRow h, double delta) {
     final type = AssetType.fromStorage(h.assetType);
     if (type == AssetType.liability) return true;
@@ -60,10 +73,11 @@ class _BalanceCalibrationSheetState
     for (final c in _controllers.values) {
       c.dispose();
     }
+    for (final c in _navControllers.values) {
+      c.dispose();
+    }
     super.dispose();
   }
-
-  final Map<int, String> _initialText = {};
 
   TextEditingController _controllerFor(HoldingRow h) =>
       _controllers.putIfAbsent(h.id, () {
@@ -99,16 +113,86 @@ class _BalanceCalibrationSheetState
     return total;
   }
 
-  Future<void> _submit(
+  // ── NAV helpers ────────────────────────────────────────────────────────────
+
+  String _navPrefill(HoldingRow h, DateTime date) {
+    final today = DateUtils.dateOnly(DateTime.now());
+    if (hasManualNav(h)) {
+      final history = HistoryPriceLookup(decodeNavHistory(h.manualNavHistory));
+      final recorded = history.priceOnOrBefore(todayKey(date));
+      if (recorded != null) return recorded.toString();
+      if (date == today && h.latestPrice.isFinite && h.latestPrice > 0) {
+        return h.latestPrice.toString();
+      }
+      return '';
+    }
+    if (h.latestPrice.isFinite && h.latestPrice > 0) {
+      return h.latestPrice.toString();
+    }
+    return '';
+  }
+
+  TextEditingController _navControllerFor(HoldingRow h) =>
+      _navControllers.putIfAbsent(h.id, () {
+        final text = _navPrefill(h, _navDate);
+        _navInitialText[h.id] = text;
+        return TextEditingController(text: text);
+      });
+
+  bool _isNavUntouched(HoldingRow h) {
+    final controller = _navControllers[h.id];
+    if (controller == null) return true;
+    return controller.text.trim() == _navInitialText[h.id];
+  }
+
+  void _changeNavDate(DateTime next, List<HoldingRow> navItems) {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    setState(() {
+      _navDate = next;
+      // T+1 yesterday bank wealth NAVs usually represent the latest published
+      // quote, so default to syncing latestPrice; older dates default off so
+      // historical backfills don't accidentally overwrite today's quote.
+      _syncLatestForPastDate = next == yesterday;
+      for (final h in navItems) {
+        final text = _navPrefill(h, next);
+        _navInitialText[h.id] = text;
+        final ctrl = _navControllers[h.id];
+        if (ctrl != null) {
+          ctrl.text = text;
+        }
+      }
+    });
+  }
+
+  ({int count, double valueDeltaCny}) _previewNavChanges(
+    List<HoldingRow> items,
+    Map<String, double> rates,
+  ) {
+    var count = 0;
+    var deltaCny = 0.0;
+    for (final h in items) {
+      if (_isNavUntouched(h)) continue;
+      final parsed = double.tryParse(_navControllers[h.id]!.text.trim());
+      if (parsed == null || !parsed.isFinite || parsed <= 0) continue;
+      count++;
+      if (h.latestPrice > 0) {
+        final rate = h.currency.toUpperCase() == 'CNY'
+            ? 1.0
+            : (rates[h.currency.toUpperCase()] ?? 1.0);
+        deltaCny += (parsed - h.latestPrice) * h.quantity * rate;
+      }
+    }
+    return (count: count, valueDeltaCny: deltaCny);
+  }
+
+  Future<void> _submitBalance(
     List<HoldingRow> items,
     Map<int, AccountRow> accountMap,
   ) async {
     if (_submitting) return;
     final inputs = <BalanceCalibrationInput>[];
     for (final h in items) {
-      // Unbuilt off-screen rows and untouched prefills (including >2-decimal
-      // holdings rounded only for display) must not fail validation or trigger
-      // unintended rounding calibrations.
       if (_isUntouched(h)) continue;
       final raw = _controllers[h.id]!.text.trim();
       final parsed = double.tryParse(raw);
@@ -120,7 +204,8 @@ class _BalanceCalibrationSheetState
       }
       final delta = parsed - h.quantity;
       if (delta.abs() < 1e-6) continue;
-      final isLiability = AssetType.fromStorage(h.assetType) == AssetType.liability;
+      final isLiability =
+          AssetType.fromStorage(h.assetType) == AssetType.liability;
       final operating = _effectiveOperating(h, delta);
       inputs.add(
         BalanceCalibrationInput(
@@ -166,6 +251,69 @@ class _BalanceCalibrationSheetState
     }
   }
 
+  Future<void> _submitNav(List<HoldingRow> items) async {
+    if (_submittingNav) return;
+    final today = DateUtils.dateOnly(DateTime.now());
+    final updates = <({HoldingRow holding, double price})>[];
+    for (final h in items) {
+      if (_isNavUntouched(h)) continue;
+      final raw = _navControllers[h.id]!.text.trim();
+      final parsed = double.tryParse(raw);
+      if (parsed == null || !parsed.isFinite || parsed <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('「${h.name}」的净值/单价无效，请填写大于 0 的数字')),
+        );
+        return;
+      }
+      updates.add((holding: h, price: parsed));
+    }
+
+    if (updates.isEmpty) {
+      Navigator.of(context).pop(false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('未检测到净值变动')),
+      );
+      return;
+    }
+
+    setState(() => _submittingNav = true);
+    try {
+      final dao = ref.read(daoProvider);
+      final updateLatest = _navDate == today || _syncLatestForPastDate;
+      for (final item in updates) {
+        if (hasManualNav(item.holding)) {
+          await dao.recordManualNav(
+            item.holding.id,
+            _navDate,
+            item.price,
+            updateLatestPrice: updateLatest,
+          );
+        } else {
+          await dao.updateHoldingPrice(item.holding.id, item.price);
+        }
+      }
+      if (updateLatest) {
+        await ref
+            .read(snapshotServiceProvider)
+            .ensureTodaySnapshot(force: true)
+            .catchError((_) {});
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已完成 ${updates.length} 项净值更新')),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('净值更新失败，请重试')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submittingNav = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -183,14 +331,25 @@ class _BalanceCalibrationSheetState
       return type.isAmountBased || type == AssetType.liability;
     }).toList();
 
-    final netDelta = _previewNetDelta(calibratable, rates);
+    final navItems = holdings
+        .where((h) => supportsManualPriceUpdate(h) && !isHoldingClosed(h))
+        .toList()
+      ..sort((a, b) {
+        final ma = hasManualNav(a) ? 0 : 1;
+        final mb = hasManualNav(b) ? 0 : 1;
+        if (ma != mb) return ma.compareTo(mb);
+        return (b.quantity * b.latestPrice).compareTo(a.quantity * a.latestPrice);
+      });
+
+    final showTabs = navItems.isNotEmpty || _tab == 1;
+    final isNavTab = _tab == 1;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.82,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -204,7 +363,7 @@ class _BalanceCalibrationSheetState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '批量余额校准（对账模式）',
+                          isNavTab ? '批量净值更新' : '批量余额校准（对账模式）',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
@@ -213,7 +372,9 @@ class _BalanceCalibrationSheetState
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '直接填入最新实际余额，未变动项自动跳过',
+                          isNavTab
+                              ? '一次填写所有手动净值/报价产品，未修改项自动跳过'
+                              : '直接填入最新实际余额，未变动项自动跳过',
                           style: palette.label(size: 11, color: palette.text3),
                         ),
                       ],
@@ -226,222 +387,623 @@ class _BalanceCalibrationSheetState
                 ],
               ),
             ),
-            Divider(height: 1, color: palette.borderSoft),
-            if (calibratable.isEmpty)
+            if (showTabs)
               Padding(
-                padding: const EdgeInsets.all(T.s5),
-                child: Text(
-                  '暂无可校准的现金、存款、活期理财或负债持仓',
-                  style: TextStyle(color: palette.text3),
+                padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s2),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: [
+                      const ButtonSegment<int>(
+                        value: 0,
+                        label: Text('余额校准'),
+                      ),
+                      ButtonSegment<int>(
+                        value: 1,
+                        label: Text(
+                          navItems.isEmpty
+                              ? '净值更新'
+                              : '净值更新 (${navItems.length})',
+                        ),
+                      ),
+                    ],
+                    selected: {_tab},
+                    onSelectionChanged: (_submitting || _submittingNav)
+                        ? null
+                        : (s) => setState(() => _tab = s.first),
+                  ),
                 ),
+              ),
+            Divider(height: 1, color: palette.borderSoft),
+            if (!isNavTab)
+              ..._buildBalanceTab(
+                context,
+                calibratable,
+                accountMap,
+                rates,
               )
             else
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: T.s4,
-                    vertical: T.s2,
-                  ),
-                  itemCount: calibratable.length,
-                  separatorBuilder: (_, _) =>
-                      Divider(height: 1, color: palette.borderSoft),
-                  itemBuilder: (context, index) {
-                    final h = calibratable[index];
-                    final type = AssetType.fromStorage(h.assetType);
-                    final isLiability = type == AssetType.liability;
-                    final controller = _controllerFor(h);
-                    final untouched = _isUntouched(h);
-                    final parsed = untouched
-                        ? h.quantity
-                        : double.tryParse(controller.text.trim());
-                    final delta = (untouched || parsed == null)
-                        ? 0.0
-                        : parsed - h.quantity;
-                    final changed =
-                        !untouched && parsed != null && delta.abs() >= 1e-6;
-                    final operating = _effectiveOperating(h, delta);
-                    final signedNet = isLiability ? -delta : delta;
-                    final hint = isLiability
-                        ? '负债校准：仅更新欠款，不影响投资收益'
-                        : !changed
-                        ? '填写最新余额后自动识别收支或收益，也可按笔切换'
-                        : (operating
-                              ? '日常收支：同步调本金，不计入投资盈亏'
-                              : '结息/收益：本金不变，差额计入投资收益');
-                    final accName = accountMap[h.accountId]?.name;
+              ..._buildNavTab(
+                context,
+                navItems,
+                accountMap,
+                rates,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: T.s3),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+  List<Widget> _buildBalanceTab(
+    BuildContext context,
+    List<HoldingRow> calibratable,
+    Map<int, AccountRow> accountMap,
+    Map<String, double> rates,
+  ) {
+    final palette = context.palette;
+    final netDelta = _previewNetDelta(calibratable, rates);
+    return [
+      if (calibratable.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(T.s5),
+          child: Text(
+            '暂无可校准的现金、存款、活期理财或负债持仓',
+            style: TextStyle(color: palette.text3),
+          ),
+        )
+      else
+        Flexible(
+          child: ListView.separated(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(
+              horizontal: T.s4,
+              vertical: T.s2,
+            ),
+            itemCount: calibratable.length,
+            separatorBuilder: (_, _) =>
+                Divider(height: 1, color: palette.borderSoft),
+            itemBuilder: (context, index) {
+              final h = calibratable[index];
+              final type = AssetType.fromStorage(h.assetType);
+              final isLiability = type == AssetType.liability;
+              final controller = _controllerFor(h);
+              final untouched = _isUntouched(h);
+              final parsed = untouched
+                  ? h.quantity
+                  : double.tryParse(controller.text.trim());
+              final delta = (untouched || parsed == null)
+                  ? 0.0
+                  : parsed - h.quantity;
+              final changed =
+                  !untouched && parsed != null && delta.abs() >= 1e-6;
+              final operating = _effectiveOperating(h, delta);
+              final signedNet = isLiability ? -delta : delta;
+              final hint = isLiability
+                  ? '负债校准：仅更新欠款，不影响投资收益'
+                  : !changed
+                  ? '填写最新余额后自动识别收支或收益，也可按笔切换'
+                  : (operating
+                        ? '日常收支：同步调本金，不计入投资盈亏'
+                        : '结息/收益：本金不变，差额计入投资收益');
+              final accName = accountMap[h.accountId]?.name;
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: T.s3),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      accName == null
-                                          ? h.name
-                                          : '${h.name} · $accName',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: palette.text1,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '当前 ${Formats.money(h.quantity, h.currency)}',
-                                      style: palette.mono(
-                                        size: 11,
-                                        color: palette.text3,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: T.s2),
-                              SizedBox(
-                                width: 120,
-                                child: TextField(
-                                  controller: controller,
-                                  enabled: !_submitting,
-                                  textAlign: TextAlign.right,
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                  style: palette.mono(
-                                    size: 13,
-                                    color: palette.text1,
-                                  ),
-                                  decoration: InputDecoration(
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 8,
-                                    ),
-                                    suffixText: h.currency == 'CNY'
-                                        ? null
-                                        : ' ${h.currency}',
-                                  ),
-                                  onChanged: (_) => setState(() {}),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  hint,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: palette.label(
-                                    size: 11,
-                                    color: palette.text3,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
                               Text(
-                                changed
-                                    ? '${delta >= 0 ? '+' : ''}${Formats.amount(delta)}'
-                                    : '无变动',
+                                accName == null
+                                    ? h.name
+                                    : '${h.name} · $accName',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.text1,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '当前 ${Formats.money(h.quantity, h.currency)}',
                                 style: palette.mono(
                                   size: 11,
-                                  color: changed
-                                      ? palette.changeColor(signedNet)
-                                      : palette.text3,
+                                  color: palette.text3,
                                 ),
                               ),
                             ],
                           ),
-                          if (changed && !isLiability) ...[
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                _CalibrationModeChip(
-                                  label: '日常收支',
-                                  selected: operating,
-                                  onTap: () => setState(
-                                    () => _operatingOverride[h.id] = true,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                _CalibrationModeChip(
-                                  label: '结息/收益',
-                                  selected: !operating,
-                                  onTap: () => setState(
-                                    () => _operatingOverride[h.id] = false,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            Divider(height: 1, color: palette.borderSoft),
-            Container(
-              color: palette.bg,
-              padding: const EdgeInsets.symmetric(
-                horizontal: T.s4,
-                vertical: T.s3,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '预计净资产变动 (CNY)',
-                          style: palette.label(size: 11, color: palette.text3),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${netDelta >= 0 ? '+' : ''}${Formats.amount(netDelta)}',
-                          style: palette.mono(
-                            size: 14,
-                            weight: FontWeight.w700,
-                            color: netDelta.abs() < 1e-6
-                                ? palette.text2
-                                : palette.changeColor(netDelta),
+                        const SizedBox(width: T.s2),
+                        SizedBox(
+                          width: 120,
+                          child: TextField(
+                            controller: controller,
+                            enabled: !_submitting,
+                            textAlign: TextAlign.right,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            style: palette.mono(
+                              size: 13,
+                              color: palette.text1,
+                            ),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              suffixText: h.currency == 'CNY'
+                                  ? null
+                                  : ' ${h.currency}',
+                            ),
+                            onChanged: (_) => setState(() {}),
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            hint,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: palette.label(
+                              size: 11,
+                              color: palette.text3,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          changed
+                              ? '${delta >= 0 ? '+' : ''}${Formats.amount(delta)}'
+                              : '无变动',
+                          style: palette.mono(
+                            size: 11,
+                            color: changed
+                                ? palette.changeColor(signedNet)
+                                : palette.text3,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (changed && !isLiability) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          _CalibrationModeChip(
+                            label: '日常收支',
+                            selected: operating,
+                            onTap: () => setState(
+                              () => _operatingOverride[h.id] = true,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _CalibrationModeChip(
+                            label: '结息/收益',
+                            selected: !operating,
+                            onTap: () => setState(
+                              () => _operatingOverride[h.id] = false,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      Divider(height: 1, color: palette.borderSoft),
+      Container(
+        color: palette.bg,
+        padding: const EdgeInsets.symmetric(
+          horizontal: T.s4,
+          vertical: T.s3,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '预计净资产变动 (CNY)',
+                    style: palette.label(size: 11, color: palette.text3),
                   ),
-                  TextButton(
-                    onPressed: _submitting
-                        ? null
-                        : () => Navigator.of(context).pop(false),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: T.s2),
-                  FilledButton(
-                    onPressed: _submitting || calibratable.isEmpty
-                        ? null
-                        : () => _submit(calibratable, accountMap),
-                    child: Text(_submitting ? '校准中…' : '确认校准'),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${netDelta >= 0 ? '+' : ''}${Formats.amount(netDelta)}',
+                    style: palette.mono(
+                      size: 14,
+                      weight: FontWeight.w700,
+                      color: netDelta.abs() < 1e-6
+                          ? palette.text2
+                          : palette.changeColor(netDelta),
+                    ),
                   ),
                 ],
+              ),
+            ),
+            TextButton(
+              onPressed: _submitting
+                  ? null
+                  : () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            const SizedBox(width: T.s2),
+            FilledButton(
+              onPressed: _submitting || calibratable.isEmpty
+                  ? null
+                  : () => _submitBalance(calibratable, accountMap),
+              child: Text(_submitting ? '校准中…' : '确认校准'),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _buildNavTab(
+    BuildContext context,
+    List<HoldingRow> navItems,
+    Map<int, AccountRow> accountMap,
+    Map<String, double> rates,
+  ) {
+    final palette = context.palette;
+    final today = DateUtils.dateOnly(DateTime.now());
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final hasAnyManualNav = navItems.any(hasManualNav);
+    final preview = _previewNavChanges(navItems, rates);
+
+    return [
+      if (hasAnyManualNav)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: T.s4, vertical: 8),
+          color: palette.surface2.withValues(alpha: 0.45),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '净值日期',
+                    style: palette.label(size: 11.5, color: palette.text2),
+                  ),
+                  const SizedBox(width: 8),
+                  _CalibrationModeChip(
+                    label: '今天',
+                    selected: _navDate == today,
+                    onTap: _submittingNav
+                        ? () {}
+                        : () => _changeNavDate(today, navItems),
+                  ),
+                  const SizedBox(width: 6),
+                  _CalibrationModeChip(
+                    label: '昨天',
+                    selected: _navDate == yesterday,
+                    onTap: _submittingNav
+                        ? () {}
+                        : () => _changeNavDate(yesterday, navItems),
+                  ),
+                  const Spacer(),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(T.rInput),
+                    onTap: _submittingNav
+                        ? null
+                        : () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _navDate,
+                              firstDate: DateTime(1990),
+                              lastDate: today,
+                            );
+                            if (picked != null && mounted) {
+                              _changeNavDate(
+                                DateUtils.dateOnly(picked),
+                                navItems,
+                              );
+                            }
+                          },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.calendar_today_outlined,
+                            size: 13,
+                            color: palette.accent,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            Formats.date(_navDate),
+                            style: palette.mono(
+                              size: 11.5,
+                              weight: FontWeight.w600,
+                              color: palette.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_navDate != today) ...[
+                const SizedBox(height: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: _submittingNav
+                      ? null
+                      : () => setState(
+                          () => _syncLatestForPastDate = !_syncLatestForPastDate,
+                        ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: Checkbox(
+                          value: _syncLatestForPastDate,
+                          onChanged: _submittingNav
+                              ? null
+                              : (v) => setState(
+                                  () => _syncLatestForPastDate = v ?? false,
+                                ),
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '同步更新为当前最新单价（适合 T+1 公布昨日净值）',
+                          style: palette.label(size: 11, color: palette.text2),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      if (hasAnyManualNav) Divider(height: 1, color: palette.borderSoft),
+      if (navItems.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(T.s5),
+          child: Text(
+            '暂无需要手动更新净值或单价的持仓',
+            style: TextStyle(color: palette.text3),
+          ),
+        )
+      else
+        Flexible(
+          child: ListView.separated(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(
+              horizontal: T.s4,
+              vertical: T.s2,
+            ),
+            itemCount: navItems.length,
+            separatorBuilder: (_, _) =>
+                Divider(height: 1, color: palette.borderSoft),
+            itemBuilder: (context, index) {
+              final h = navItems[index];
+              final controller = _navControllerFor(h);
+              final untouched = _isNavUntouched(h);
+              final parsed = double.tryParse(controller.text.trim());
+              final changed = !untouched && parsed != null && parsed > 0;
+              final accName = accountMap[h.accountId]?.name;
+              final isBankNav = hasManualNav(h);
+
+              String lastMeta;
+              if (isBankNav) {
+                final hist = decodeNavHistory(h.manualNavHistory);
+                if (hist.isNotEmpty) {
+                  final latestDay = hist.keys.reduce(
+                    (a, b) => a.compareTo(b) >= 0 ? a : b,
+                  );
+                  final latestVal = hist[latestDay]!;
+                  lastMeta =
+                      '上次 $latestDay · ${Formats.plainNum(latestVal, decimals: 6)}';
+                } else {
+                  lastMeta = h.latestPrice > 0
+                      ? '当前 ${Formats.plainNum(h.latestPrice, decimals: 6)} · 尚未记录净值'
+                      : '尚未记录净值';
+                }
+              } else {
+                lastMeta =
+                    '手工报价 · 当前 ${Formats.plainNum(h.latestPrice, decimals: 4)}';
+              }
+
+              final double? pctDelta =
+                  changed && h.latestPrice > 0
+                      ? (parsed - h.latestPrice) / h.latestPrice
+                      : null;
+              final double? valDelta =
+                  changed && h.latestPrice > 0
+                      ? (parsed - h.latestPrice) * h.quantity
+                      : null;
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: T.s3),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                accName == null
+                                    ? h.name
+                                    : '${h.name} · $accName',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.text1,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                lastMeta,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: palette.mono(
+                                  size: 11,
+                                  color: palette.text3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: T.s2),
+                        SizedBox(
+                          width: 120,
+                          child: TextField(
+                            controller: controller,
+                            enabled: !_submittingNav,
+                            textAlign: TextAlign.right,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            style: palette.mono(
+                              size: 13,
+                              color: palette.text1,
+                            ),
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              hintText: '输入净值',
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                            ),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '持有 ${Formats.smartNum(h.quantity)} 份${h.currency == 'CNY' ? '' : ' · ${h.currency}'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: palette.label(
+                              size: 11,
+                              color: palette.text3,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        if (changed && valDelta != null)
+                          Text(
+                            '${pctDelta != null ? '${pctDelta >= 0 ? '+' : ''}${Formats.pct(pctDelta)} · ' : ''}'
+                            '${valDelta >= 0 ? '+' : ''}${Formats.amount(valDelta)}',
+                            style: palette.mono(
+                              size: 11,
+                              color: palette.changeColor(valDelta),
+                            ),
+                          )
+                        else
+                          Text(
+                            changed ? '待保存' : '无变动',
+                            style: palette.mono(
+                              size: 11,
+                              color: changed ? palette.accent : palette.text3,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      Divider(height: 1, color: palette.borderSoft),
+      Container(
+        color: palette.bg,
+        padding: const EdgeInsets.symmetric(
+          horizontal: T.s4,
+          vertical: T.s3,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    preview.count > 0
+                        ? '预计市值变动 · 已改 ${preview.count} 项'
+                        : '预计市值变动 (CNY)',
+                    style: palette.label(size: 11, color: palette.text3),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${preview.valueDeltaCny >= 0 ? '+' : ''}${Formats.amount(preview.valueDeltaCny)}',
+                    style: palette.mono(
+                      size: 14,
+                      weight: FontWeight.w700,
+                      color: preview.valueDeltaCny.abs() < 1e-6
+                          ? palette.text2
+                          : palette.changeColor(preview.valueDeltaCny),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: _submittingNav
+                  ? null
+                  : () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            const SizedBox(width: T.s2),
+            FilledButton(
+              onPressed: _submittingNav || navItems.isEmpty
+                  ? null
+                  : () => _submitNav(navItems),
+              child: Text(
+                _submittingNav
+                    ? '保存中…'
+                    : preview.count > 0
+                    ? '保存 ${preview.count} 项净值'
+                    : '保存净值',
               ),
             ),
           ],
         ),
       ),
-    );
+    ];
   }
 }
 

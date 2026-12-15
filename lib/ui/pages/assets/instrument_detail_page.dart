@@ -6,6 +6,7 @@ import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../data/database.dart';
+import '../../../domain/closed_holding.dart';
 import '../../../domain/holding_cost.dart';
 import '../../../core/symbols.dart';
 import '../../../domain/performance_metrics.dart';
@@ -19,6 +20,7 @@ import '../../tokens.dart';
 import '../holdings/holding_dialogs.dart';
 import '../holdings/holding_nav_trend.dart';
 import '../transaction_dialogs.dart';
+import 'balance_calibration_sheet.dart';
 
 /// Full-screen canonical instrument detail page combining cross-account
 /// positions, FX vs. underlying asset return attribution (M2), K-line link,
@@ -139,6 +141,19 @@ class InstrumentDetailPage extends ConsumerWidget {
       }
     }
 
+    final manualHoldings = items
+        .where((h) => supportsManualPriceUpdate(h) && !isHoldingClosed(h))
+        .toList();
+    final canUpdateNav = manualHoldings.isNotEmpty;
+
+    Future<void> openQuickNavUpdate() async {
+      if (manualHoldings.length == 1) {
+        await showUpdatePriceDialog(context, ref, manualHoldings.first);
+      } else {
+        await showBalanceCalibrationSheet(context, initialTab: 1);
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -148,6 +163,14 @@ class InstrumentDetailPage extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          if (canUpdateNav)
+            TextButton.icon(
+              onPressed: openQuickNavUpdate,
+              icon: const Icon(Icons.edit_note, size: 18),
+              label: Text(
+                manualHoldings.any(hasManualNav) ? '更新净值' : '更新单价',
+              ),
+            ),
           if (!isAmount && !isDebt)
             IconButton(
               tooltip: '查看 K 线图',

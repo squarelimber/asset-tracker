@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
+import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/closed_holding.dart';
 import '../../tokens.dart';
 import '../holdings/holding_dialogs.dart';
 import '../transaction_dialogs.dart';
@@ -93,6 +95,11 @@ class _QuickRecordSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final holdings =
+        ref.read(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
+    final hasManualNavItems = holdings.any(
+      (h) => supportsManualPriceUpdate(h) && !isHoldingClosed(h),
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s4),
       child: Column(
@@ -127,7 +134,9 @@ class _QuickRecordSheet extends StatelessWidget {
                 icon: Icons.tune,
                 iconColor: palette.accent,
                 title: '余额校准',
-                subtitle: '银行卡/活期/信用卡对账',
+                subtitle: hasManualNavItems
+                    ? '余额对账 · 理财净值批量更新'
+                    : '银行卡/活期/信用卡对账',
                 onTap: () {
                   Navigator.of(context).pop();
                   showBalanceCalibrationSheet(parentContext);

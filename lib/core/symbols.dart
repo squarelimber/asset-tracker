@@ -124,6 +124,17 @@ bool hasManualNav(HoldingRow holding) =>
     holding.assetType == AssetType.bankWealth.storageName &&
     !isFxLinked(holding);
 
+/// Whether a holding relies on manual NAV or manual unit-price updates
+/// (net-value bank wealth or any non-amount, non-debt holding using the
+/// `manual` market source).
+bool supportsManualPriceUpdate(HoldingRow holding) {
+  if (holding.archived) return false;
+  final type = AssetType.fromStorage(holding.assetType);
+  if (type.isAmountBased || type == AssetType.liability) return false;
+  if (hasManualNav(holding)) return true;
+  return MarketSource.fromStorage(holding.marketSource) == MarketSource.manual;
+}
+
 /// Currency codes in [currencies] that [cnyRates] cannot convert to CNY.
 ///
 /// [valueRateOf] returns 1 for a code it does not know, which keeps the UI

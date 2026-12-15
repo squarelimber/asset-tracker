@@ -2,13 +2,17 @@ import 'dart:convert';
 
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/core/formats.dart';
+import 'package:asset_tracker/core/history_sync.dart';
 import 'package:asset_tracker/core/nav_history.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
+import 'package:asset_tracker/domain/instrument_registry.dart';
 import 'package:asset_tracker/services/backup_service.dart';
 import 'package:asset_tracker/services/market/fund_nav_source.dart';
 import 'package:asset_tracker/sync/sync_format.dart';
 import 'package:asset_tracker/sync/sync_merge.dart';
+import 'package:asset_tracker/ui/pages/assets/balance_calibration_sheet.dart';
+import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_dialogs.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_kline_page.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_nav_trend.dart';
@@ -314,6 +318,170 @@ void main() {
         todayKey(daysAgo(3)): 1.23456789,
         todayKey(today): 1.87654321,
       });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 350));
+    },
+  );
+
+  test(
+    'today manual NAV keeps history rebuild clean while T+1 yesterday can opt-in latestPrice sync',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final id = await addHolding(dao, 'bank_wealth');
+      final today = DateTime(2026, 12, 15);
+      final yesterday = DateTime(2026, 12, 14);
+
+      await dao.recordManualNav(id, today, 1.55, now: today);
+      expect((await dao.getHolding(id))!.latestPrice, 1.55);
+      expect(await dao.getSetting(historyFullRebuildKey), isNull);
+
+      await dao.recordManualNav(
+        id,
+        yesterday,
+        1.54,
+        now: today,
+        updateLatestPrice: true,
+      );
+      expect((await dao.getHolding(id))!.latestPrice, 1.54);
+      expect(await dao.getSetting(historyFullRebuildKey), '1');
+    },
+  );
+
+  testWidgets(
+    'BalanceCalibrationSheet batch NAV tab updates edited bank wealth and manual holdings while skipping untouched rows',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '招行', type: 'general'),
+      );
+      final wealth1 = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '稳健理财A',
+          assetType: 'bank_wealth',
+          marketSource: const Value('manual'),
+          quantity: const Value(1000),
+          costPrice: const Value(1.0),
+          latestPrice: const Value(1.02),
+        ),
+      );
+      final wealth2 = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '稳健理财B',
+          assetType: 'bank_wealth',
+          marketSource: const Value('manual'),
+          quantity: const Value(500),
+          costPrice: const Value(1.0),
+          latestPrice: const Value(1.05),
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          cnyRatesProvider.overrideWith((ref) async => const {}),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => FilledButton(
+                  onPressed: () =>
+                      showBalanceCalibrationSheet(context, initialTab: 1),
+                  child: const Text('打开批量净值'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('打开批量净值'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('批量净值更新'), findsOneWidget);
+      expect(find.text('稳健理财A · 招行'), findsOneWidget);
+      expect(find.text('稳健理财B · 招行'), findsOneWidget);
+
+      // Edit only the first product's NAV; leave the second untouched.
+      await tester.enterText(find.byType(TextField).first, '1.035');
+      await tester.pumpAndSettle();
+      expect(find.text('保存 1 项净值'), findsOneWidget);
+
+      await tester.tap(find.text('保存 1 项净值'));
+      await tester.pumpAndSettle();
+
+      final row1 = (await dao.getHolding(wealth1))!;
+      final row2 = (await dao.getHolding(wealth2))!;
+      expect(row1.latestPrice, 1.035);
+      expect(decodeNavHistory(row1.manualNavHistory)[todayKey()], 1.035);
+      expect(row2.latestPrice, 1.05);
+      expect(decodeNavHistory(row2.manualNavHistory), isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+    },
+  );
+
+  testWidgets(
+    'InstrumentDetailPage shows a direct 更新净值 shortcut for bank wealth holdings',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      final dao = AssetDao(db);
+      final id = await addHolding(dao, 'bank_wealth');
+      final holding = (await dao.getHolding(id))!;
+      final key = groupHoldingsByInstrument([holding]).keys.single;
+
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          cnyRatesProvider.overrideWith((ref) async => const {}),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(home: InstrumentDetailPage(instrumentKey: key)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('更新净值'), findsOneWidget);
+      await tester.tap(find.text('更新净值'));
+      await tester.pumpAndSettle();
+      expect(find.text('记录单位净值'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '1.68');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+
+      expect((await dao.getHolding(id))!.latestPrice, 1.68);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 350));
     },

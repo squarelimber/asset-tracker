@@ -350,12 +350,16 @@ class AssetDao {
   }
 
   /// Keeps actual bank NAV observations separate from ledger transactions.
-  /// A backdated point changes the chart without repricing today's holding.
+  /// A backdated point changes the chart without repricing today's holding
+  /// unless [updateLatestPrice] is explicitly set to `true` (e.g. T+1 yesterday
+  /// NAV publication). Recording today's NAV updates `latestPrice` without
+  /// dirtying prior historical snapshots.
   Future<void> recordManualNav(
     int id,
     DateTime date,
     double price, {
     DateTime? now,
+    bool? updateLatestPrice,
   }) async {
     final recordedAt = now ?? DateTime.now();
     final today = todayKey(recordedAt);
@@ -363,6 +367,7 @@ class AssetDao {
     if (!price.isFinite || price <= 0 || day.compareTo(today) > 0) {
       throw ArgumentError('净值须大于 0，日期须为今天或更早');
     }
+    final shouldUpdateLatest = updateLatestPrice ?? (day == today);
     await transaction(() async {
       final holding = await getHolding(id);
       if (holding == null || !hasManualNav(holding)) {
@@ -372,12 +377,14 @@ class AssetDao {
       await (_db.update(_db.holdings)..where((t) => t.id.equals(id))).write(
         HoldingsCompanion(
           manualNavHistory: Value(encodeNavHistory(values)),
-          latestPrice: day == today ? Value(price) : const Value.absent(),
+          latestPrice: shouldUpdateLatest ? Value(price) : const Value.absent(),
           updatedAt: Value(recordedAt),
         ),
       );
-      await setSetting(historyFullRebuildKey, '1');
-      await setSetting(historySyncDirtyKey, historyDirtySet);
+      if (day != today) {
+        await setSetting(historyFullRebuildKey, '1');
+        await setSetting(historySyncDirtyKey, historyDirtySet);
+      }
     });
   }
 
