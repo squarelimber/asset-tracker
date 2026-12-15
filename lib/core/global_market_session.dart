@@ -101,7 +101,7 @@ QuoteMarketSession quoteMarketSession(QuoteMarket market, [DateTime? now]) {
   final offset = switch (market) {
     QuoteMarket.china || QuoteMarket.hongKong => 8,
     QuoteMarket.japan => 9,
-    QuoteMarket.us => _isUsDaylightTime(utc) ? -4 : -5,
+    QuoteMarket.us => isUsDaylightTime(utc) ? -4 : -5,
     _ => 0,
   };
   // Keep UTC flag so calendar arithmetic is independent of the device zone.
@@ -148,7 +148,9 @@ QuoteMarketSession quoteMarketSession(QuoteMarket market, [DateTime? now]) {
   return minutes < close ? QuoteMarketSession.open : QuoteMarketSession.closed;
 }
 
-bool _isUsDaylightTime(DateTime utc) {
+/// Whether [utc] falls inside US Eastern Daylight Time (second Sunday in March
+/// to first Sunday in November).
+bool isUsDaylightTime(DateTime utc) {
   final marchFirst = DateTime.utc(utc.year, 3, 1);
   final secondSunday = 1 + (DateTime.sunday - marchFirst.weekday) % 7 + 7;
   final novemberFirst = DateTime.utc(utc.year, 11, 1);

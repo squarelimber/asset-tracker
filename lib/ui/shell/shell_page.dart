@@ -50,14 +50,6 @@ class ShellPage extends StatelessWidget {
     '/review',
   };
 
-  static const _secondaryPaths = {
-    '/transactions',
-    '/alerts',
-    '/settings',
-    '/portfolio-analysis',
-    '/analysis-settings',
-    '/instrument',
-  };
   static const _analysisPaths = {
     '/earnings-calendar',
     '/product-earnings',
@@ -165,8 +157,9 @@ class _PhoneShell extends StatelessWidget {
     final palette = context.palette;
     final path = GoRouterState.of(context).uri.path;
     final hideNavigation =
-        ShellPage._secondaryPaths.contains(path) ||
-        ShellPage._analysisPaths.contains(path);
+        !ShellPage._rootTabPaths.contains(path) &&
+        path != '/holdings' &&
+        path != '/accounts';
     final selected = ShellPage._tabIndexForPath(path);
 
     return Scaffold(

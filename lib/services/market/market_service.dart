@@ -160,7 +160,8 @@ class MarketService {
     final clock = now ?? DateTime.now();
     final allHoldings = await _dao.getHoldings();
     final holdings = allHoldings.where((h) {
-      if (!AssetType.fromStorage(h.assetType).isMarketLinked ||
+      if (h.archived ||
+          !AssetType.fromStorage(h.assetType).isMarketLinked ||
           h.quantity <= 0) {
         return false;
       }
@@ -173,8 +174,14 @@ class MarketService {
       );
     }).toList();
     final fxCurrencies = allHoldings
-        .where((h) => h.quantity != 0 && h.currency.toUpperCase() != 'CNY')
-        .map((h) => h.currency)
+        .where(
+          (h) =>
+              !h.archived &&
+              h.quantity != 0 &&
+              !isFxLinked(h) &&
+              h.currency.toUpperCase() != 'CNY',
+        )
+        .map((h) => h.currency.toUpperCase())
         .toSet()
         .toList();
 

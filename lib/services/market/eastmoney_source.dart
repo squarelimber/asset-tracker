@@ -59,7 +59,7 @@ class EastmoneySource extends MarketDataSource {
       final item = navList.first as Map<String, dynamic>;
       final nav = double.tryParse(item['DWJZ']?.toString() ?? '');
       final changePct = double.tryParse(item['JZZZL']?.toString() ?? '');
-      if (nav == null || nav <= 0) {
+      if (nav == null || !nav.isFinite || nav <= 0) {
         return MarketQuote.failure(symbol, source, '净值异常');
       }
       final prev = (changePct == null ||

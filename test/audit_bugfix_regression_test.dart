@@ -7,6 +7,7 @@ import 'package:asset_tracker/core/analysis_keys.dart';
 import 'package:asset_tracker/core/enums.dart';
 import 'package:asset_tracker/core/formats.dart';
 import 'package:asset_tracker/core/history_sync.dart';
+import 'package:asset_tracker/core/market_session.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/cash_flow_adjustments.dart';
@@ -26,7 +27,9 @@ import 'package:asset_tracker/services/history_backfill_service.dart';
 import 'package:asset_tracker/services/market/history_source.dart';
 import 'package:asset_tracker/services/market/kline_source.dart';
 import 'package:asset_tracker/services/market/market_data_source.dart';
+import 'package:asset_tracker/services/market/market_service.dart';
 import 'package:asset_tracker/services/market/server_market_proxy.dart';
+import 'package:asset_tracker/services/market/sina_source.dart';
 import 'package:asset_tracker/services/market/tencent_quote_source.dart';
 import 'package:asset_tracker/services/portfolio_analysis_service.dart';
 import 'package:asset_tracker/sync/event_sync_service.dart';
@@ -49,10 +52,12 @@ import 'package:http/testing.dart';
 class _StubFallbackSource extends MarketDataSource {
   _StubFallbackSource(super.source);
   int calls = 0;
+  final fetchedSymbols = <String>[];
 
   @override
   Future<List<MarketQuote>> fetch(List<String> symbols) async {
     calls++;
+    fetchedSymbols.addAll(symbols);
     return [for (final s in symbols) MarketQuote.failure(s, source, 'fallback')];
   }
 }
@@ -1844,6 +1849,104 @@ void main() {
       expect(quotes, hasLength(95));
       expect(quotes.first.symbol, 'sh600000');
       expect(quotes.last.symbol, 'sh600094');
+    },
+  );
+
+  test(
+    'isHoldingMarketActive uses US DST in 2027+ fallback and MarketService skips archived/isFxLinked FX fetches',
+    () async {
+      // 2027-07-06 (Tue) is US EDT (UTC-4): 13:30 UTC == 09:30 EDT (open),
+      // 20:05 UTC == 16:05 EDT (closed, whereas hardcoded UTC-5 would say 15:05 open).
+      expect(
+        isHoldingMarketActive(
+          DateTime.utc(2027, 7, 6, 13, 30),
+          source: MarketSource.sina,
+          symbol: 'usAAPL',
+          currency: 'USD',
+        ),
+        isTrue,
+      );
+      expect(
+        isHoldingMarketActive(
+          DateTime.utc(2027, 7, 6, 20, 5),
+          source: MarketSource.sina,
+          symbol: 'usAAPL',
+          currency: 'USD',
+        ),
+        isFalse,
+      );
+
+      // MarketService must skip archived holdings & isFxLinked USD wealth FX lookups.
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '归档美股',
+          assetType: 'stock',
+          marketSource: const Value('sina'),
+          symbol: const Value('usAAPL'),
+          quantity: const Value(10),
+          costPrice: const Value(200),
+          latestPrice: const Value(210),
+          currency: const Value('USD'),
+          archived: const Value(true),
+        ),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '美元挂钩理财',
+          assetType: 'bank_wealth',
+          marketSource: const Value('forex'),
+          symbol: const Value('USD'),
+          quantity: const Value(1000),
+          costPrice: const Value(7.1),
+          latestPrice: const Value(7.2),
+          currency: const Value('USD'),
+        ),
+      );
+
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '港币活期',
+          assetType: 'savings',
+          marketSource: const Value('manual'),
+          quantity: const Value(500),
+          costPrice: const Value(1),
+          latestPrice: const Value(1),
+          currency: const Value('hkd'),
+        ),
+      );
+
+      final sinaStub = _StubFallbackSource(MarketSource.sina);
+      final fxStub = _StubFallbackSource(MarketSource.forex);
+      final service = MarketService(
+        dao,
+        sources: {MarketSource.sina: sinaStub, MarketSource.forex: fxStub},
+      );
+      final res = await service.refreshAll();
+      expect(res.failed, 0);
+      expect(sinaStub.calls, 0);
+      // Only the active non-isFxLinked HKD holding triggers an FX fetch (uppercased);
+      // archived USD stock and isFxLinked USD bank wealth are skipped.
+      expect(fxStub.calls, 1);
+      expect(fxStub.fetchedSymbols, ['HKD']);
+
+      // SinaSource rejects Infinity prices.
+      final infClient = MockClient(
+        (_) async => http.Response(
+          'var hq_str_sh600519="茅台,100,100,Infinity,${List.filled(30, '0').join(',')}";',
+          200,
+        ),
+      );
+      final infQuotes = await SinaSource(client: infClient).fetch(['sh600519']);
+      expect(infQuotes.single.isSuccess, isFalse);
     },
   );
 }

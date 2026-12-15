@@ -332,7 +332,7 @@ Middleware _auth(String? token) {
           final trace = AnalysisTrace()..enter('authentication');
           return Response.unauthorized(
               jsonEncode(trace.failure(const AnalysisProblem(
-                  'AUTH_INVALID', '服务器访问令牌无效，请检查 AI 分析设置。', status: 401))),
+                  'AUTH_INVALID', '服务器访问令牌无效，请检查「服务器与 AI」设置。', status: 401))),
               headers: {
                 'content-type': 'application/json; charset=utf-8',
                 'x-request-id': trace.id

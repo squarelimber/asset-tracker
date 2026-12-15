@@ -178,7 +178,9 @@ bool _isGlobalEquityOpen(QuoteMarket market, DateTime now) {
   if (session != QuoteMarketSession.unknown) return false;
   // Fallback for years outside the verified 2026 exchange holiday table.
   final utc = now.toUtc();
-  final offset = market == QuoteMarket.hongKong ? 8 : -5;
+  final offset = market == QuoteMarket.hongKong
+      ? 8
+      : (isUsDaylightTime(utc) ? -4 : -5);
   final local = utc.add(Duration(hours: offset));
   if (local.weekday == DateTime.saturday || local.weekday == DateTime.sunday) {
     return false;

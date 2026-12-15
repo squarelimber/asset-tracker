@@ -142,7 +142,7 @@ class GlobalQuoteSource {
       if (f.length < 4) return null;
       final price = double.tryParse(f[3]);
       final prev = double.tryParse(f[2]);
-      if (price == null || price <= 0 || prev == null || prev <= 0) return null;
+      if (price == null || !price.isFinite || price <= 0 || prev == null || !prev.isFinite || prev <= 0) return null;
       return _quote(def, price, price - prev, prev);
     }
     if (code.startsWith('rt_hk')) {
@@ -151,7 +151,7 @@ class GlobalQuoteSource {
       if (f.length < 7) return null;
       final price = double.tryParse(f[6]);
       final prev = double.tryParse(f[3]);
-      if (price == null || price <= 0 || prev == null || prev <= 0) return null;
+      if (price == null || !price.isFinite || price <= 0 || prev == null || !prev.isFinite || prev <= 0) return null;
       return _quote(def, price, price - prev, prev);
     }
     if (code.startsWith('gb_')) {
@@ -160,7 +160,7 @@ class GlobalQuoteSource {
       if (f.length < 5) return null;
       final price = double.tryParse(f[1]);
       final change = double.tryParse(f[4]);
-      if (price == null || price <= 0 || change == null || !change.isFinite) {
+      if (price == null || !price.isFinite || price <= 0 || change == null || !change.isFinite) {
         return null;
       }
       final prev = price - change;
@@ -173,7 +173,7 @@ class GlobalQuoteSource {
       final price = double.tryParse(f[1]);
       final change = double.tryParse(f[2]);
       final pct = double.tryParse(f[3]);
-      if (price == null || price <= 0 || change == null) return null;
+      if (price == null || !price.isFinite || price <= 0 || change == null || !change.isFinite) return null;
       return GlobalQuote(
         code: code,
         name: def.name,

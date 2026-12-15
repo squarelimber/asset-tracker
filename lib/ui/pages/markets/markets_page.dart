@@ -10,6 +10,7 @@ import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/global_market_session.dart';
+import '../../../core/market_session.dart';
 import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
@@ -168,6 +169,14 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
       final price = cached != null && cached.price > 0
           ? cached.price
           : (first.latestPrice > 0 ? first.latestPrice : first.costPrice);
+      final isTodayQuote =
+          cached != null &&
+          quoteObservationIsToday(
+            DateTime.now(),
+            fetchedAt: cached.fetchedAt,
+            quoteDate: cached.quoteDate,
+            source: MarketSource.fromStorage(first.marketSource),
+          );
 
       var totalQty = 0.0;
       var weightedCostSum = 0.0;
@@ -191,8 +200,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
           badge: type.label,
           currency: first.currency,
           price: price,
-          change: cached?.change,
-          changePct: cached?.changePct,
+          change: isTodayQuote ? cached.change : null,
+          changePct: isTodayQuote ? cached.changePct : null,
           unitCost: unitCost,
           holdings: active,
         ),

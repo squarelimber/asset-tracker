@@ -60,7 +60,7 @@ class SinaSource extends MarketDataSource {
           (rawPrevClose != null && rawPrevClose.isFinite && rawPrevClose > 0)
               ? rawPrevClose
               : null;
-      if (price <= 0) continue;
+      if (!price.isFinite || price <= 0) continue;
       map[symbol] = MarketQuote(
         symbol: symbol,
         source: source,

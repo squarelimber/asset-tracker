@@ -17,9 +17,12 @@ import 'category_earnings_summary_card.dart';
 import 'risk_metrics_card.dart';
 
 final statsProvider = FutureProvider<TradeStats>((ref) async {
-  final txns = await ref.watch(transactionsProvider.future);
-  final holdings = await ref.watch(holdingsProvider.future);
-  final rates = await ref.watch(transactionCnyRatesProvider.future);
+  final txnsFuture = ref.watch(transactionsProvider.future);
+  final holdingsFuture = ref.watch(holdingsProvider.future);
+  final ratesFuture = ref.watch(transactionCnyRatesProvider.future);
+  final txns = await txnsFuture;
+  final holdings = await holdingsFuture;
+  final rates = await ratesFuture;
   return const TradeStatsCalculator().compute(
     txns,
     holdings,
