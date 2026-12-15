@@ -2,54 +2,53 @@
 
 A local-first asset tracker for stocks, funds, gold, deposits, bank wealth products, crypto, property and liabilities. Your ledger stays on your device. The app looks up instrument codes with public market-data providers for names and prices.
 
-**v0.14.1** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.1/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.1/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.14.1)
+**v0.14.5** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.5/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.5/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.14.5)
 
 ## Why
 
-Asset Tracker combines a database on your device with prices from public market feeds. You can use it without creating an account. To share a ledger across your devices, you can run your own sync server.
+Asset Tracker combines a database on your device with prices from public market feeds. You can use it without creating an account. To share a ledger across your devices or enable AI portfolio analysis and server-side market quote caching, you can run your own self-hosted server.
 
 ## Features
 
 ### Tracking
 
 - **13 asset types** — cash, bank deposits, demand & fixed wealth products, bank wealth management (银行理财), stocks, on- & off-exchange funds, gold accumulation, bonds, crypto, futures, property, and liabilities (credit cards & loans)
-- **Add or edit a holding** — select the asset type first. Cash and liabilities need only a name and balance. Enter a code for mainland A-shares/ETFs, off-exchange funds (with Eastmoney fallback), HK/US stocks, bonds, gold, FX-linked bank wealth, or crypto to automatically identify or suggest the product name, then enter the share count and unit cost. You can keep a custom name or enter one manually when a lookup fails. Expand **更多选项** to change the purchase date, currency or risk level.
-- **Transaction history and corrections** — log buys, sells, dividends, income, expenses, transfers, card spending, and unit splits. View execution details and preview changes to trade amounts, quantities, or prices and their effect on linked holdings. Closed positions can reconcile a transposed sale quantity and price against the complete recorded share ledger. Date edits check historical balances before saving.
-- **Amount-based and share-based holdings** — a deposit account and a stock position are modelled the way they actually behave, with cost basis conserved across transfers and redemptions
-- **Liabilities tracked separately** — repayments and borrowing are plain transfers; debt never pollutes asset totals or allocation ratios
-- **Manual category override** — a gold ETF is a fund by product but gold by exposure; file it where it belongs and every allocation view follows
+- **Unified asset view & cross-account instruments** — browse holdings by **标的** (merged across accounts with multi-dimensional sorting and category filters), **账户** (native account management with net worth, liability breakdown, and allocation bars), or **流水** (full searchable ledger). Tap any instrument for its unified detail page with per-account breakdown, tracking charts, and transaction history.
+- **Add or edit a holding** — modern grouped-card form with automatic product-name lookup for A-shares/ETFs, off-exchange funds (with Eastmoney fallback), HK/US stocks, bonds, gold, FX-linked bank wealth, and crypto. Expand **更多选项** for purchase date, currency, or risk level.
+- **Balance calibration & cashflow attribution** — reconcile demand/wealth/cash accounts to real balances in one pass (`余额校准`) and attribute individual transactions as everyday operating cashflow vs. interest/investment gain so daily spending or repayments never distort investment returns.
+- **Credit cards & liabilities** — record statement and repayment dates to calculate today's interest-free days, surface upcoming repayment reminders and the best card to spend on in Overview, and log repayments by bill amount with optional post-repayment unbilled balance sync. Debt is tracked separately so it never pollutes asset totals or allocation ratios.
+- **Transaction history and corrections** — log buys, sells, dividends, income, expenses, transfers, card spending/repayments, calibrations, and unit splits. Preview linked-holding impacts before saving corrections, and guard date edits against historical balances.
+- **Manual category override** — a gold ETF is a fund by product but gold by exposure; file it where it belongs and every allocation view follows.
 
 ### Market data
 
-- **Automatic quotes from free public sources** — A-shares & exchange funds (Sina / Tencent), fund NAVs (Eastmoney), gold (SGE spot), FX rates, crypto (CoinGecko)
-- **Web endpoints as fallback** — on desktop, each source falls back to its CORS-friendly web twin if the primary fails
-- **Sanity guard** — a quote that jumps implausibly against the last known price is rejected instead of written (a mis-mapped ticker cannot fabricate a 99% loss)
-- **Manual NAV for bank wealth products** — record or backfill dated NAV observations. The editor suggests the last NAV on or before the selected date and asks before discarding an edited value. Historical valuations use the observed NAV on each recorded date and interpolate between observations.
-- **Corporate actions** — dividend cost-basis method (ex-dividend drops don't distort returns), unit splits, forward-adjusted price history
+- **Automatic quotes & global K-lines** — A-shares & exchange funds (Sina / Tencent), fund NAVs (Eastmoney), gold & crude oil (SGE / Eastmoney), FX rates, global major indices (US / HK / Asia-Pacific), and crypto (CoinGecko). Includes modern solid-candle K-line & intraday charts with `MA5/MA10/MA20`, volume, and crosshair inspection.
+- **Decoupled live refresh & fallback** — Overview pulls live quotes and updates today's snapshot immediately (with 15s intraday polling for active markets and CORS-friendly web fallbacks), while full history snapshot rebuilds run on demand from Settings or the Review banner.
+- **Optional server-side market proxy** — when connected to your self-hosted server, quotes and historical prices are cached server-side with automatic direct fallback.
+- **Sanity guard** — rejects non-finite or implausibly jumping quotes instead of corrupting cached valuations.
+- **Manual & batch NAV updates** — update multiple manual-NAV bank wealth or custom-priced holdings at once from the `[+]` sheet (**更新净值** tab) or directly from an instrument's header, with stale-NAV reminders on Overview. Historical valuations interpolate smoothly between dated observations.
+- **Corporate actions** — dividend cost-basis method (ex-dividend drops don't distort returns), unit splits, and forward-adjusted price history.
 
-### Analysis
+### Analysis & Review
 
-- **Investment analysis conversations** — open **总览 → 投资分析** from the app bar. Select an account and period, confirm your goals, and stream a six-section report covering performance, holdings, news and adjustment options. Read formatted sections, inspect evidence links, and compare allocation weights and the largest return contributions in charts. Ask follow-up questions against the same portfolio and news snapshot, stop generation, or retry a failed answer. Completed conversations and earlier reports remain available offline and can be exported with metric evidence and news links. Metrics and allocation simulations are calculated on the device. Failures include a request ID that matches structured server logs. This conversation update requires upgrading both the app and the complete server source and rebuilding the image. [Server configuration, diagnostics and data coverage](server/PORTFOLIO_ANALYSIS.md)
-- **Dashboard** — historical portfolio trends, estimated intraday portfolio P&L for covered holdings, per-holding daily P&L, and allocation by type and category
-- **Earnings calendars** — review daily portfolio profit or monthly profit by product. Daily details show each holding's contribution, including realized gains on sales whose proceeds leave the tracked portfolio.
-- **Category earnings** — compare profit and return by allocation category for this month, this year, or a custom period; expand a category to inspect its products, including closed positions.
-- **Risk statistics** — estimated Sharpe ratio and annualized volatility from consecutive usable daily snapshots, with an adjustable risk-free rate
-- **Multi-currency cost basis** — record the purchase-time FX rate per holding; currency gains and FX gains are accounted separately
-- **CSV export** — holdings, transactions, snapshots
+- **Overview dashboard** — metallic card-style net-worth hero card, live intraday P&L sparkline during market hours, actionable to-dos (repayments, allocation drift, stale manual NAVs), interactive donut allocation card, and rotating focus highlights.
+- **Review hub (复盘)** — net-worth & return trend chart with configurable valid statistics start date, unified portfolio performance metrics (TWR, XIRR, max drawdown, annualized volatility, Sharpe ratio, FX gain attribution), embedded monthly/yearly earnings calendar with inline daily breakdown, account health score, category earnings, and instrument earnings ranking (红黑榜).
+- **Instrument & account tracking curves** — per-instrument cumulative return, value-vs-cost curves, 12-month P&L bars, and unit NAV history, plus per-account net-worth and return curves.
+- **Built-in AI investment advisor** — embedded directly in **复盘** (configured alongside sync in **设置 → 服务器与 AI**). Select an account and period, stream a six-section report with charts and evidence links, ask follow-up questions offline-archived on device, and export reports. Metrics and allocation simulations run locally on device. [Server configuration, diagnostics and data coverage](server/PORTFOLIO_ANALYSIS.md)
+- **Multi-currency cost basis & CSV export** — record purchase-time FX rates to separate price gains from FX gains, and export holdings, detailed transactions, and snapshots to CSV.
 
 ### Display and navigation
 
-- **Phone navigation** — open alerts and settings from the overview. Pull down on the portfolio to refresh quotes. Open **账户 → 全部流水** for the full ledger, or select an account and open **交易流水** for its own records.
+- **Four-tab navigation & quick record** — **总览、资产、行情、复盘** as peer root tabs with a centered `[+]` quick-record sheet (trade, transfer/repayment, balance calibration / batch NAV update, add holding) and a persistent top-right **设置** entry. Secondary detail pages hide the phone bottom bar and support step-by-step predictive back navigation.
 - **Color themes** — open **设置 → 显示 → 配色方案** to choose 石墨灰 (default), 象牙纸, 深海琥珀, 白瓷鸢尾 or 可可月光. Each device remembers its selection.
-- **Phone back navigation** — return from a holding to the list that opened it, with the list state preserved. From a bottom tab's main page, Back takes you directly to 总览.
+- **Privacy mode** — one toggle masks balances, costs, and P&L across Overview, Assets, Markets, and detail views.
 
 ### Peace of mind
 
-- **Local-first & private** — SQLite on device (IndexedDB on web). No account, no cloud, no analytics
-- **Optional self-hosted sync** — run your own Dart sync server (Docker included). Set `ASSET_SYNC_TOKEN` when binding to a network interface, including in Docker and NAS deployments. Clients reconcile independently recorded trades and skip uploading when the merged data already matches the server.
-- **Rule-engine alerts** — concentration risk, allocation drift, daily drawdown, cashflow reminders (loan / maturity / auto-invest dates); fired rules push local notifications, once per rule per day
-- **Privacy mode** — one toggle masks every amount on the overview
-- **Backup & restore** — JSON export/import preserves record IDs, transfer links, archived holdings, and the transaction timestamps used to validate historical snapshots
+- **Local-first & private** — SQLite on device (IndexedDB on web). No account, no cloud requirement, no analytics.
+- **Optional self-hosted server (Sync + AI + Market Proxy)** — run your own Dart/shelf server (Docker included) configured in **设置 → 服务器与 AI**. Set `ASSET_SYNC_TOKEN` when binding to a network interface. Supports ledger reconciliation, UUIDv7 + HLC incremental event sync, cloud version history with one-click rollback (`forcePullFromRemote`), and server-side quote/history caching.
+- **Rule-engine alerts** — concentration risk, allocation drift, daily drawdown, and cashflow reminders; fired rules push local notifications once per rule per day.
+- **Backup & restore** — JSON export/import preserves record IDs, transfer links, archived holdings, performance settings, and transaction timestamps used to validate historical snapshots.
 
 ## Tech Stack
 
@@ -58,9 +57,9 @@ Asset Tracker combines a database on your device with prices from public market 
 | Framework | Flutter (Dart) |
 | State | Riverpod |
 | Database | Drift (SQLite; sqlite3.wasm on web) |
-| Charts | fl_chart |
-| Market data | Sina / Tencent / Eastmoney / SGE / CoinGecko free endpoints |
-| Sync | Optional self-hosted Dart (shelf) server with ledger reconciliation |
+| Charts | fl_chart & custom canvas K-line / tracking painters |
+| Market data | Sina / Tencent / Eastmoney / SGE / CoinGecko free endpoints (+ optional server proxy) |
+| Server | Optional self-hosted Dart (shelf) server for multi-device sync, market proxy & AI analysis (Docker) |
 | CI | GitHub Actions (analyze → test → web / Windows / Android builds, Pages deploy) |
 
 ## Getting Started
@@ -94,13 +93,13 @@ One-command full verification (analyze + tests + all-platform builds):
 ```
 lib/
   app/          # entry, providers, routing, theme
-  core/         # constants, symbols, formatting, responsive layout
-  data/         # drift tables & DAOs
-  domain/       # calculators (portfolio, cost basis, earnings, smooth history), rule engine
-  services/     # market data, alerts, backup, snapshots, migrations, CSV export
-  sync/         # multi-device sync, wire format, and merge client
-  ui/           # design tokens, shell, shared components, pages
-server/         # optional self-hosted sync server (Dart/shelf, Docker)
+  core/         # constants, symbols, market sessions, formatting, responsive layout
+  data/         # drift tables & DAOs (schema v20)
+  domain/       # calculators (portfolio, cost basis, earnings, tracking series, smooth history), rule engine
+  services/     # market data, AI analysis, alerts, backup, snapshots, history backfill, CSV export
+  sync/         # multi-device sync, event sync, wire format, and merge client
+  ui/           # design tokens, shell, shared components, pages (overview, assets, markets, review, settings)
+server/         # optional self-hosted server (sync, market proxy, AI analysis; Dart/shelf, Docker)
 ```
 
 ## Releases
