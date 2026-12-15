@@ -3,23 +3,29 @@ import 'dart:convert';
 import 'package:asset_tracker/app/category_earnings_provider.dart';
 import 'package:asset_tracker/app/providers.dart';
 import 'package:asset_tracker/app/theme.dart';
+import 'package:asset_tracker/core/analysis_keys.dart';
 import 'package:asset_tracker/core/enums.dart';
 import 'package:asset_tracker/core/formats.dart';
 import 'package:asset_tracker/core/history_sync.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
+import 'package:asset_tracker/domain/cash_flow_adjustments.dart';
+import 'package:asset_tracker/domain/credit_card_cycle.dart';
 import 'package:asset_tracker/domain/holding_valuation.dart';
 import 'package:asset_tracker/domain/instrument_registry.dart';
 import 'package:asset_tracker/domain/nice_ticks.dart';
 import 'package:asset_tracker/domain/performance_metrics.dart';
 import 'package:asset_tracker/domain/portfolio_intraday.dart';
 import 'package:asset_tracker/domain/range_stats.dart';
+import 'package:asset_tracker/domain/smooth_history.dart';
 import 'package:asset_tracker/domain/transaction_service.dart';
 import 'package:asset_tracker/services/history_backfill_service.dart';
 import 'package:asset_tracker/services/market/history_source.dart';
 import 'package:asset_tracker/services/market/kline_source.dart';
 import 'package:asset_tracker/services/market/market_data_source.dart';
 import 'package:asset_tracker/services/market/server_market_proxy.dart';
+import 'package:asset_tracker/services/market/tencent_quote_source.dart';
+import 'package:asset_tracker/services/portfolio_analysis_service.dart';
 import 'package:asset_tracker/sync/event_sync_service.dart';
 import 'package:asset_tracker/sync/sync_api.dart';
 import 'package:asset_tracker/sync/sync_service.dart';
@@ -1004,6 +1010,532 @@ void main() {
       tSub.close();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 1));
+    },
+  );
+
+  test(
+    'SyncService.forcePullFromRemote leaves no stale tombstones so subsequent sync preserves restored rows',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      // Seed local rows that exist before rollback.
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '本地账户', type: 'general'),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '本地持仓',
+          assetType: 'cash',
+          quantity: const Value(5000),
+          costPrice: const Value(5000),
+          latestPrice: const Value(1),
+        ),
+      );
+
+      // Remote rollback revision carries an older timestamp than "now".
+      final older = DateTime.utc(2026, 12, 1, 8, 0).toIso8601String();
+      var remoteSnapshot = <String, dynamic>{
+        'accounts': [
+          {
+            'id': accId,
+            'name': '回滚后的账户',
+            'type': 'general',
+            'currency': 'CNY',
+            'note': null,
+            'createdAt': older,
+            'updatedAt': older,
+          },
+        ],
+        'holdings': [
+          {
+            'id': 1,
+            'accountId': accId,
+            'name': '回滚后的持仓',
+            'assetType': 'cash',
+            'marketSource': 'manual',
+            'symbol': null,
+            'quantity': 2000.0,
+            'costPrice': 2000.0,
+            'costRecorded': true,
+            'latestPrice': 1.0,
+            'costFxRate': null,
+            'purchaseDate': null,
+            'riskLevel': null,
+            'categoryOverride': null,
+            'currency': 'CNY',
+            'note': null,
+            'archived': false,
+            'createdAt': older,
+            'updatedAt': older,
+          },
+        ],
+        'transactions': <dynamic>[],
+        'snapshots': <dynamic>[],
+        'alertRules': <dynamic>[],
+      };
+      var remoteTombstones = <dynamic>[];
+      var rev = 3;
+
+      final client = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/sync') {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'rev': rev,
+                'snapshot': remoteSnapshot,
+                'tombstones': remoteTombstones,
+              }),
+            ),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'PUT' && req.url.path == '/api/sync') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          remoteSnapshot = Map<String, dynamic>.from(body['snapshot'] as Map);
+          remoteTombstones = List<dynamic>.from(body['tombstones'] as List);
+          rev++;
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({'ok': true, 'rev': rev})),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final sync = SyncService(
+        dao,
+        apiFactory: (url, token) => SyncApi(url, token: token, client: client),
+      );
+      final pulled = await sync.forcePullFromRemote(
+        target: (url: 'http://sync.local', token: null),
+      );
+      expect(pulled.ok, isTrue, reason: pulled.message);
+      expect(await dao.getTombstones(), isEmpty);
+      expect((await dao.getHoldings()).single.name, '回滚后的持仓');
+
+      // Subsequent normal LWW sync must keep the restored rows instead of
+      // deleting them via minted local tombstones.
+      await dao.setSetting(SyncSettingsKeys.serverUrl, 'http://sync.local');
+      final next = await sync.sync();
+      expect(next.ok, isTrue, reason: next.message);
+      final holdings = await dao.getHoldings();
+      expect(holdings, hasLength(1));
+      expect(holdings.single.name, '回滚后的持仓');
+      expect(holdings.single.quantity, closeTo(2000, 1e-6));
+    },
+  );
+
+  test(
+    'EventSyncService does not advance pull cursor past concurrent remote events on push',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      await dao.recordLedgerEvent(
+        eventId: 'local-ev-push',
+        hlc: '2026-12-15T01:00:00.000Z-0000-local',
+        deviceId: 'local',
+        entityTable: 'accounts',
+        entityUuid: 'acc-local-only',
+        op: 'upsert',
+        payloadJson: jsonEncode({'name': '本地', 'type': 'general'}),
+        synced: false,
+      );
+
+      final seenSince = <String>[];
+      var pullCount = 0;
+      final client = MockClient((req) async {
+        http.Response jsonUtf8(Object data) => http.Response.bytes(
+          utf8.encode(jsonEncode(data)),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+        if (req.method == 'GET' && req.url.path == '/api/sync/events') {
+          seenSince.add(req.url.queryParameters['since'] ?? '');
+          pullCount++;
+          if (pullCount == 1) {
+            return jsonUtf8({
+              'events': [
+                {
+                  'seq': 1,
+                  'eventId': 'remote-ev-1',
+                  'entityTable': 'accounts',
+                  'entityUuid': 'acc-r1',
+                  'op': 'upsert',
+                  'payload': {'name': '远端1', 'type': 'general'},
+                  'hlc': '2026-12-15T00:00:01.000Z-0000-r',
+                  'deviceId': 'r',
+                },
+              ],
+              'lastSeq': 1,
+            });
+          }
+          // Second sync returns seq 2 that arrived concurrently before push got seq 3.
+          return jsonUtf8({
+            'events': [
+              {
+                'seq': 2,
+                'eventId': 'remote-ev-2',
+                'entityTable': 'accounts',
+                'entityUuid': 'acc-r2',
+                'op': 'upsert',
+                'payload': {'name': '并发远端2', 'type': 'general'},
+                'hlc': '2026-12-15T00:00:02.000Z-0000-r',
+                'deviceId': 'r',
+              },
+            ],
+            'lastSeq': 3,
+          });
+        }
+        if (req.method == 'POST' && req.url.path == '/api/sync/events') {
+          // Concurrent remote event got seq 2, our pushed event got seq 3.
+          return jsonUtf8({'accepted': 1, 'duplicates': 0, 'lastSeq': 3});
+        }
+        return http.Response('not found', 404);
+      });
+
+      final eventSync = EventSyncService(
+        dao,
+        apiFactory: (url, token, deviceId) =>
+            SyncApi(url, token: token, deviceId: deviceId, client: client),
+      );
+      final r1 = await eventSync.sync(
+        target: (url: 'http://sync.local', token: null),
+      );
+      expect(r1.ok, isTrue, reason: r1.message);
+      // Cursor must remain at pulled seq 1, NOT jump to push's lastSeq 3.
+      expect(await dao.getSetting(SyncSettingsKeys.lastEventSeq), '1');
+
+      final r2 = await eventSync.sync(
+        target: (url: 'http://sync.local', token: null),
+      );
+      expect(r2.ok, isTrue, reason: r2.message);
+      expect(seenSince, ['0', '1']);
+      expect(
+        (await dao.getAccounts()).map((a) => a.name),
+        containsAll(['远端1', '并发远端2']),
+      );
+    },
+  );
+
+  test(
+    'operating cash calibration withdrawing accumulated gain yields zero fake loss',
+    () {
+      final now = DateTime(2026, 12, 14, 15, 0);
+      // Yesterday: 余额宝 value=10200 (cost=10000, accumulated gain=+200).
+      final yesterday = SnapshotRow(
+        date: '2026-12-13',
+        currency: 'CNY',
+        totalValue: 10200,
+        totalCost: 10000,
+        liabilities: 0,
+        holdingValues: encodeHoldingValues([
+          const DayHoldingValue(
+            holdingId: 1,
+            name: '余额宝',
+            type: AssetType.cash,
+            value: 10200,
+            cost: 10000,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 12, 13, 23),
+      );
+      // Today: calibrated down by -1000 (cost fell proportionally by -980.39,
+      // so balance=9200, cost=9019.61). True intraday market profit is 0.
+      const costDelta = -1000.0 * (10000.0 / 10200.0);
+      final cash = HoldingRow(
+        id: 1,
+        accountId: 1,
+        name: '余额宝',
+        assetType: AssetType.cash.storageName,
+        marketSource: 'manual',
+        quantity: 9200,
+        costPrice: 10000 + costDelta,
+        latestPrice: 1,
+        currency: 'CNY',
+        archived: false,
+        costRecorded: true,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: now,
+      );
+      final today = SnapshotRow(
+        date: '2026-12-14',
+        currency: 'CNY',
+        totalValue: 9200,
+        totalCost: 10000 + costDelta,
+        liabilities: 0,
+        holdingValues: encodeHoldingValues([
+          DayHoldingValue(
+            holdingId: 1,
+            name: '余额宝',
+            type: AssetType.cash,
+            value: 9200,
+            cost: 10000 + costDelta,
+            liability: false,
+          ),
+        ]),
+        createdAt: now,
+      );
+      final calib = TransactionRow(
+        id: 10,
+        accountId: 1,
+        holdingId: 1,
+        cashSourceId: 1,
+        type: TransactionType.calibration.storageName,
+        quantity: -1000,
+        price: 9200,
+        amount: 1000,
+        currency: 'CNY',
+        occurredAt: now.subtract(const Duration(hours: 1)),
+        costMoved: true,
+        costMovedAmount: costDelta,
+        internalMove: false,
+        updatedAt: now,
+      );
+
+      final adj = cashFlowAdjustmentsBetween(
+        yesterday,
+        today,
+        transactions: [calib],
+      );
+      expect(adj.verified, isTrue);
+      final rawDiff =
+          (today.totalValue - today.totalCost) -
+          (yesterday.totalValue - yesterday.totalCost);
+      expect(rawDiff + adj.total, closeTo(0.0, 1e-6));
+
+      final intraday = intradayPortfolioProfit(
+        baseline: yesterday,
+        holdings: [cash],
+        transactions: [calib],
+        rates: const {},
+        now: now,
+      );
+      expect(intraday, closeTo(0.0, 1e-6));
+    },
+  );
+
+  test(
+    'SmoothHistoryCalculator.sharePriceSeries anchors at purchaseDate when manualNavHistory is empty',
+    () {
+      final holding = HoldingRow(
+        id: 1,
+        accountId: 1,
+        name: '稳健理财',
+        assetType: AssetType.bankWealth.storageName,
+        marketSource: 'manual',
+        quantity: 1000,
+        costPrice: 1.0,
+        latestPrice: 1.1,
+        currency: 'CNY',
+        archived: false,
+        costRecorded: true,
+        purchaseDate: DateTime(2026, 12, 5),
+        createdAt: DateTime(2026, 12, 5),
+        updatedAt: DateTime(2026, 12, 15),
+      );
+      final series = const SmoothHistoryCalculator().sharePriceSeries(
+        holding,
+        DateTime(2026, 1, 1), // far earlier than purchaseDate
+        DateTime(2026, 12, 15),
+      );
+      // On purchaseDate (Dec 5), price must be costPrice (1.0), not partway up.
+      expect(series(DateTime(2026, 12, 5)), closeTo(1.0, 1e-6));
+      // Halfway (Dec 10) between Dec 5 and Dec 15 -> geometric midpoint sqrt(1.1).
+      expect(
+        series(DateTime(2026, 12, 10)),
+        closeTo(geometricInterpolate(1.0, 1.1, 5, 10), 1e-6),
+      );
+      // Today (Dec 15) -> 1.10.
+      expect(series(DateTime(2026, 12, 15)), closeTo(1.10, 1e-6));
+    },
+  );
+
+  test(
+    'recordRepayment pairs pre-repayment calibration so remove() reverses both atomically and rejects backdated unbilled',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final service = TransactionService(dao);
+
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      final cashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '储蓄卡',
+          assetType: 'savings',
+          quantity: const Value(10000),
+          costPrice: const Value(10000),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      final cardId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '信用卡',
+          assetType: 'liability',
+          quantity: const Value(1000),
+          costPrice: const Value(1),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+
+      final now = DateTime.now();
+      final yesterday = DateTime(now.year, now.month, now.day - 1, 12);
+      final rejected = await service.recordRepayment(
+        accountId: accId,
+        sourceHoldingId: cashId,
+        liabilityHoldingId: cardId,
+        amount: 2000,
+        remainingUnbilled: 500,
+        occurredAt: yesterday,
+      );
+      expect(rejected.ok, isFalse);
+
+      // Today's repayment with unbilled creates paired calibration + transferOut.
+      final res = await service.recordRepayment(
+        accountId: accId,
+        sourceHoldingId: cashId,
+        liabilityHoldingId: cardId,
+        amount: 2000,
+        remainingUnbilled: 500,
+        occurredAt: DateTime(now.year, now.month, now.day, 10),
+      );
+      expect(res.ok, isTrue, reason: res.message);
+      expect((await dao.getHolding(cashId))!.quantity, closeTo(8000, 1e-6));
+      expect((await dao.getHolding(cardId))!.quantity, closeTo(500, 1e-6));
+      final txns = await dao.getTransactions();
+      expect(txns, hasLength(2));
+      expect(txns.every((t) => t.redemptionGroup!.startsWith('repay:')), isTrue);
+
+      // Deleting the repayment leg must atomically undo the paired calibration too.
+      final transferRow = txns.firstWhere((t) => t.type == 'transfer_out');
+      final removed = await service.remove(transferRow.id);
+      expect(removed.ok, isTrue, reason: removed.message);
+      expect(await dao.getTransactions(), isEmpty);
+      expect((await dao.getHolding(cashId))!.quantity, closeTo(10000, 1e-6));
+      expect((await dao.getHolding(cardId))!.quantity, closeTo(1000, 1e-6));
+    },
+  );
+
+  test(
+    'hasRepaymentForDueCycle ignores opening debt and avoids overlap when statementDay == repaymentDay',
+    () {
+      final openingDebt = TransactionRow(
+        id: 1,
+        accountId: 1,
+        holdingId: 10,
+        cashTargetId: 10,
+        type: 'transfer_in',
+        amount: 3000,
+        currency: 'CNY',
+        occurredAt: DateTime(2026, 12, 10),
+        costMoved: false,
+        internalMove: false,
+        opensHolding: true,
+        updatedAt: DateTime(2026, 12, 10),
+      );
+      expect(
+        hasRepaymentForDueCycle(
+          [openingDebt],
+          liabilityId: 10,
+          dueDate: DateTime(2026, 12, 15),
+          statementDay: 15,
+        ),
+        isFalse,
+      );
+
+      // Statement day == repayment day (15th): a repayment on Dec 15 counts for
+      // Dec 15 cycle, NOT for Jan 15 cycle.
+      final decRepay = TransactionRow(
+        id: 2,
+        accountId: 1,
+        cashSourceId: 1,
+        cashTargetId: 10,
+        type: 'transfer_out',
+        amount: 3000,
+        currency: 'CNY',
+        occurredAt: DateTime.utc(2026, 12, 15, 2, 0),
+        costMoved: true,
+        internalMove: false,
+        updatedAt: DateTime.utc(2026, 12, 15, 2, 0),
+      );
+      expect(
+        hasRepaymentForDueCycle(
+          [decRepay],
+          liabilityId: 10,
+          dueDate: DateTime(2026, 12, 15),
+          statementDay: 15,
+        ),
+        isTrue,
+      );
+      expect(
+        hasRepaymentForDueCycle(
+          [decRepay],
+          liabilityId: 10,
+          dueDate: DateTime(2027, 1, 15),
+          statementDay: 15,
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'loadAnalysisConnection falls back to sync server when analysisServerUrlKey is blank',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      await dao.setSetting(SyncSettingsKeys.serverUrl, 'https://sync.example.com');
+      await dao.setSetting(SyncSettingsKeys.token, 'sync-secret');
+      await dao.setSetting(analysisServerUrlKey, '   ');
+      await dao.setSetting(analysisServerTokenKey, '');
+
+      final conn = await loadAnalysisConnection(dao);
+      expect(conn.url, 'https://sync.example.com');
+      expect(conn.token, 'sync-secret');
+    },
+  );
+
+  test(
+    'TencentQuoteSource infers USD/HKD currencies and matches bare US response keys',
+    () async {
+      final client = MockClient((req) async {
+        final fields = List.filled(34, '0');
+        fields[1] = 'Test';
+        fields[3] = '150.25';
+        fields[4] = '148.00';
+        fields[30] = '2026-12-15 16:00:00';
+        fields[31] = '2.25';
+        fields[32] = '1.52';
+        return http.Response.bytes(
+          utf8.encode(
+            'v_usAAPL="${fields.join('~')}";v_hk00700="${fields.join('~')}";',
+          ),
+          200,
+        );
+      });
+      final quotes = await TencentQuoteSource(
+        client: client,
+      ).fetch(['usAAPL.OQ', 'hk00700']);
+      expect(quotes[0].isSuccess, isTrue);
+      expect(quotes[0].currency, 'USD');
+      expect(quotes[1].isSuccess, isTrue);
+      expect(quotes[1].currency, 'HKD');
     },
   );
 }

@@ -69,8 +69,22 @@ class TencentQuoteSource extends MarketDataSource {
         // latin1 maps every raw byte 1:1, preserving all ASCII fields;
         // Chinese names come from the request mapping, never from this text.
         final quotes = _parse(latin1.decode(resp.bodyBytes, allowInvalid: true));
+        final lowerQuotes = {
+          for (final entry in quotes.entries) entry.key.toLowerCase(): entry.value,
+        };
         for (final symbol in batch) {
-          final q = quotes[requestOf[symbol]];
+          final reqCode = requestOf[symbol];
+          MarketQuote? q;
+          if (reqCode != null) {
+            final lowerReq = reqCode.toLowerCase();
+            q = quotes[reqCode] ?? lowerQuotes[lowerReq];
+            if (q == null && lowerReq.startsWith('us')) {
+              final dot = lowerReq.indexOf('.');
+              if (dot > 2) {
+                q = lowerQuotes[lowerReq.substring(0, dot)];
+              }
+            }
+          }
           if (q == null) {
             results.add(MarketQuote.failure(symbol, source, '无行情'));
           } else {
@@ -97,10 +111,9 @@ class TencentQuoteSource extends MarketDataSource {
 
   /// Maps the user-facing symbol to the Tencent request code.
   String _requestCode(String symbol) {
-    if (_goldAliases.contains(symbol.toUpperCase())) return 'hf_XAU';
-    final fx = _fxSymbols[symbol.toUpperCase()];
-    if (fx != null) return fx;
-    return symbol;
+    final trimmed = symbol.trim();
+    if (_goldAliases.contains(trimmed.toUpperCase())) return 'hf_XAU';
+    return _fxSymbols[trimmed.toUpperCase()] ?? trimmed;
   }
 
   Map<String, MarketQuote> _parse(String text) {
@@ -130,12 +143,18 @@ class TencentQuoteSource extends MarketDataSource {
     final change = double.tryParse(f[31]);
     final changePct = double.tryParse(f[32]);
     if (price == null || price <= 0) return;
+    final lower = code.toLowerCase();
+    final currency = lower.startsWith('hk')
+        ? 'HKD'
+        : lower.startsWith('us')
+        ? 'USD'
+        : 'CNY';
     map[code] = MarketQuote(
       symbol: code,
       source: source,
       name: '',
       price: price,
-      currency: 'CNY',
+      currency: currency,
       prevClose: (prev == null || prev <= 0) ? null : prev,
       change: change,
       changePct: changePct == null ? null : changePct / 100,

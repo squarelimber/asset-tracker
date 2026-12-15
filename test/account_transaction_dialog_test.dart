@@ -312,6 +312,11 @@ void main() {
         ),
       );
 
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 10);
+      final dueDate = DateTime(today.year, today.month, today.day + 3);
+      final nextDueDate = DateTime(today.year, today.month + 1, today.day + 3);
+
       // 1. Repay bill 3200 with optional unbilled 1800 -> cash 6800, card 1800.
       final res1 = await service.recordRepayment(
         accountId: bankAcc,
@@ -319,20 +324,19 @@ void main() {
         liabilityHoldingId: cardId,
         amount: 3200,
         remainingUnbilled: 1800,
-        occurredAt: DateTime(2026, 12, 22),
+        occurredAt: today,
       );
       expect(res1.ok, isTrue, reason: res1.message);
       expect((await dao.getHolding(cashId))!.quantity, 6800);
       expect((await dao.getHolding(cardId))!.quantity, 1800);
 
-      // Billing cycle reminder should now treat Dec 25 cycle as repaid.
+      // Billing cycle reminder should now treat the current cycle as repaid.
       final txnsAfter1 = await dao.getTransactions();
       expect(
         hasRepaymentForDueCycle(
           txnsAfter1,
           liabilityId: cardId,
-          dueDate: DateTime(2026, 12, 25),
-          statementDay: 5,
+          dueDate: dueDate,
         ),
         isTrue,
       );
@@ -340,8 +344,7 @@ void main() {
         hasRepaymentForDueCycle(
           txnsAfter1,
           liabilityId: cardId,
-          dueDate: DateTime(2027, 1, 25),
-          statementDay: 5,
+          dueDate: nextDueDate,
         ),
         isFalse,
       );
@@ -353,7 +356,7 @@ void main() {
         sourceHoldingId: cashId,
         liabilityHoldingId: cardId,
         amount: 2500,
-        occurredAt: DateTime(2026, 12, 23),
+        occurredAt: today,
       );
       expect(res2.ok, isTrue, reason: res2.message);
       expect((await dao.getHolding(cashId))!.quantity, 4300);
@@ -367,7 +370,7 @@ void main() {
         liabilityHoldingId: cardId,
         amount: 5000,
         remainingUnbilled: 500,
-        occurredAt: DateTime(2026, 12, 24),
+        occurredAt: today,
       );
       expect(res3.ok, isFalse);
       expect((await dao.getHolding(cashId))!.quantity, 4300);

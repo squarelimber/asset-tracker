@@ -200,12 +200,100 @@ class SyncStore {
 
   /// Restores [targetRev] as a brand-new forward revision so connected devices
   /// converge cleanly without revision number regressions.
+  ///
+  /// Re-stamps restored rows' `updatedAt` to `now` and synthesizes tombstones
+  /// for rows present in HEAD but absent from [targetRev] so other synced
+  /// devices converge to the rollback instead of overwriting it via LWW.
   ({int rev, int restoredFrom})? rollbackTo(int targetRev, {String? deviceId}) {
     final archived = readRevision(targetRev);
     if (archived == null) return null;
+    final current = read();
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    String rowKey(String table, Map<String, dynamic> row) {
+      if (table == 'snapshots') {
+        return '${row['date']}|${row['currency'] ?? 'CNY'}';
+      }
+      return '${row['id']}';
+    }
+
+    final restoredSnapshot = <String, dynamic>{};
+    final restoredKeysByTable = <String, Set<String>>{};
+    for (final entry in archived.snapshot.entries) {
+      final val = entry.value;
+      if (val is List) {
+        final keys = <String>{};
+        final stamped = <dynamic>[];
+        for (final item in val) {
+          if (item is Map) {
+            final copy = Map<String, dynamic>.from(item);
+            copy['updatedAt'] = nowIso;
+            if (entry.key == 'snapshots') {
+              copy['createdAt'] = nowIso;
+            }
+            keys.add(rowKey(entry.key, copy));
+            stamped.add(copy);
+          } else {
+            stamped.add(item);
+          }
+        }
+        restoredSnapshot[entry.key] = stamped;
+        restoredKeysByTable[entry.key] = keys;
+      } else {
+        restoredSnapshot[entry.key] = val;
+      }
+    }
+
+    final mergedTombstones = <String, Map<String, dynamic>>{};
+    for (final t in archived.tombstones) {
+      if (t is Map) {
+        final copy = Map<String, dynamic>.from(t);
+        final tk = '${copy['rowKey'] ?? copy['key'] ?? ''}';
+        if (tk.isEmpty) continue;
+        copy['rowKey'] = tk;
+        copy.remove('key');
+        mergedTombstones['${copy['table']}::$tk'] = copy;
+      }
+    }
+    if (current != null) {
+      for (final t in current.tombstones) {
+        if (t is Map) {
+          final copy = Map<String, dynamic>.from(t);
+          final table = '${copy['table'] ?? ''}';
+          final tk = '${copy['rowKey'] ?? copy['key'] ?? ''}';
+          if (table.isEmpty || tk.isEmpty) continue;
+          final keepKeys = restoredKeysByTable[table] ?? const <String>{};
+          if (!keepKeys.contains(tk)) {
+            mergedTombstones['$table::$tk'] = {
+              'table': table,
+              'rowKey': tk,
+              'deletedAt': nowIso,
+            };
+          }
+        }
+      }
+      for (final entry in current.snapshot.entries) {
+        final val = entry.value;
+        if (val is! List) continue;
+        final keepKeys = restoredKeysByTable[entry.key] ?? const <String>{};
+        for (final item in val) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final rk = rowKey(entry.key, map);
+          if (!keepKeys.contains(rk)) {
+            mergedTombstones['${entry.key}::$rk'] = {
+              'table': entry.key,
+              'rowKey': rk,
+              'deletedAt': nowIso,
+            };
+          }
+        }
+      }
+    }
+
     final written = write(
-      archived.snapshot,
-      archived.tombstones,
+      restoredSnapshot,
+      mergedTombstones.values.toList(),
       deviceId: deviceId ?? 'rollback:$targetRev',
     );
     return (rev: written.rev, restoredFrom: targetRev);

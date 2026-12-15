@@ -176,13 +176,18 @@ class _TransactionDetails extends ConsumerWidget {
               Wrap(
                 spacing: T.s2,
                 children: [
-                  TextButton.icon(
-                    onPressed: () =>
-                        Navigator.pop(context, _TransactionAction.correct),
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    label: const Text('更正交易'),
-                  ),
-                  if (canEditDate)
+                  if (type != TransactionType.calibration &&
+                      !(transaction.redemptionGroup?.startsWith('repay:') ??
+                          false))
+                    TextButton.icon(
+                      onPressed: () =>
+                          Navigator.pop(context, _TransactionAction.correct),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('更正交易'),
+                    ),
+                  if (canEditDate &&
+                      !(transaction.redemptionGroup?.startsWith('repay:') ??
+                          false))
                     TextButton(
                       onPressed: () =>
                           Navigator.pop(context, _TransactionAction.editDate),

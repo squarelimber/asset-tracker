@@ -21,21 +21,27 @@ import '../sync/sync_service.dart';
 
 typedef AnalysisConnection = ({String url, String token});
 
-/// Copy the connection used by v0.12.0 once. Future changes belong to AI.
+/// Loads the effective AI advisor server connection. Falls back to the
+/// unified self-hosted sync server whenever [analysisServerUrlKey] is unset
+/// or blank, without persisting an empty string that would lock out fallback.
 Future<AnalysisConnection> loadAnalysisConnection(AssetDao dao) =>
     dao.transaction(() async {
-      var url = await dao.getSetting(analysisServerUrlKey);
-      if (url == null) {
-        url = await dao.getSetting(SyncSettingsKeys.serverUrl) ?? '';
-        await dao.setSetting(analysisServerUrlKey, url);
-        await dao.setSetting(
-          analysisServerTokenKey,
-          await dao.getSetting(SyncSettingsKeys.token) ?? '',
-        );
+      final rawUrl = await dao.getSetting(analysisServerUrlKey);
+      final url = (rawUrl ?? '').trim();
+      if (url.isEmpty) {
+        final syncUrl = (await dao.getSetting(SyncSettingsKeys.serverUrl) ?? '')
+            .trim();
+        final syncToken = (await dao.getSetting(SyncSettingsKeys.token) ?? '')
+            .trim();
+        if (rawUrl == null && syncUrl.isNotEmpty) {
+          await dao.setSetting(analysisServerUrlKey, syncUrl);
+          await dao.setSetting(analysisServerTokenKey, syncToken);
+        }
+        return (url: syncUrl, token: syncToken);
       }
       return (
         url: url,
-        token: await dao.getSetting(analysisServerTokenKey) ?? '',
+        token: (await dao.getSetting(analysisServerTokenKey) ?? '').trim(),
       );
     });
 
@@ -239,7 +245,7 @@ AnalysisFailure analysisResponseFailure(int status, String raw) {
     }
   } catch (_) {}
   return AnalysisFailure(switch (status) {
-    401 || 403 => '服务器访问令牌无效，请检查 AI 分析设置。',
+    401 || 403 => '服务器访问令牌无效，请检查「服务器与 AI」设置。',
     404 => '当前服务器缺少此功能，请升级服务端。',
     429 => '已有分析正在生成或服务限流，请稍后重试。',
     503 => '服务端尚未配置模型接口和模型名称。',

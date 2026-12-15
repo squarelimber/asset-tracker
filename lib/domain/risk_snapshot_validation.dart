@@ -119,6 +119,10 @@ String? riskSnapshotValidationIssue(
       switch (other.type) {
         case 'consume':
           if (other.holdingId == id) otherChange += other.amount;
+        case 'calibration':
+          if (other.holdingId == id || other.cashTargetId == id) {
+            otherChange += other.quantity ?? 0;
+          }
         case 'transfer_in' || 'transfer_out':
           // Only the recorded initialization may point both legs at itself.
           if (other.cashSourceId == other.cashTargetId) return false;

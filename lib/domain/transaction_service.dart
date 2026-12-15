@@ -208,6 +208,10 @@ class TransactionService {
             type == TransactionType.sell && cashTargetId != null,
           ),
         ));
+        if (todayKey(occurredAt.toLocal()) != todayKey()) {
+          await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
+          await _dao.setSetting(historyFullRebuildKey, '1');
+        }
       });
       return TransactionResult.okWith(movedCost);
     } catch (e) {
@@ -802,7 +806,11 @@ class TransactionService {
           );
         }
 
-        if (items.isNotEmpty) {
+        final today = todayKey(defaultTime.toLocal());
+        final hasBackdated = inputs.any(
+          (i) => i.occurredAt != null && todayKey(i.occurredAt!.toLocal()) != today,
+        );
+        if (items.isNotEmpty && hasBackdated) {
           await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
           await _dao.setSetting(historyFullRebuildKey, '1');
         }
@@ -823,14 +831,16 @@ class TransactionService {
   /// are not individually logged):
   ///
   /// - Cash [sourceHoldingId] decreases by the exact [amount] (bill amount).
-  /// - When [remainingUnbilled] is provided (`>= 0`), the liability ends at
-  ///   exactly [remainingUnbilled] by first writing a standard liability
-  ///   `calibration` to `remainingUnbilled + amount` (only when different from
-  ///   the current recorded debt), followed by the `transferOut` repayment.
-  /// - When [remainingUnbilled] is `null`, the liability decreases by [amount]
-  ///   and never drops below `0`: if the recorded debt is smaller than [amount],
-  ///   a pre-repayment operating `calibration` brings the debt up to [amount] so
-  ///   the card settles cleanly to `0` instead of a fake negative overpayment.
+  /// - On same-day repayments:
+  ///   - When [remainingUnbilled] is provided (`>= 0`), the liability ends at
+  ///     exactly [remainingUnbilled] by first writing a paired liability
+  ///     `calibration` to `remainingUnbilled + amount` (only when different
+  ///     from current debt), followed by the `transferOut` repayment.
+  ///   - When [remainingUnbilled] is `null`, the liability decreases by [amount]
+  ///     and never drops below `0` (auto-calibrating up to [amount] first when
+  ///     recorded debt is stale).
+  /// - On backdated repayments, [remainingUnbilled] is disallowed and today's
+  ///   debt is never silently overwritten with a synthetic calibration.
   Future<TransactionResult> recordRepayment({
     required int accountId,
     required int sourceHoldingId,
@@ -850,7 +860,15 @@ class TransactionService {
       if (sourceHoldingId == liabilityHoldingId) {
         throw ArgumentError('资金来源和去向不能相同');
       }
-      final when = occurredAt ?? DateTime.now();
+      final now = DateTime.now();
+      final when = occurredAt ?? now;
+      if (todayKey(when.toLocal()).compareTo(todayKey(now.toLocal())) > 0) {
+        throw ArgumentError('交易日期不能晚于今天');
+      }
+      final isBackdated = todayKey(when.toLocal()) != todayKey(now.toLocal());
+      if (isBackdated && remainingUnbilled != null) {
+        throw ArgumentError('补录历史日期还款不支持同步当前未出账单');
+      }
       double movedCost = 0;
 
       await _dao.transaction(() async {
@@ -872,32 +890,38 @@ class TransactionService {
           );
         }
 
-        final targetAfterRepay = remainingUnbilled ??
-            (liability.quantity > amount ? liability.quantity - amount : 0.0);
-        final targetBeforeRepay = targetAfterRepay + amount;
-        final calibDelta = targetBeforeRepay - liability.quantity;
+        final legCurrency = source.currency;
+        String? repayGroup;
+        if (!isBackdated) {
+          final targetAfterRepay = remainingUnbilled ??
+              (liability.quantity > amount ? liability.quantity - amount : 0.0);
+          final targetBeforeRepay = targetAfterRepay + amount;
+          final calibDelta = targetBeforeRepay - liability.quantity;
 
-        if (calibDelta.abs() >= 1e-6) {
-          await _updateHolding(liability, quantity: targetBeforeRepay);
-          await _dao.createTransaction(
-            TransactionsCompanion.insert(
-              accountId: liability.accountId,
-              holdingId: Value(liability.id),
-              cashTargetId: Value(liability.id),
-              type: TransactionType.calibration.storageName,
-              quantity: Value(calibDelta),
-              price: Value(targetBeforeRepay),
-              amount: calibDelta.abs(),
-              currency: Value(liability.currency),
-              occurredAt: when,
-              note: Value(
-                remainingUnbilled != null ? '还款前未出账单同步' : '还款前补齐未记消费',
+          if (calibDelta.abs() >= 1e-6) {
+            repayGroup = 'repay:${AssetDao.newSyncId()}';
+            await _updateHolding(liability, quantity: targetBeforeRepay);
+            await _dao.createTransaction(
+              TransactionsCompanion.insert(
+                accountId: liability.accountId,
+                holdingId: Value(liability.id),
+                cashTargetId: Value(liability.id),
+                type: TransactionType.calibration.storageName,
+                quantity: Value(calibDelta),
+                price: Value(targetBeforeRepay),
+                amount: calibDelta.abs(),
+                currency: Value(legCurrency),
+                occurredAt: when,
+                note: Value(
+                  remainingUnbilled != null ? '还款前未出账单同步' : '还款前补齐未记消费',
+                ),
+                costMoved: const Value(false),
+                costMovedAmount: const Value(0.0),
+                internalMove: const Value(false),
+                redemptionGroup: Value(repayGroup),
               ),
-              costMoved: const Value(false),
-              costMovedAmount: const Value(0.0),
-              internalMove: const Value(false),
-            ),
-          );
+            );
+          }
         }
 
         movedCost = await _applyTransfer(
@@ -912,15 +936,22 @@ class TransactionService {
             cashTargetId: Value(liabilityHoldingId),
             type: TransactionType.transferOut.storageName,
             amount: amount,
-            currency: Value(currency),
+            currency: Value(legCurrency),
             occurredAt: when,
             note: note == null || note.isEmpty
                 ? const Value.absent()
                 : Value(note),
             costMovedAmount: Value(movedCost),
             internalMove: const Value(false),
+            redemptionGroup: repayGroup == null
+                ? const Value.absent()
+                : Value(repayGroup),
           ),
         );
+        if (isBackdated) {
+          await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
+          await _dao.setSetting(historyFullRebuildKey, '1');
+        }
       });
 
       return TransactionResult.okWith(movedCost);
@@ -1081,12 +1112,16 @@ class TransactionService {
       throw ArgumentError('目标持仓不是现金/负债类资产');
     }
     final effective = type == AssetType.liability ? -delta : delta;
+    final nextQty = holding.quantity + effective;
+    if (type == AssetType.liability && nextQty < -1e-6) {
+      throw ArgumentError('「${holding.name}」当前欠款不足，无法扣减为负值');
+    }
     final newCost = type.isAmountBased && costDelta != 0
         ? (effectiveCostOf(holding) + costDelta).clamp(0.0, double.infinity)
         : holding.costPrice;
     await _updateHolding(
       holding,
-      quantity: holding.quantity + effective,
+      quantity: nextQty < 0 ? 0.0 : nextQty,
       costPrice: newCost,
       markCostRecorded: type.isAmountBased && costDelta != 0,
     );
@@ -1103,7 +1138,11 @@ class TransactionService {
     if (AssetType.fromStorage(holding.assetType) != AssetType.liability) {
       throw ArgumentError('消费只能记在负债类持仓上');
     }
-    await _updateHolding(holding, quantity: holding.quantity + amount);
+    final nextQty = holding.quantity + amount;
+    if (nextQty < -1e-6) {
+      throw ArgumentError('「${holding.name}」当前欠款不足，无法撤销该消费');
+    }
+    await _updateHolding(holding, quantity: nextQty < 0 ? 0.0 : nextQty);
   }
 
   /// Unit split / reverse split on a share holding: quantity x ratio,
@@ -1410,7 +1449,20 @@ class TransactionService {
         final txn = await _dao.getTransaction(transactionId);
         if (txn == null) throw ArgumentError('流水不存在');
         final partner = await _dao.getRedemptionPartner(txn);
-        final rows = [txn, ?partner]
+        TransactionRow? repayPartner;
+        if (partner == null &&
+            txn.redemptionGroup != null &&
+            txn.redemptionGroup!.startsWith('repay:')) {
+          final all = await _dao.getTransactions();
+          repayPartner = all
+              .where(
+                (other) =>
+                    other.id != txn.id &&
+                    other.redemptionGroup == txn.redemptionGroup,
+              )
+              .firstOrNull;
+        }
+        final rows = [txn, ?partner, ?repayPartner]
           ..sort((a, b) => compareTransactionEntryOrder(b, a));
         if (partner != null) {
           for (final row in rows) {

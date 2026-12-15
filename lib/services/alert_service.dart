@@ -35,7 +35,8 @@ class AlertService {
     // FX rates so foreign-currency holdings are measured against the CNY
     // total (rule thresholds compare CNY-proportions).
     final currencies = holdings
-        .map((h) => h.currency)
+        .where((h) => !h.archived && h.quantity > 0 && !isFxLinked(h))
+        .map((h) => h.currency.toUpperCase())
         .where((c) => c != 'CNY')
         .toSet()
         .toList();

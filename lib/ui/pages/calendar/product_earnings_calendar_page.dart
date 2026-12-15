@@ -322,13 +322,13 @@ class _LeaderboardBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final affectedMonths = period == _RankPeriod.all
-        ? ({
+    final affectedMonths = _affectedMonths(report.issues, year);
+    final affectedCount = period == _RankPeriod.all
+        ? {
             for (final issue in report.issues)
-              if (issue.date.length >= 7)
-                int.tryParse(issue.date.substring(5, 7)) ?? 0,
-          }..remove(0))
-        : _affectedMonths(report.issues, year);
+              if (issue.date.length >= 7) issue.date.substring(0, 7),
+          }.length
+        : affectedMonths.length;
     final rows = _computeRows(affectedMonths);
     final totalProfit = rows.fold(0.0, (s, r) => s + r.profit);
     final gainCount = rows.where((r) => r.profit > 0.005).length;
@@ -446,10 +446,10 @@ class _LeaderboardBody extends StatelessWidget {
             ),
 
             // Attribution issue notice (if any affected months)
-            if (report.issues.isNotEmpty && affectedMonths.isNotEmpty) ...[
+            if (report.issues.isNotEmpty && affectedCount > 0) ...[
               const SizedBox(height: T.s2),
               _IssueBanner(
-                affectedCount: affectedMonths.length,
+                affectedCount: affectedCount,
                 onTap: () => showModalBottomSheet<void>(
                   context: context,
                   showDragHandle: true,

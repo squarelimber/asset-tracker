@@ -406,6 +406,14 @@ class HistoryBackfillService {
           to: current,
           capturedSellPrincipal: soldPrincipalById,
         );
+      } else if (type == AssetType.liability) {
+        final flows = flowsByHolding[h.id] ?? const [];
+        replays[h.id] = _replayLiability(
+          h,
+          flows,
+          from: windowStart,
+          to: current,
+        );
       }
       final source = MarketSource.fromStorage(h.marketSource);
       final adapter = _sources[source];
@@ -920,6 +928,23 @@ class HistoryBackfillService {
         }
         continue;
       }
+      final flows = await _dao.getTransactionsForHolding(h.id);
+      if (!type.isAmountBased && type != AssetType.liability) {
+        replays[h.id] = const HoldingReplay().replay(
+          h,
+          flows,
+          from: windowStart,
+          to: current,
+          capturedSellPrincipal: soldPrincipalById,
+        );
+      } else if (type == AssetType.liability) {
+        replays[h.id] = _replayLiability(
+          h,
+          flows,
+          from: windowStart,
+          to: current,
+        );
+      }
       final adapter = _sources[source];
       if (adapter == null) continue;
       var rawSymbol = (h.symbol != null && h.symbol!.isNotEmpty)
@@ -930,14 +955,6 @@ class HistoryBackfillService {
         rawSymbol = normalizeSinaSymbol(rawSymbol);
       }
       final symbol = rawSymbol;
-      final flows = await _dao.getTransactionsForHolding(h.id);
-      replays[h.id] = const HoldingReplay().replay(
-        h,
-        flows,
-        from: windowStart,
-        to: current,
-        capturedSellPrincipal: soldPrincipalById,
-      );
       futures.add(() async {
         try {
           final history = await adapter.fetch(symbol, windowStart, current);
@@ -1011,11 +1028,12 @@ class HistoryBackfillService {
         final replayed = replays[h.id]?[key];
         final shares = replayed?.$1 ?? h.quantity;
         value = shares * price * valueRateOf(h, cnyRates);
-        cost =
-            (type.isAmountBased
-                ? effectiveCostOf(h)
-                : replayed?.$2 ?? shares * h.costPrice) *
-            costRateOf(h, cnyRates);
+        cost = type == AssetType.liability
+            ? 0.0
+            : (type.isAmountBased
+                      ? effectiveCostOf(h)
+                      : replayed?.$2 ?? shares * h.costPrice) *
+                  costRateOf(h, cnyRates);
       }
       out.add(
         DayHoldingValue(
@@ -1027,6 +1045,64 @@ class HistoryBackfillService {
           liability: type == AssetType.liability,
         ),
       );
+    }
+    return out;
+  }
+
+  /// Replays a liability holding's historical balance day-by-day by walking
+  /// backwards from today's current `h.quantity` across [flows] (reversing
+  /// `calibration`, `consume`, borrowing, and repayments).
+  static Map<String, (double, double)> _replayLiability(
+    HoldingRow h,
+    List<TransactionRow> flows, {
+    required DateTime from,
+    required DateTime to,
+  }) {
+    final dayFrom = DateTime(from.year, from.month, from.day);
+    final dayTo = DateTime(to.year, to.month, to.day);
+    final byDay = <String, double>{};
+    for (final t in flows) {
+      final local = t.occurredAt.toLocal();
+      final d = DateTime(local.year, local.month, local.day);
+      final k = todayKey(d);
+      final type = TransactionType.fromStorage(t.type);
+      double delta = 0;
+      switch (type) {
+        case TransactionType.calibration:
+          if (t.holdingId == h.id || t.cashTargetId == h.id) {
+            delta = t.quantity ?? 0;
+          }
+        case TransactionType.consume:
+          if (t.holdingId == h.id) delta = t.amount;
+        case TransactionType.transferIn || TransactionType.transferOut:
+          if (t.cashSourceId == h.id && t.cashTargetId == h.id) {
+            delta = 0;
+          } else if (t.cashSourceId == h.id) {
+            delta = t.amount;
+          } else if (t.cashTargetId == h.id) {
+            delta = -t.amount;
+          }
+        default:
+          break;
+      }
+      if (delta != 0) byDay[k] = (byDay[k] ?? 0) + delta;
+    }
+
+    final out = <String, (double, double)>{};
+    var running = h.quantity;
+    final toKey = todayKey(dayTo);
+    for (final entry in byDay.entries) {
+      if (entry.key.compareTo(toKey) > 0) {
+        running -= entry.value;
+      }
+    }
+    for (var d = dayTo;
+        !d.isBefore(dayFrom);
+        d = DateTime(d.year, d.month, d.day - 1)) {
+      final k = todayKey(d);
+      out[k] = (running < 0 ? 0.0 : running, 0.0);
+      final dayDelta = byDay[k];
+      if (dayDelta != null) running -= dayDelta;
     }
     return out;
   }

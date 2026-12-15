@@ -248,6 +248,7 @@ void main() {
             (ref) => Stream.value([yesterdaySnap, todaySnap]),
           ),
           holdingsProvider.overrideWith((ref) => Stream.value([liveHolding])),
+          transactionsProvider.overrideWith((ref) => Stream.value(const [])),
           historyDirtyFlagProvider.overrideWith((ref) => Stream.value(null)),
           historySyncProvider.overrideWith((ref) async {
             await neverDone.future;
@@ -262,6 +263,7 @@ void main() {
       // Let stream providers emit their initial values.
       await container.read(snapshotsProvider.future);
       await container.read(holdingsProvider.future);
+      await container.read(transactionsProvider.future);
       await container.read(historyDirtyFlagProvider.future);
       // Kick historySyncProvider so it sits in loading state.
       container.read(historySyncProvider);

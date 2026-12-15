@@ -112,6 +112,13 @@ extension TransactionCorrection on TransactionService {
     }
     if (original == revised) throw ArgumentError('请先修改交易数值');
     final type = TransactionType.fromStorage(original.type);
+    if (type == TransactionType.calibration) {
+      throw ArgumentError('余额校准记录不支持直接更正，请删除后重新校准');
+    }
+    if (original.redemptionGroup != null &&
+        original.redemptionGroup!.startsWith('repay:')) {
+      throw ArgumentError('该还款附带自动未出账单同步记录，请删除后重新记录');
+    }
     if (type == TransactionType.buy || type == TransactionType.sell) {
       final holdingId = original.holdingId;
       if (holdingId == null) throw ArgumentError('原流水缺少关联持仓');

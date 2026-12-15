@@ -169,14 +169,17 @@ class _BalanceCalibrationSheetState
     List<HoldingRow> items,
     Map<String, double> rates,
   ) {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final updateLatest = _navDate == today || _syncLatestForPastDate;
     var count = 0;
     var deltaCny = 0.0;
     for (final h in items) {
+      if (!hasManualNav(h) && !updateLatest) continue;
       if (_isNavUntouched(h)) continue;
       final parsed = double.tryParse(_navControllers[h.id]!.text.trim());
       if (parsed == null || !parsed.isFinite || parsed <= 0) continue;
       count++;
-      if (h.latestPrice > 0) {
+      if (updateLatest && h.latestPrice > 0) {
         final rate = h.currency.toUpperCase() == 'CNY'
             ? 1.0
             : (rates[h.currency.toUpperCase()] ?? 1.0);
@@ -239,7 +242,11 @@ class _BalanceCalibrationSheetState
         );
         return;
       }
-      ref.invalidate(historySyncProvider);
+      await ref
+          .read(snapshotServiceProvider)
+          .ensureTodaySnapshot(force: true)
+          .catchError((_) {});
+      if (!mounted) return;
       Navigator.of(context).pop(true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -254,8 +261,10 @@ class _BalanceCalibrationSheetState
   Future<void> _submitNav(List<HoldingRow> items) async {
     if (_submittingNav) return;
     final today = DateUtils.dateOnly(DateTime.now());
+    final updateLatest = _navDate == today || _syncLatestForPastDate;
     final updates = <({HoldingRow holding, double price})>[];
     for (final h in items) {
+      if (!hasManualNav(h) && !updateLatest) continue;
       if (_isNavUntouched(h)) continue;
       final raw = _navControllers[h.id]!.text.trim();
       final parsed = double.tryParse(raw);
@@ -279,20 +288,28 @@ class _BalanceCalibrationSheetState
     setState(() => _submittingNav = true);
     try {
       final dao = ref.read(daoProvider);
-      final updateLatest = _navDate == today || _syncLatestForPastDate;
-      for (final item in updates) {
-        if (hasManualNav(item.holding)) {
-          await dao.recordManualNav(
-            item.holding.id,
-            _navDate,
-            item.price,
-            updateLatestPrice: updateLatest,
-          );
-        } else {
-          await dao.updateHoldingPrice(item.holding.id, item.price);
+      var anyLatestPriceUpdated = false;
+      await dao.transaction(() async {
+        for (final item in updates) {
+          if (hasManualNav(item.holding)) {
+            await dao.recordManualNav(
+              item.holding.id,
+              _navDate,
+              item.price,
+              updateLatestPrice: updateLatest,
+            );
+            if (updateLatest) anyLatestPriceUpdated = true;
+          } else {
+            await dao.updateHoldingPrice(
+              item.holding.id,
+              item.price,
+              bumpUpdatedAt: true,
+            );
+            anyLatestPriceUpdated = true;
+          }
         }
-      }
-      if (updateLatest) {
+      });
+      if (anyLatestPriceUpdated) {
         await ref
             .read(snapshotServiceProvider)
             .ensureTodaySnapshot(force: true)
@@ -810,11 +827,13 @@ class _BalanceCalibrationSheetState
             itemBuilder: (context, index) {
               final h = navItems[index];
               final controller = _navControllerFor(h);
+              final isBankNav = hasManualNav(h);
+              final updateLatest = _navDate == today || _syncLatestForPastDate;
+              final editable = isBankNav || updateLatest;
               final untouched = _isNavUntouched(h);
               final parsed = double.tryParse(controller.text.trim());
-              final changed = !untouched && parsed != null && parsed > 0;
+              final changed = editable && !untouched && parsed != null && parsed > 0;
               final accName = accountMap[h.accountId]?.name;
-              final isBankNav = hasManualNav(h);
 
               String lastMeta;
               if (isBankNav) {
@@ -832,16 +851,17 @@ class _BalanceCalibrationSheetState
                       : '尚未记录净值';
                 }
               } else {
-                lastMeta =
-                    '手工报价 · 当前 ${Formats.plainNum(h.latestPrice, decimals: 4)}';
+                lastMeta = editable
+                    ? '手工报价 · 当前 ${Formats.plainNum(h.latestPrice, decimals: 4)}'
+                    : '手工报价仅支持更新最新单价（历史补录自动跳过）';
               }
 
               final double? pctDelta =
-                  changed && h.latestPrice > 0
+                  changed && updateLatest && h.latestPrice > 0
                       ? (parsed - h.latestPrice) / h.latestPrice
                       : null;
               final double? valDelta =
-                  changed && h.latestPrice > 0
+                  changed && updateLatest && h.latestPrice > 0
                       ? (parsed - h.latestPrice) * h.quantity
                       : null;
 
@@ -865,7 +885,9 @@ class _BalanceCalibrationSheetState
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: palette.text1,
+                                  color: editable
+                                      ? palette.text1
+                                      : palette.text3,
                                 ),
                               ),
                               const SizedBox(height: 2),
@@ -886,14 +908,14 @@ class _BalanceCalibrationSheetState
                           width: 120,
                           child: TextField(
                             controller: controller,
-                            enabled: !_submittingNav,
+                            enabled: !_submittingNav && editable,
                             textAlign: TextAlign.right,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
                             style: palette.mono(
                               size: 13,
-                              color: palette.text1,
+                              color: editable ? palette.text1 : palette.text3,
                             ),
                             decoration: const InputDecoration(
                               isDense: true,
@@ -930,6 +952,14 @@ class _BalanceCalibrationSheetState
                             style: palette.mono(
                               size: 11,
                               color: palette.changeColor(valDelta),
+                            ),
+                          )
+                        else if (changed && !updateLatest)
+                          Text(
+                            '补录历史净值（不改当前市值）',
+                            style: palette.label(
+                              size: 11,
+                              color: palette.accent,
                             ),
                           )
                         else

@@ -261,82 +261,117 @@ class EventSyncService {
     var pulled = 0;
     var applied = 0;
 
-    // 1. Pull remote events in pages and apply in dependency order.
-    while (true) {
-      final page = await api.fetchEvents(sinceSeq: cursor, limit: 500);
-      if (page == null) return EventSyncResult.unsupported;
-      var pageHasUnresolved = false;
-      if (page.events.isNotEmpty) {
-        pulled += page.events.length;
-        await _dao.transaction(() async {
-          // Sort within a page so parent tables (accounts -> holdings ->
-          // transactions) apply before children even if events arrived slightly
-          // out of order.
-          int tableOrder(String t) => switch (t) {
-            EventEntityTypes.account || 'accounts' => 0,
-            EventEntityTypes.holding || 'holdings' => 1,
-            EventEntityTypes.transaction || 'transactions' => 2,
-            EventEntityTypes.alertRule || 'alert_rules' => 3,
-            _ => 4,
-          };
-          final ordered = [...page.events]
-            ..sort((a, b) {
-              final c = tableOrder(a.entityType).compareTo(
-                tableOrder(b.entityType),
-              );
-              return c != 0 ? c : a.seq.compareTo(b.seq);
-            });
-          for (final ev in ordered) {
-            if (ev.eventId.isEmpty ||
-                ev.entityUuid.isEmpty ||
-                ev.entityType.isEmpty) {
+    // 1. Pull remote events in pages and apply in dependency order (supporting
+    //    cross-page parent dependencies so a child on page 1 whose parent is on
+    //    page 2 resolves cleanly instead of deadlocking pagination).
+    final pendingAcrossPages = <RemoteLedgerEvent>[];
+    var fetchSince = cursor;
+    var highestFetchedSeq = cursor;
+    var lastPageHasMore = false;
+
+    int tableOrder(String t) => switch (t) {
+      EventEntityTypes.account || 'accounts' => 0,
+      EventEntityTypes.holding || 'holdings' => 1,
+      EventEntityTypes.transaction || 'transactions' => 2,
+      EventEntityTypes.alertRule || 'alert_rules' => 3,
+      _ => 4,
+    };
+
+    Future<List<RemoteLedgerEvent>> applyBatch(
+      List<RemoteLedgerEvent> batch,
+    ) async {
+      final unresolved = <RemoteLedgerEvent>[];
+      await _dao.transaction(() async {
+        final ordered = [...batch]
+          ..sort((a, b) {
+            final c = tableOrder(a.entityType).compareTo(
+              tableOrder(b.entityType),
+            );
+            return c != 0 ? c : a.seq.compareTo(b.seq);
+          });
+        var batchApplied = 0;
+        for (final ev in ordered) {
+          if (ev.eventId.isEmpty ||
+              ev.entityUuid.isEmpty ||
+              ev.entityType.isEmpty) {
+            continue;
+          }
+          hlc.receive(ev.hlc, _clockFn?.call());
+          if (await _dao.hasLedgerEvent(ev.eventId)) continue;
+
+          final latestLocalHlc = await _dao.getLatestLedgerEventHlc(
+            ev.entityType,
+            ev.entityUuid,
+          );
+          final wins =
+              latestLocalHlc == null ||
+              HlcClock.compare(ev.hlc, latestLocalHlc) > 0;
+
+          if (wins) {
+            final changed = await _applyEvent(ev);
+            if (!changed && ev.op != 'delete') {
+              unresolved.add(ev);
               continue;
             }
-            hlc.receive(ev.hlc, _clockFn?.call());
-            if (await _dao.hasLedgerEvent(ev.eventId)) continue;
-
-            final latestLocalHlc = await _dao.getLatestLedgerEventHlc(
-              ev.entityType,
-              ev.entityUuid,
-            );
-            final wins =
-                latestLocalHlc == null ||
-                HlcClock.compare(ev.hlc, latestLocalHlc) > 0;
-
-            if (wins) {
-              final changed = await _applyEvent(ev);
-              if (!changed && ev.op != 'delete') {
-                // Missing parent (e.g. account/holding not synced yet): do NOT
-                // mark as synced or advance past this event.
-                pageHasUnresolved = true;
-                continue;
-              }
-              if (changed) applied++;
+            if (changed) {
+              applied++;
+              batchApplied++;
             }
+          }
 
-            await _dao.recordLedgerEvent(
-              eventId: ev.eventId,
-              hlc: ev.hlc,
-              deviceId: ev.deviceId,
-              entityTable: ev.entityType,
-              entityUuid: ev.entityUuid,
-              op: ev.op,
-              payloadJson: jsonEncode(ev.payload),
-              synced: true,
-            );
-          }
-          if (applied > 0) {
-            await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
-          }
-        });
+          await _dao.recordLedgerEvent(
+            eventId: ev.eventId,
+            hlc: ev.hlc,
+            deviceId: ev.deviceId,
+            entityTable: ev.entityType,
+            entityUuid: ev.entityUuid,
+            op: ev.op,
+            payloadJson: jsonEncode(ev.payload),
+            synced: true,
+          );
+        }
+        if (batchApplied > 0) {
+          await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
+        }
+      });
+      return unresolved;
+    }
+
+    while (true) {
+      final page = await api.fetchEvents(sinceSeq: fetchSince, limit: 500);
+      if (page == null) return EventSyncResult.unsupported;
+      if (page.events.isNotEmpty) {
+        pulled += page.events.length;
+        final combined = [...pendingAcrossPages, ...page.events];
+        pendingAcrossPages
+          ..clear()
+          ..addAll(await applyBatch(combined));
       }
-      if (!pageHasUnresolved && page.lastSeq > cursor) {
-        cursor = page.lastSeq;
+      if (page.lastSeq > highestFetchedSeq) {
+        highestFetchedSeq = page.lastSeq;
       }
-      if (pageHasUnresolved || !page.hasMore || page.events.isEmpty) break;
+      lastPageHasMore = page.hasMore;
+      if (pendingAcrossPages.isEmpty && highestFetchedSeq > cursor) {
+        cursor = highestFetchedSeq;
+      }
+      if (!page.hasMore || page.events.isEmpty || page.lastSeq <= fetchSince) {
+        break;
+      }
+      fetchSince = page.lastSeq;
+    }
+    if (pendingAcrossPages.isNotEmpty) {
+      final earliestUnresolved = pendingAcrossPages
+          .map((e) => e.seq)
+          .reduce((a, b) => a < b ? a : b);
+      final safeCursor = earliestUnresolved - 1;
+      if (safeCursor > cursor) cursor = safeCursor;
+    } else if (!lastPageHasMore && highestFetchedSeq > cursor) {
+      cursor = highestFetchedSeq;
     }
 
     // 2. Push local unsynced events in batches.
+    // Never overwrite the pull `cursor` with `pushEvents`'s `lastSeq`, because
+    // another device may have pushed concurrent events in `(cursor, res.lastSeq]`.
     var pushed = 0;
     while (true) {
       final unsynced = await _dao.getUnsyncedLedgerEvents(limit: 500);
@@ -359,9 +394,6 @@ class EventSyncService {
         unsynced.map((e) => e.eventId).toList(),
       );
       pushed += unsynced.length;
-      if (res.lastSeq > cursor) {
-        cursor = res.lastSeq;
-      }
       if (unsynced.length < 500) break;
     }
 

@@ -180,7 +180,7 @@ class MarketProxyService {
       if (rows.isNotEmpty) {
         final fetchedAtMs = rows.first['fetched_at_ms'] as int;
         if (nowMs - fetchedAtMs <= ttlMs) {
-          cached[s] = jsonDecode(rows.first['payload'] as String)
+          cached[key] = jsonDecode(rows.first['payload'] as String)
               as Map<String, dynamic>;
           continue;
         }
@@ -192,14 +192,15 @@ class MarketProxyService {
       final fetched = await _fetchQuotesUpstream(source, missing);
       for (final q in fetched) {
         final sym = q['symbol'] as String;
-        cached[sym] = q;
+        final key = _quoteCacheKey(source, sym);
+        cached[key] = q;
         if (q['ok'] == true) {
           _db.execute(
             '''
             INSERT OR REPLACE INTO market_quote_cache (cache_key, payload, fetched_at_ms)
             VALUES (?, ?, ?);
             ''',
-            [_quoteCacheKey(source, sym), jsonEncode(q), nowMs],
+            [key, jsonEncode(q), nowMs],
           );
         }
       }
@@ -207,7 +208,7 @@ class MarketProxyService {
 
     return [
       for (final s in symbols)
-        cached[s] ?? _failureQuote(s, source, '无行情'),
+        cached[_quoteCacheKey(source, s)] ?? _failureQuote(s, source, '无行情'),
     ];
   }
 

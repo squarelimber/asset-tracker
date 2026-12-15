@@ -233,17 +233,16 @@ class SyncService {
       final remoteTombstones = _parseTombstones(remote.tombstones);
       var imported = 0;
       await _dao.transaction(() async {
-        final local = await _exportLocal();
-        for (final table in SyncTables.all.reversed) {
-          for (final row
-              in (local[table] as List<Map<String, dynamic>>? ?? const [])) {
-            await _deleteLocalRow(
-              table,
-              syncRowKey(table, row),
-              writeTombstone: false,
-            );
-          }
-        }
+        // Clear all synced tables and local tombstones directly so we never
+        // mint fresh `deletedAt = now` tombstones that would later wipe the
+        // older restored rows on the next normal LWW sync.
+        await _dao.deleteAllTransactions();
+        await _dao.deleteAllHoldings();
+        await _dao.deleteAllAccounts();
+        await _dao.deleteAllSnapshots();
+        await _dao.deleteAllAlertEvents();
+        await _dao.deleteAllAlertRules();
+        await _dao.deleteAllTombstones();
         for (final table in SyncTables.all) {
           final rows =
               (remote.snapshot[table] as List?)
@@ -256,7 +255,14 @@ class SyncService {
             imported++;
           }
         }
-        await _replaceTombstones(remoteTombstones);
+        for (final t in remoteTombstones) {
+          await _dao.upsertTombstone(
+            t.table,
+            t.rowKey,
+            deletedAt: t.deletedAt,
+          );
+        }
+        await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
         await _dao.setSetting(SyncSettingsKeys.lastRev, '${remote.rev}');
         await _dao.setSetting(
           SyncSettingsKeys.lastSyncAt,

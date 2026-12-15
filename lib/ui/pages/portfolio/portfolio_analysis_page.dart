@@ -138,7 +138,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
       if (!mounted) return;
       final error = validateAnalysisConnection(connection);
       if (error != null) {
-        throw const AnalysisFailure('请先在「AI 分析设置」填写有效的服务地址和访问令牌。');
+        throw const AnalysisFailure('请先在「服务器与 AI」填写有效的服务地址和访问令牌。');
       }
       final AnalysisSnapshot snapshot;
       try {
@@ -155,7 +155,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
         setState(() => _confirmedPlan = null);
         throw const AnalysisFailure('目标配置或估值已变化，请重新确认本次目标配置。');
       }
-      final endpoint = Uri.parse(connection.url);
+      final endpoint = Uri.parse(connection.url.trim());
       final agree = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -893,7 +893,7 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
               icon: const Icon(Icons.ios_share),
             ),
           IconButton(
-            tooltip: 'AI 分析设置',
+            tooltip: '服务器与 AI 设置',
             icon: const Icon(Icons.tune),
             onPressed: _busy ? null : openSettings,
           ),

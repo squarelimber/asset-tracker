@@ -135,6 +135,18 @@ void main() {
         httpGet: (uri, {headers}) async {
           upstreamCalls++;
           final url = uri.toString();
+          if (url.contains('whUSDCNY')) {
+            final fxFields = List.filled(16, '0');
+            fxFields[1] = '美元人民币';
+            fxFields[3] = '7.21';
+            fxFields[6] = '7.20';
+            fxFields[12] = '0.01';
+            fxFields[13] = '0.14';
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode('v_whUSDCNY="${fxFields.join('~')}";'),
+            );
+          }
           if (url.contains('qt.gtimg.cn')) {
             final f = List.filled(34, '0');
             f[3] = '6.185';
@@ -254,6 +266,78 @@ void main() {
       ));
       final getBody = jsonDecode(await getRes.readAsString()) as Map<String, dynamic>;
       expect(getBody['snapshot'], {'tag': 'first'});
+    });
+
+    test('rollbackTo re-stamps restored rows and synthesizes rowKey tombstones for newer rows', () async {
+      final oldTs = '2026-12-01T00:00:00.000Z';
+      final newTs = '2026-12-10T00:00:00.000Z';
+      await handler(Request(
+        'PUT',
+        Uri.parse('http://localhost/api/sync'),
+        headers: authHeaders('phone'),
+        body: jsonEncode({
+          'snapshot': {
+            'accounts': [
+              {'id': 1, 'name': 'A', 'updatedAt': oldTs},
+            ],
+            'holdings': [
+              {'id': 10, 'name': 'OldCash', 'updatedAt': oldTs},
+            ],
+          },
+          'tombstones': [],
+        }),
+      ));
+      await handler(Request(
+        'PUT',
+        Uri.parse('http://localhost/api/sync'),
+        headers: authHeaders('desktop'),
+        body: jsonEncode({
+          'baseRev': 1,
+          'snapshot': {
+            'accounts': [
+              {'id': 1, 'name': 'A', 'updatedAt': oldTs},
+            ],
+            'holdings': [
+              {'id': 10, 'name': 'OldCash', 'updatedAt': newTs},
+              {'id': 20, 'name': 'NewBadHolding', 'updatedAt': newTs},
+            ],
+          },
+          'tombstones': [],
+        }),
+      ));
+
+      final rbRes = await handler(Request(
+        'POST',
+        Uri.parse('http://localhost/api/sync/rollback'),
+        headers: authHeaders('phone'),
+        body: jsonEncode({'targetRev': 1}),
+      ));
+      expect(rbRes.statusCode, 200);
+
+      final head = store.read()!;
+      final restoredHoldings = head.snapshot['holdings'] as List;
+      expect(restoredHoldings, hasLength(1));
+      final restoredUpdatedAt =
+          (restoredHoldings.single as Map)['updatedAt'] as String;
+      expect(restoredUpdatedAt.compareTo(newTs) > 0, isTrue);
+
+      final tomb = head.tombstones
+          .cast<Map<String, dynamic>>()
+          .firstWhere((t) => t['table'] == 'holdings' && t['rowKey'] == '20');
+      expect((tomb['deletedAt'] as String).compareTo(newTs) > 0, isTrue);
+    });
+
+    test('market proxy resolves lowercase forex symbols on first cache miss', () async {
+      final res = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/quotes?source=forex&symbols=usd'),
+        headers: authHeaders(),
+      ));
+      expect(res.statusCode, 200);
+      final body = jsonDecode(await res.readAsString()) as Map<String, dynamic>;
+      final quote = (body['quotes'] as List).single as Map<String, dynamic>;
+      expect(quote['ok'], isTrue);
+      expect(quote['price'], closeTo(7.21, 1e-6));
     });
 
     test('POST and GET /api/sync/events round-trip incremental events', () async {

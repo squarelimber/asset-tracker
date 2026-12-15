@@ -404,9 +404,16 @@ class _KlinePageState extends State<KlinePage> {
                                 final next = selection.first;
                                 if (next == _mode) return;
                                 setState(() {
+                                  final prevPeriod = _period;
                                   _mode = next;
                                   if (next == _ChartMode.intraday) {
                                     if (_intraday == null) _loadIntraday();
+                                    // Reload daily bars when returning from
+                                    // weekly/monthly K-line so the quote header
+                                    // shows today's change rather than weekly/monthly.
+                                    if (prevPeriod != KlinePeriod.day) {
+                                      _loadBars();
+                                    }
                                   } else {
                                     _loadBars();
                                   }

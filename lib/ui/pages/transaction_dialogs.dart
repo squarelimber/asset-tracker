@@ -258,7 +258,10 @@ Future<void> showHoldingTransactionDialog(
                             ],
                             selected: {value},
                             onSelectionChanged: (s) => setState(() {
-                              if (txnType.value != s.first) cashId.value = null;
+                              if (txnType.value != s.first) {
+                                cashId.value = null;
+                                unbilledCtrl.clear();
+                              }
                               txnType.value = s.first;
                             }),
                           ),
@@ -380,51 +383,74 @@ Future<void> showHoldingTransactionDialog(
                             ),
                           ],
                         ] else ...[
-                          ValueListenableBuilder<TransactionType>(
-                            valueListenable: txnType,
-                            builder: (context, t, _) => Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                TerminalTextField(
-                                  controller: amountCtrl,
-                                  label: switch (t) {
-                                    TransactionType.dividend => '分红金额',
-                                    TransactionType.income => '收入金额',
-                                    TransactionType.expense => '支出金额',
-                                    TransactionType.transferIn =>
-                                      isLiability ? '本次还款金额（账单金额）' : '转入金额',
-                                    TransactionType.transferOut =>
-                                      isLiability ? '借款金额' : '转出金额',
-                                    TransactionType.consume => '消费金额',
-                                    TransactionType.split => '折算比例',
-                                    _ => '金额',
-                                  },
-                                  hint: switch (t) {
-                                    TransactionType.split => '如 2 = 1 份拆成 2 份',
-                                    TransactionType.transferIn when isLiability =>
-                                      '输入银行账单实际还款金额',
-                                    _ => null,
-                                  },
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                ),
-                                if (isLiability &&
-                                    t == TransactionType.transferIn) ...[
-                                  const SizedBox(height: 12),
+                          ListenableBuilder(
+                            listenable: Listenable.merge([
+                              txnType,
+                              cashId,
+                              occurredAt,
+                            ]),
+                            builder: (context, _) {
+                              final t = txnType.value;
+                              final peer = holdings
+                                  .where((h) => h.id == linkedCashId())
+                                  .firstOrNull;
+                              final peerType = peer == null
+                                  ? null
+                                  : AssetType.fromStorage(peer.assetType);
+                              final isCardRepay =
+                                  (isLiability &&
+                                      t == TransactionType.transferIn &&
+                                      (peerType == null ||
+                                          peerType.isAmountBased)) ||
+                                  (!isLiability &&
+                                      !isShare &&
+                                      t == TransactionType.transferOut &&
+                                      peerType == AssetType.liability);
+                              final isBackdated =
+                                  todayKey(occurredAt.value) != todayKey();
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
                                   TerminalTextField(
-                                    controller: unbilledCtrl,
-                                    label: '还后剩余未出账单（选填）',
-                                    hint: '留空则自动扣减且不扣成负数',
+                                    controller: amountCtrl,
+                                    label: isCardRepay
+                                        ? '本次还款金额（账单金额）'
+                                        : switch (t) {
+                                            TransactionType.dividend => '分红金额',
+                                            TransactionType.income => '收入金额',
+                                            TransactionType.expense => '支出金额',
+                                            TransactionType.transferIn => '转入金额',
+                                            TransactionType.transferOut =>
+                                              isLiability ? '借款金额' : '转出金额',
+                                            TransactionType.consume => '消费金额',
+                                            TransactionType.split => '折算比例',
+                                            _ => '金额',
+                                          },
+                                    hint: isCardRepay
+                                        ? '输入银行账单实际还款金额'
+                                        : (t == TransactionType.split
+                                              ? '如 2 = 1 份拆成 2 份'
+                                              : null),
                                     keyboardType:
                                         const TextInputType.numberWithOptions(
                                           decimal: true,
                                         ),
                                   ),
+                                  if (isCardRepay && !isBackdated) ...[
+                                    const SizedBox(height: 12),
+                                    TerminalTextField(
+                                      controller: unbilledCtrl,
+                                      label: '还后剩余未出账单（选填）',
+                                      hint: '留空则自动扣减且不扣成负数',
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                    ),
+                                  ],
                                 ],
-                              ],
-                            ),
+                              );
+                            },
                           ),
                         ],
                       ],
@@ -542,6 +568,7 @@ Future<void> showHoldingTransactionDialog(
                                     cashId,
                                     amountCtrl,
                                     unbilledCtrl,
+                                    occurredAt,
                                   ]),
                                   builder: (context, _) {
                                     final peer = dropdownHoldings
@@ -556,13 +583,18 @@ Future<void> showHoldingTransactionDialog(
                                     final tgt = t == TransactionType.transferIn
                                         ? holding
                                         : peer;
+                                    final isBackdated =
+                                        todayKey(occurredAt.value) != todayKey();
                                     return Padding(
                                       padding: const EdgeInsets.only(top: 8),
                                       child: _TransferEffectBanner(
                                         source: src,
                                         target: tgt,
                                         amountText: amountCtrl.text,
-                                        unbilledText: unbilledCtrl.text,
+                                        unbilledText: isBackdated
+                                            ? ''
+                                            : unbilledCtrl.text,
+                                        backdated: isBackdated,
                                         hidden: hidden,
                                       ),
                                     );
@@ -655,15 +687,34 @@ Future<void> showHoldingTransactionDialog(
                             !AssetType.fromStorage(
                               source.assetType,
                             ).isAmountBased;
-                        final isLiabilityRepay =
+                        final isLiabilityRepayFromLiability =
                             isLiability &&
                             t == TransactionType.transferIn &&
                             source != null &&
                             AssetType.fromStorage(
                               source.assetType,
                             ).isAmountBased;
+                        final isLiabilityRepayFromCash =
+                            !isLiability &&
+                            !isShare &&
+                            t == TransactionType.transferOut &&
+                            source != null &&
+                            AssetType.fromStorage(source.assetType) ==
+                                AssetType.liability;
+                        final isLiabilityRepay =
+                            isLiabilityRepayFromLiability ||
+                            isLiabilityRepayFromCash;
+                        // 补录历史日期的流水同样更新当前持仓并校验当前余额；
+                        // 日期用于后续历史回放。
+                        final when = occurredAt.value;
+                        final now = DateTime.now();
+                        final backdated =
+                            when.year != now.year ||
+                            when.month != now.month ||
+                            when.day != now.day;
                         double? remainingUnbilled;
                         if (isLiabilityRepay &&
+                            !backdated &&
                             unbilledCtrl.text.trim().isNotEmpty) {
                           remainingUnbilled = double.tryParse(
                             unbilledCtrl.text.trim(),
@@ -677,14 +728,6 @@ Future<void> showHoldingTransactionDialog(
                             return;
                           }
                         }
-                        // 补录历史日期的流水同样更新当前持仓并校验当前余额；
-                        // 日期用于后续历史回放。
-                        final when = occurredAt.value;
-                        final now = DateTime.now();
-                        final backdated =
-                            when.year != now.year ||
-                            when.month != now.month ||
-                            when.day != now.day;
                         setState(() {
                           saving = true;
                           saveError = null;
@@ -693,6 +736,12 @@ Future<void> showHoldingTransactionDialog(
                           final record = backdated
                               ? service.recordHistorical
                               : service.record;
+                          final repaySource = isLiabilityRepayFromLiability
+                              ? source
+                              : holding;
+                          final repayTarget = isLiabilityRepayFromLiability
+                              ? holding
+                              : source;
                           final result = fundedByHolding
                               ? await service.recordBuyFundedByHolding(
                                   sourceHoldingId: source.id,
@@ -706,12 +755,12 @@ Future<void> showHoldingTransactionDialog(
                                 )
                               : isLiabilityRepay
                               ? await service.recordRepayment(
-                                  accountId: source.accountId,
-                                  sourceHoldingId: source.id,
-                                  liabilityHoldingId: holding.id,
+                                  accountId: repaySource.accountId,
+                                  sourceHoldingId: repaySource.id,
+                                  liabilityHoldingId: repayTarget!.id,
                                   amount: amount,
                                   remainingUnbilled: remainingUnbilled,
-                                  currency: holding.currency,
+                                  currency: repaySource.currency,
                                   occurredAt: when,
                                   note: noteCtrl.text.trim(),
                                 )
@@ -806,7 +855,10 @@ Future<void> showHoldingTransactionDialog(
 
 String _transactionError(String? message, bool hidden) {
   final text = message ?? '记录失败';
-  return hidden ? text.replaceAll(RegExp(r'（可用 [^）]*）'), '（可用 ****）') : text;
+  if (!hidden) return text;
+  return text
+      .replaceAll(RegExp(r'（可用 [^）]*）'), '（可用 ****）')
+      .replaceAll(RegExp(r'（当前 [^）]*）'), '（当前 ****）');
 }
 
 void _markTransactionHistory(WidgetRef ref, bool backdated) {
@@ -1175,6 +1227,9 @@ Future<void> showAccountTransactionDialog(
                             selected: {value},
                             onSelectionChanged: (s) => setState(() {
                               final next = s.first;
+                              if (txnType.value != next) {
+                                unbilledCtrl.clear();
+                              }
                               txnType.value = next;
                               if (next == TransactionType.transferOut) {
                                 if (!transferSourceHoldings.any(
@@ -1219,7 +1274,9 @@ Future<void> showAccountTransactionDialog(
                                     accountNames: accountNames,
                                     value: sourceId,
                                     hidden: hidden,
-                                    onChanged: () => setState(() {}),
+                                    onChanged: () => setState(() {
+                                      unbilledCtrl.clear();
+                                    }),
                                   ),
                                   Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -1242,6 +1299,7 @@ Future<void> showAccountTransactionDialog(
                                               final prevSrc = sourceId.value;
                                               sourceId.value = targetId.value;
                                               targetId.value = prevSrc;
+                                              unbilledCtrl.clear();
                                             }),
                                             child: Padding(
                                               padding:
@@ -1297,7 +1355,9 @@ Future<void> showAccountTransactionDialog(
                                     accountNames: accountNames,
                                     value: targetId,
                                     hidden: hidden,
-                                    onChanged: () => setState(() {}),
+                                    onChanged: () => setState(() {
+                                      unbilledCtrl.clear();
+                                    }),
                                   ),
                                   const SizedBox(height: 8),
                                   ListenableBuilder(
@@ -1306,6 +1366,7 @@ Future<void> showAccountTransactionDialog(
                                       targetId,
                                       amountCtrl,
                                       unbilledCtrl,
+                                      occurredAt,
                                     ]),
                                     builder: (context, _) {
                                       final src = findHolding(sourceId.value);
@@ -1319,11 +1380,17 @@ Future<void> showAccountTransactionDialog(
                                           ),
                                         );
                                       }
+                                      final isBackdated =
+                                          todayKey(occurredAt.value) !=
+                                          todayKey();
                                       return _TransferEffectBanner(
                                         source: src,
                                         target: tgt,
                                         amountText: amountCtrl.text,
-                                        unbilledText: unbilledCtrl.text,
+                                        unbilledText: isBackdated
+                                            ? ''
+                                            : unbilledCtrl.text,
+                                        backdated: isBackdated,
                                         hidden: hidden,
                                       );
                                     },
@@ -1361,32 +1428,56 @@ Future<void> showAccountTransactionDialog(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        TerminalTextField(
-                          controller: amountCtrl,
-                          label: currentType == TransactionType.transferOut &&
-                                  targetIsLiability
-                              ? '本次还款金额（账单金额）'
-                              : '金额',
-                          hint: currentType == TransactionType.transferOut &&
-                                  targetIsLiability
-                              ? '输入银行账单实际还款金额'
-                              : null,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            txnType,
+                            sourceId,
+                            targetId,
+                            occurredAt,
+                          ]),
+                          builder: (context, _) {
+                            final src = findHolding(sourceId.value);
+                            final srcIsCash =
+                                src == null ||
+                                AssetType.fromStorage(
+                                  src.assetType,
+                                ).isAmountBased;
+                            final isCashRepay =
+                                txnType.value == TransactionType.transferOut &&
+                                targetIsLiability &&
+                                srcIsCash;
+                            final isBackdated =
+                                todayKey(occurredAt.value) != todayKey();
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                TerminalTextField(
+                                  controller: amountCtrl,
+                                  label: isCashRepay
+                                      ? '本次还款金额（账单金额）'
+                                      : '金额',
+                                  hint: isCashRepay ? '输入银行账单实际还款金额' : null,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                ),
+                                if (isCashRepay && !isBackdated) ...[
+                                  const SizedBox(height: 12),
+                                  TerminalTextField(
+                                    controller: unbilledCtrl,
+                                    label: '还后剩余未出账单（选填）',
+                                    hint: '留空则自动扣减且不扣成负数',
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                  ),
+                                ],
+                              ],
+                            );
+                          },
                         ),
-                        if (currentType == TransactionType.transferOut &&
-                            targetIsLiability) ...[
-                          const SizedBox(height: 12),
-                          TerminalTextField(
-                            controller: unbilledCtrl,
-                            label: '还后剩余未出账单（选填）',
-                            hint: '留空则自动扣减且不扣成负数',
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                          ),
-                        ],
                         const SizedBox(height: 12),
                         _TransactionDateField(value: occurredAt),
                         const SizedBox(height: 12),
@@ -1509,8 +1600,11 @@ Future<void> showAccountTransactionDialog(
                             ).isAmountBased &&
                             AssetType.fromStorage(tgtHolding.assetType) ==
                                 AssetType.liability;
+                        final when = occurredAt.value;
+                        final backdated = todayKey(when) != todayKey();
                         double? remainingUnbilled;
                         if (isCashToLiabilityRepay &&
+                            !backdated &&
                             unbilledCtrl.text.trim().isNotEmpty) {
                           remainingUnbilled = double.tryParse(
                             unbilledCtrl.text.trim(),
@@ -1531,8 +1625,6 @@ Future<void> showAccountTransactionDialog(
                           saveError = null;
                         });
                         try {
-                          final when = occurredAt.value;
-                          final backdated = todayKey(when) != todayKey();
                           final service = ref.read(transactionServiceProvider);
                           final record = backdated
                               ? service.recordHistorical
@@ -1616,7 +1708,8 @@ class _TransferEffectBanner extends StatelessWidget {
     required this.source,
     required this.target,
     required this.amountText,
-    required this.unbilledText,
+    this.unbilledText = '',
+    this.backdated = false,
     required this.hidden,
   });
 
@@ -1624,6 +1717,7 @@ class _TransferEffectBanner extends StatelessWidget {
   final HoldingRow target;
   final String amountText;
   final String unbilledText;
+  final bool backdated;
   final bool hidden;
 
   @override
@@ -1641,7 +1735,10 @@ class _TransferEffectBanner extends StatelessWidget {
         ? null
         : double.tryParse(unbilledText.trim());
     final unbilled =
-        parsedUnbilled != null && parsedUnbilled.isFinite && parsedUnbilled >= 0
+        !backdated &&
+            parsedUnbilled != null &&
+            parsedUnbilled.isFinite &&
+            parsedUnbilled >= 0
         ? parsedUnbilled
         : null;
     final amtStr = amount == null
@@ -1653,7 +1750,9 @@ class _TransferEffectBanner extends StatelessWidget {
     String? extraWarning;
     if (!srcDebt && tgtDebt) {
       warn = false;
-      if (unbilled != null) {
+      if (backdated) {
+        summary = '补录历史还款：从「${source.name}」扣款$amtStr →「${target.name}」欠款减少$amtStr';
+      } else if (unbilled != null) {
         final unbilledStr = hidden
             ? '****'
             : Formats.money(unbilled, target.currency);

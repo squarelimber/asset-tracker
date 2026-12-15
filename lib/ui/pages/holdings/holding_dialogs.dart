@@ -1190,6 +1190,7 @@ Future<void> showUpdatePriceDialog(
     await showRecordBankNavDialog(context, ref, holding);
     return;
   }
+  final hidden = ref.read(hideAmountsProvider);
   final priceText =
       holding.latestPrice > 0 ? Formats.plainNum(holding.latestPrice) : '';
   final priceCtrl = TextEditingController(text: priceText);
@@ -1244,7 +1245,9 @@ Future<void> showUpdatePriceDialog(
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${valueDelta >= 0 ? '+' : ''}${Formats.amount(valueDelta)} ${holding.currency}',
+                              hidden
+                                  ? Formats.masked()
+                                  : '${valueDelta >= 0 ? '+' : ''}${Formats.amount(valueDelta)} ${holding.currency}',
                               textAlign: TextAlign.right,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1289,7 +1292,9 @@ Future<void> showUpdatePriceDialog(
     // The prefill is a rounded display form, so only write when the text was
     // actually edited — otherwise saving would round the stored price.
     if (priceCtrl.text.trim() != priceText && price != null && price > 0) {
-      await ref.read(daoProvider).updateHoldingPrice(holding.id, price);
+      await ref
+          .read(daoProvider)
+          .updateHoldingPrice(holding.id, price, bumpUpdatedAt: true);
       await ref
           .read(snapshotServiceProvider)
           .ensureTodaySnapshot(force: true)
@@ -1306,6 +1311,7 @@ Future<void> showRecordBankNavDialog(
   HoldingRow holding,
 ) async {
   final dao = ref.read(daoProvider);
+  final hidden = ref.read(hideAmountsProvider);
   final today = DateUtils.dateOnly(DateTime.now());
   final yesterday = DateTime(today.year, today.month, today.day - 1);
   final history = HistoryPriceLookup(
@@ -1369,7 +1375,9 @@ Future<void> showRecordBankNavDialog(
       builder: (dialogContext, setState) {
         final p = dialogContext.palette;
         final parsed = double.tryParse(controller.text.trim());
+        final updatesCurrentPrice = day == today || syncLatestOnPastDay;
         final hasDelta =
+            updatesCurrentPrice &&
             parsed != null &&
             parsed.isFinite &&
             parsed > 0 &&
@@ -1535,7 +1543,7 @@ Future<void> showRecordBankNavDialog(
                             Expanded(
                               child: Text(
                                 '${pctDelta != null ? '${pctDelta >= 0 ? '+' : ''}${Formats.pct(pctDelta)} · ' : ''}'
-                                '${valueDelta >= 0 ? '+' : ''}${Formats.amount(valueDelta)}',
+                                '${hidden ? Formats.masked() : '${valueDelta >= 0 ? '+' : ''}${Formats.amount(valueDelta)}'}',
                                 textAlign: TextAlign.right,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1998,7 +2006,9 @@ Future<void> showEditHoldingDialog(
                           final pnl = hasCost ? mv - q * c : null;
                           return Padding(
                             padding: const EdgeInsets.only(top: 8),
-                            child: Row(
+                            child: Wrap(
+                              spacing: 10,
+                              runSpacing: 4,
                               children: [
                                 Text(
                                   '市值 ${Formats.money(mv, effectiveCcy)}',
@@ -2007,8 +2017,7 @@ Future<void> showEditHoldingDialog(
                                     color: palette.text2,
                                   ),
                                 ),
-                                if (pnl != null) ...[
-                                  const SizedBox(width: 10),
+                                if (pnl != null)
                                   Text(
                                     '浮盈 ${pnl >= 0 ? '+' : '-'}${Formats.money(pnl.abs(), effectiveCcy)}',
                                     style: palette.mono(
@@ -2017,7 +2026,6 @@ Future<void> showEditHoldingDialog(
                                       color: palette.changeColor(pnl),
                                     ),
                                   ),
-                                ],
                               ],
                             ),
                           );
@@ -2284,8 +2292,17 @@ Future<void> showEditHoldingDialog(
                     (!isAmount && (cost == null || price == null))) {
                   setState(
                     () => validationError = isAmount
-                        ? '请填写有效金额'
+                        ? '请填写有效的金额'
                         : '请填写有效的数量、成本单价和最新单价',
+                  );
+                  return;
+                }
+                if (balance < 0 ||
+                    (!isAmount && (cost! < 0 || price! < 0))) {
+                  setState(
+                    () => validationError = isAmount
+                        ? '金额不能为负数'
+                        : '数量、成本单价和最新单价不能为负数',
                   );
                   return;
                 }

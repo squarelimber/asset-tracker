@@ -104,12 +104,17 @@ final holdingDetailServiceProvider = Provider<HoldingDetailService>(
 );
 
 /// CNY per unit for every non-CNY currency used by any holding.
-/// Refreshed on each market refresh (see portfolio/holdings pages).
+/// Watches [holdingsStructureProvider] when ready so 15-second live quote
+/// updates never re-trigger FX fetches or rebuild downstream snapshot streams.
 final cnyRatesProvider = FutureProvider<Map<String, double>>((ref) async {
-  final holdings = await ref.watch(holdingsProvider.future);
+  final List<HoldingRow> holdings =
+      hasReadyAsyncValue(ref.read(holdingsStructureProvider))
+      ? ref.watch(holdingsStructureProvider).requireValue.items
+      : await ref.watch(holdingsProvider.future);
   final currencies = holdings
       .map((h) => h.currency)
       .where((c) => c != 'CNY')
+      .toSet()
       .toList();
   return ref.read(marketServiceProvider).loadCnyRates(currencies);
 });
@@ -263,9 +268,11 @@ final earningsBreakdownProvider = FutureProvider.autoDispose
           transactions: transactions,
         );
       }
+      final snapshotsFuture = ref.watch(snapshotsProvider.future);
+      final transactionsFuture = ref.watch(transactionsProvider.future);
       return () async {
-        final snapshots = await ref.watch(snapshotsProvider.future);
-        final transactions = await ref.watch(transactionsProvider.future);
+        final snapshots = await snapshotsFuture;
+        final transactions = await transactionsFuture;
         return earningsBreakdownOf(
           snapshots,
           todayKey(day),
@@ -289,7 +296,7 @@ final snapshotServiceProvider = Provider<SnapshotService>(
 /// today's.
 final todayEarningProvider =
     Provider<({double profit, double? pct, DateTime updatedAt})?>((ref) {
-      final list = ref.watch(snapshotsProvider).value;
+      final list = ref.watch(snapshotsProvider).valueOrNull;
       if (list == null) return null;
       final value = todayEarningOf(list, now: DateTime.now());
       return value == null
@@ -360,6 +367,20 @@ final liveTodayEarningProvider =
         }
         final cnyRates = effectiveRates();
         if (holdings == null || cnyRates == null) {
+          return (
+            profit: base.profit,
+            pct: base.pct,
+            updatedAt: base.updatedAt,
+            live: false,
+          );
+        }
+        // Guard against stale todaySnapshot right after a same-day trade/split:
+        // liveTodayPriceDelta assumes h.quantity matches todaySnapshot's shares.
+        final txns = ref.watch(transactionsProvider).valueOrNull;
+        final snapshotStaleAfterTrade =
+            txns != null &&
+            txns.any((t) => t.updatedAt.isAfter(snapshots.last.createdAt));
+        if (snapshotStaleAfterTrade) {
           return (
             profit: base.profit,
             pct: base.pct,
@@ -662,9 +683,11 @@ final _productEarningsInputsProvider = FutureProvider.autoDispose
         final transactions = ref.watch(transactionsProvider).requireValue;
         return _buildProductEarningsInputs(year, snapshots, transactions);
       }
+      final snapshotsFuture = ref.watch(snapshotsProvider.future);
+      final transactionsFuture = ref.watch(transactionsProvider.future);
       return () async {
-        final snapshots = await ref.watch(snapshotsProvider.future);
-        final transactions = await ref.watch(transactionsProvider.future);
+        final snapshots = await snapshotsFuture;
+        final transactions = await transactionsFuture;
         return _buildProductEarningsInputs(year, snapshots, transactions);
       }();
     });
@@ -818,7 +841,8 @@ final snapshotsProvider = StreamProvider<List<SnapshotRow>>(
     if (holdings == null) return stream;
     final rates =
         transactions.any((t) => isExternalSale(t) && t.currency != 'CNY')
-        ? ref.watch(cnyRatesProvider).valueOrNull ?? const <String, double>{}
+        ? ref.watch(transactionCnyRatesProvider).valueOrNull ??
+              const <String, double>{}
         : const <String, double>{};
     return stream.map(
       (rows) =>

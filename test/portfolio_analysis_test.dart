@@ -278,7 +278,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('生成投资报告'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('请先在「AI 分析设置」'), findsOneWidget);
+      expect(find.textContaining('请先在「服务器与 AI」'), findsOneWidget);
       expect(find.text('继续观察现金占比。'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 1));

@@ -310,12 +310,16 @@ String _paramsSummary(AlertRuleRow rule) {
   final p = decodeRuleParams(rule.params);
   String pct(String key, double fallback) =>
       '${(((p[key] as num?)?.toDouble() ?? fallback) * 100).toStringAsFixed(1)}%';
+  String pts(String key, double fallback) => Formats.plainNum(
+    ((p[key] as num?)?.toDouble() ?? fallback) * 100,
+    decimals: 1,
+  );
   return switch (AlertRuleType.fromStorage(rule.type)) {
     AlertRuleType.concentration => '单项持仓占比超过 ${pct('threshold', .3)} 时提醒',
     AlertRuleType.assetRatio =>
       p['followTarget'] == true
-          ? '权益类跟随本机配置目标 · 允许偏离 ${(p['tolerance'] as num? ?? .15) * 100} 个百分点'
-          : '权益类自定义目标 ${pct('target', .6)} · 允许偏离 ${(p['tolerance'] as num? ?? .15) * 100} 个百分点',
+          ? '权益类跟随本机配置目标 · 允许偏离 ${pts('tolerance', .15)} 个百分点'
+          : '权益类自定义目标 ${pct('target', .6)} · 允许偏离 ${pts('tolerance', .15)} 个百分点',
     AlertRuleType.drawdown => '组合单日跌幅超过 ${pct('threshold', .03)} 时提醒',
     AlertRuleType.cashflow =>
       '每月 ${p['dayOfMonth'] ?? 1} 日：${p['label'] ?? rule.name}${(p['advanceDays'] as num? ?? 0) > 0 ? ' · 提前 ${p['advanceDays']} 天' : ''}${p['shortMonthLastDay'] == true ? ' · 短月按月末' : ''}',

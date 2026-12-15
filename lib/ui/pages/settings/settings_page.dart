@@ -1062,6 +1062,11 @@ class _ServerAndAiTile extends ConsumerWidget {
     final String subtitle;
     if (!configured) {
       subtitle = '统一配置多端数据同步、行情代理与 AI 投顾服务';
+    } else if (syncUrl.isEmpty) {
+      final host = Uri.tryParse(aiUrl)?.host;
+      subtitle = host != null && host.isNotEmpty
+          ? '仅配置独立 AI · $host'
+          : '仅配置独立 AI 服务';
     } else if (lastSyncAt != null && lastSyncAt.isNotEmpty) {
       final parsed = DateTime.tryParse(lastSyncAt)?.toLocal();
       final timeStr = parsed != null

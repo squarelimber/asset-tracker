@@ -653,13 +653,19 @@ void main() {
 
       final snapshots = await dao.getSnapshots();
       final byDate = {for (final s in snapshots) s.date: s};
-      // 7/1 (before the repayment): value and cost both carry the
-      // pre-repayment principal (50000), so the transfer is not attributed
-      // a phantom gain/loss on any day. 7/3 is today, and is now part of the
-      // same window (it used to be written by the daily-snapshot path alone).
+      // 7/1 (before the repayment): gross assets = 50000, liabilities = 5514,
+      // net worth (totalValue) = 44486, and cost = 50000. On 7/2 both cash
+      // and debt drop by 5514 so net worth stays 44486 and the repayment
+      // earns zero.
       expect(snapshots, hasLength(3));
-      expect(byDate['2026-07-01']!.totalValue, closeTo(50000, 1e-6));
+      expect(byDate['2026-07-01']!.liabilities, closeTo(5514, 1e-6));
+      expect(byDate['2026-07-01']!.totalValue, closeTo(44486, 1e-6));
+      expect(
+        byDate['2026-07-01']!.totalValue + byDate['2026-07-01']!.liabilities,
+        closeTo(50000, 1e-6),
+      );
       expect(byDate['2026-07-01']!.totalCost, closeTo(50000, 1e-6));
+      expect(byDate['2026-07-02']!.liabilities, closeTo(0, 1e-6));
       expect(byDate['2026-07-02']!.totalValue, closeTo(44486, 1e-6));
       expect(byDate['2026-07-02']!.totalCost, closeTo(44486, 1e-6));
       expect(byDate['2026-07-03']!.totalValue, closeTo(44486, 1e-6));

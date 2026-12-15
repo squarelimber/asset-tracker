@@ -207,6 +207,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
         summary != null &&
         summary.totalAssets > 0) {
       for (final holding in holdings) {
+        if (holding.archived) continue;
         final type = AssetType.fromStorage(holding.assetType);
         if (type == AssetType.liability || holding.quantity == 0) continue;
         final ccy = holding.currency.toUpperCase();

@@ -741,7 +741,7 @@ class _PortfolioTodoCard extends ConsumerWidget {
             VoidCallback onTap,
           })
         >[];
-    final coveredDays = <int>{};
+    final coveredLiabilityIds = <int>{};
 
     for (final rule in rules) {
       if (!rule.enabled ||
@@ -773,12 +773,10 @@ class _PortfolioTodoCard extends ConsumerWidget {
       ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
       if (daysUntil < 0 || daysUntil > window) continue;
       final isRepay = _isRepaymentLabel(label);
-      if (isRepay) coveredDays.add(day);
       final activeLiabilities = holdings
           .where(
             (h) =>
                 !h.archived &&
-                h.quantity > 0 &&
                 AssetType.fromStorage(h.assetType) == AssetType.liability,
           )
           .toList();
@@ -786,6 +784,20 @@ class _PortfolioTodoCard extends ConsumerWidget {
           .where((h) => label.contains(h.name) || h.name.contains(label))
           .firstOrNull ??
           (activeLiabilities.length == 1 ? activeLiabilities.first : null);
+      if (isRepay && matchedLiability != null) {
+        coveredLiabilityIds.add(matchedLiability.id);
+        final stmtDay =
+            parseStatementDay(matchedLiability.note) ??
+            parseStatementDay(matchedLiability.name);
+        if (hasRepaymentForDueCycle(
+          txns,
+          liabilityId: matchedLiability.id,
+          dueDate: due,
+          statementDay: stmtDay,
+        )) {
+          continue;
+        }
+      }
       upcoming.add((
         daysUntil: daysUntil,
         text: daysUntil == 0
@@ -818,10 +830,10 @@ class _PortfolioTodoCard extends ConsumerWidget {
     }
 
     for (final h in holdings) {
-      if (h.archived) continue;
+      if (h.archived || coveredLiabilityIds.contains(h.id)) continue;
       if (AssetType.fromStorage(h.assetType) != AssetType.liability) continue;
       final day = parseRepaymentDay(h.note) ?? parseRepaymentDay(h.name);
-      if (day == null || coveredDays.contains(day)) continue;
+      if (day == null) continue;
       final due = nextMonthlyDueDate(today, day);
       if (due == null) continue;
       final daysUntil = DateTime.utc(
@@ -972,30 +984,54 @@ class _PortfolioTodoCard extends ConsumerWidget {
 
     if (todos.isEmpty) {
       return TerminalCard(
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.check_circle_outline, size: 16, color: palette.down),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '账本状态良好，暂无待处理事项',
-                style: palette.label(size: 12, color: palette.text2),
-              ),
+            Row(
+              children: [
+                Icon(Icons.check_circle_outline, size: 16, color: palette.down),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '账本状态良好，暂无待处理事项',
+                    style: palette.label(size: 12, color: palette.text2),
+                  ),
+                ),
+              ],
             ),
-            if (hasCalibratable)
-              TextButton(
-                onPressed: () => showBalanceCalibrationSheet(context),
-                child: const Text('余额校准'),
-              ),
-            if (manualNavHoldings.isNotEmpty)
-              TextButton(
-                onPressed: () =>
-                    showBalanceCalibrationSheet(context, initialTab: 1),
-                child: const Text('更新净值'),
-              ),
-            TextButton(
-              onPressed: () => context.push('/alerts'),
-              child: const Text('提醒'),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 4,
+              runSpacing: 2,
+              children: [
+                if (hasCalibratable)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () => showBalanceCalibrationSheet(context),
+                    child: const Text('余额校准'),
+                  ),
+                if (manualNavHoldings.isNotEmpty)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () =>
+                        showBalanceCalibrationSheet(context, initialTab: 1),
+                    child: const Text('更新净值'),
+                  ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () => context.push('/alerts'),
+                  child: const Text('提醒'),
+                ),
+              ],
             ),
           ],
         ),

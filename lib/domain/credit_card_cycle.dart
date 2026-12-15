@@ -108,7 +108,8 @@ bool hasRepaymentForDueCycle(
   required DateTime dueDate,
   int? statementDay,
 }) {
-  final due = DateTime(dueDate.year, dueDate.month, dueDate.day);
+  final dueLocal = dueDate.toLocal();
+  final due = DateTime(dueLocal.year, dueLocal.month, dueLocal.day);
   final DateTime cycleStart;
   if (statementDay != null && statementDay >= 1 && statementDay <= 31) {
     final sameMonthLast = DateTime(due.year, due.month + 1, 0).day;
@@ -131,14 +132,17 @@ bool hasRepaymentForDueCycle(
     cycleStart = DateTime(due.year, due.month, due.day - 10);
   }
   for (final t in txns) {
+    // Ignore opening debt recorded with the liability as both endpoints.
+    if (t.opensHolding == true || t.cashSourceId == liabilityId) continue;
     final isRepay =
         (t.type == TransactionType.transferOut.storageName &&
             t.cashTargetId == liabilityId) ||
         (t.type == TransactionType.transferIn.storageName &&
             (t.holdingId == liabilityId || t.cashTargetId == liabilityId));
     if (!isRepay) continue;
-    final d = DateTime(t.occurredAt.year, t.occurredAt.month, t.occurredAt.day);
-    if (!d.isBefore(cycleStart) && !d.isAfter(due)) {
+    final local = t.occurredAt.toLocal();
+    final d = DateTime(local.year, local.month, local.day);
+    if (d.isAfter(cycleStart) && !d.isAfter(due)) {
       return true;
     }
   }

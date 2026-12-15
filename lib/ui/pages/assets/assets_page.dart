@@ -278,10 +278,12 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       final isAmount = type.isAmountBased;
       final isDebt = type == AssetType.liability;
 
+      final visible = list.where((h) => !h.archived).toList();
+      final aggList = visible.isNotEmpty ? visible : list;
       var valCny = 0.0;
       var costCny = 0.0;
       var hasActive = false;
-      for (final h in list) {
+      for (final h in aggList) {
         if (!h.archived && h.quantity > 1e-9) hasActive = true;
         final vRate = valueRateOf(h, rates);
         final cRate = costRateOf(h, rates);
@@ -299,7 +301,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       final pct = (!isDebt && costCny > 0) ? pnlCny / costCny : null;
       final item = (
         key: entry.key,
-        items: list,
+        items: aggList,
         valCny: valCny,
         pnlCny: pnlCny,
         costCny: costCny,
@@ -330,12 +332,17 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
       return _sortDesc ? -cmp : cmp;
     });
 
-    final filteredVal = activeEntries
-        .where((e) => !e.isDebt)
-        .fold(0.0, (s, e) => s + e.valCny);
-    final filteredPnl = activeEntries
-        .where((e) => !e.isDebt)
-        .fold(0.0, (s, e) => s + e.pnlCny);
+    final isLiabilityFilter = effectiveFilter == _filterLiability;
+    final filteredVal = isLiabilityFilter
+        ? activeEntries.where((e) => e.isDebt).fold(0.0, (s, e) => s + e.valCny)
+        : activeEntries
+              .where((e) => !e.isDebt)
+              .fold(0.0, (s, e) => s + e.valCny);
+    final filteredPnl = isLiabilityFilter
+        ? 0.0
+        : activeEntries
+              .where((e) => !e.isDebt)
+              .fold(0.0, (s, e) => s + e.pnlCny);
     final isFiltering = _query.isNotEmpty || effectiveFilter != _filterAll;
 
     return Column(
@@ -397,7 +404,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
             Expanded(
               child: Text(
                 isFiltering
-                    ? '${activeEntries.length} 项 · ${hidden ? '****' : Formats.amountCompact(filteredVal)}'
+                    ? '${activeEntries.length} 项 · ${isLiabilityFilter ? '负债 ' : ''}${hidden ? '****' : Formats.amountCompact(filteredVal)}'
                           '${filteredPnl.abs() >= 0.01 && !hidden ? ' (${filteredPnl >= 0 ? '+' : ''}${Formats.amountCompact(filteredPnl)})' : ''}'
                     : '持仓标的 (${activeEntries.length})',
                 maxLines: 1,

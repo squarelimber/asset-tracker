@@ -107,7 +107,7 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
       (url: _config.aiUrl, token: _config.aiToken);
 
   bool get _dirty => _config != _saved;
-  bool get _busy => !_loaded || _saving || _syncing;
+  bool get _busy => !_loaded || _saving || _syncing || _rollingBack;
 
   @override
   void initState() {
@@ -287,11 +287,17 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
           }
         });
       } else {
-        setState(
-          () => _result = url.isEmpty
-              ? '已清除服务器配置'
-              : '已保存 ${_serverLabel(url)}（同步与 AI 共用）',
-        );
+        setState(() {
+          if (url.isEmpty && (!config.useSeparateAi || config.aiUrl.isEmpty)) {
+            _result = '已清除服务器配置';
+          } else if (url.isEmpty && config.useSeparateAi) {
+            _result = '已清除同步服务器，保留独立 AI 服务 ${_serverLabel(config.aiUrl)}';
+          } else if (config.useSeparateAi) {
+            _result = '已保存同步服务器 ${_serverLabel(url)}（AI 使用独立地址）';
+          } else {
+            _result = '已保存 ${_serverLabel(url)}（同步与 AI 共用）';
+          }
+        });
       }
     } catch (_) {
       if (mounted) setState(() => _error = '保存服务器设置失败，请重试');
@@ -447,7 +453,11 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
     final api = SyncApi(_config.url, token: _config.token);
     try {
       final newRev = await api.rollback(targetRev);
-      final pull = await ref.read(syncServiceProvider).forcePullFromRemote();
+      final pull = await ref
+          .read(syncServiceProvider)
+          .forcePullFromRemote(
+            target: (url: _config.url, token: _config.token),
+          );
       if (!mounted) return;
       if (pull.ok) {
         ref.invalidate(historySyncProvider);
@@ -912,7 +922,7 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
                               ),
                               if (_revisions![i].rev != _lastRev)
                                 OutlinedButton(
-                                  onPressed: _rollingBack
+                                  onPressed: _busy
                                       ? null
                                       : () => _rollbackTo(_revisions![i].rev),
                                   child: const Text('回滚'),

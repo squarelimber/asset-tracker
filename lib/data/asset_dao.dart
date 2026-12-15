@@ -340,13 +340,25 @@ class AssetDao {
     });
   }
 
-  /// Writes a refreshed market price. Deliberately does NOT bump
-  /// `updatedAt`: prices are volatile cache data, and bumping the edit
-  /// timestamp on every refresh would make each refresh look like a user
-  /// edit (spurious sync conflicts and needless history rebuilds).
-  Future<void> updateHoldingPrice(int id, double price) async {
+  /// Writes a refreshed market price. Market auto-refreshes leave `updatedAt`
+  /// untouched so volatile quotes do not look like user edits; pass
+  /// [bumpUpdatedAt] = `true` when the user manually enters a price so
+  /// multi-device sync propagates the manual quote instead of reverting it.
+  Future<void> updateHoldingPrice(
+    int id,
+    double price, {
+    bool bumpUpdatedAt = false,
+    DateTime? now,
+  }) async {
     final stmt = _db.update(_db.holdings)..where((t) => t.id.equals(id));
-    await stmt.write(HoldingsCompanion(latestPrice: Value(price)));
+    await stmt.write(
+      HoldingsCompanion(
+        latestPrice: Value(price),
+        updatedAt: bumpUpdatedAt
+            ? Value(now ?? DateTime.now())
+            : const Value.absent(),
+      ),
+    );
   }
 
   /// Keeps actual bank NAV observations separate from ledger transactions.

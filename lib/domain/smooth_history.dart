@@ -126,16 +126,25 @@ class SmoothHistoryCalculator {
   /// Interpolates only between known prices. A manually dated NAV replaces
   /// the estimate on its own date and anchors the surrounding intervals.
   double Function(DateTime) sharePriceSeries(HoldingRow h, DateTime from, DateTime to) {
+    DateTime calendarDay(DateTime day) => DateTime.utc(day.year, day.month, day.day);
+    final opened = calendarDay(h.purchaseDate ?? h.createdAt);
+    final end = calendarDay(to);
     final nav = decodeNavHistory(h.manualNavHistory);
     if (nav.isEmpty) {
       final start = h.costPrice > 0 ? h.costPrice : h.latestPrice;
-      return (day) => h.latestPrice <= 0 ? 0 : geometricInterpolate(
-        start, h.latestPrice, day.difference(from).inDays, to.difference(from).inDays,
-      );
+      final totalDays = end.difference(opened).inDays;
+      return (day) {
+        if (h.latestPrice <= 0) return 0;
+        final target = calendarDay(day);
+        return geometricInterpolate(
+          start,
+          h.latestPrice,
+          target.difference(opened).inDays,
+          totalDays,
+        );
+      };
     }
-    DateTime calendarDay(DateTime day) => DateTime.utc(day.year, day.month, day.day);
-    final start = calendarDay(h.purchaseDate ?? h.createdAt);
-    final end = calendarDay(to);
+    final start = opened;
     final points = <DateTime, double>{
       if (h.costPrice > 0) start: h.costPrice,
       if (h.latestPrice > 0) end: h.latestPrice,
@@ -450,6 +459,12 @@ class SmoothHistoryCalculator {
         if (t.cashTargetId == h.id) return gain;
       case TransactionType.expense:
         if (t.cashTargetId == h.id) return -gain;
+      case TransactionType.calibration:
+        if (!t.costMoved) return 0;
+        if (t.cashTargetId == h.id || t.holdingId == h.id) {
+          final signedDelta = t.quantity ?? 0;
+          return signedDelta - principal;
+        }
       default:
         break;
     }

@@ -44,6 +44,9 @@ class _QuickRecordSheet extends StatelessWidget {
       await showHoldingTransactionDialog(parentContext, ref, shareHoldings.first);
       return;
     }
+    final accounts = await ref.read(accountsProvider.future);
+    if (!parentContext.mounted) return;
+    final accountNames = {for (final a in accounts) a.id: a.name};
     final picked = await showModalBottomSheet<HoldingRow>(
       context: parentContext,
       useSafeArea: true,
@@ -61,9 +64,12 @@ class _QuickRecordSheet extends StatelessWidget {
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(h.name),
-              subtitle: h.symbol == null || h.symbol!.isEmpty
-                  ? null
-                  : Text(h.symbol!),
+              subtitle: Text(
+                [
+                  ?accountNames[h.accountId],
+                  if (h.symbol != null && h.symbol!.isNotEmpty) h.symbol!,
+                ].join(' · '),
+              ),
               onTap: () => Navigator.of(ctx).pop(h),
             ),
         ],

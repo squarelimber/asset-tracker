@@ -446,8 +446,55 @@ class InstrumentDetailPage extends ConsumerWidget {
               ],
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: () =>
-                      showHoldingTransactionDialog(context, ref, items.first),
+                  onPressed: () async {
+                    if (items.length == 1) {
+                      await showHoldingTransactionDialog(
+                        context,
+                        ref,
+                        items.first,
+                      );
+                      return;
+                    }
+                    final picked = await showModalBottomSheet<HoldingRow>(
+                      context: context,
+                      useSafeArea: true,
+                      showDragHandle: true,
+                      builder: (ctx) => ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s4),
+                        children: [
+                          Text(
+                            '选择要记交易的账户持仓',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: ctx.palette.text1,
+                            ),
+                          ),
+                          const SizedBox(height: T.s2),
+                          for (final h in items)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                accountMap[h.accountId]?.name ??
+                                    '账户 #${h.accountId}',
+                              ),
+                              subtitle: Text(
+                                hidden
+                                    ? Formats.masked()
+                                    : isAmount || isDebt
+                                    ? Formats.money(h.quantity, h.currency)
+                                    : '${Formats.smartNum(h.quantity)} 份',
+                              ),
+                              onTap: () => Navigator.of(ctx).pop(h),
+                            ),
+                        ],
+                      ),
+                    );
+                    if (picked != null && context.mounted) {
+                      await showHoldingTransactionDialog(context, ref, picked);
+                    }
+                  },
                   icon: const Icon(Icons.swap_horiz, size: 17),
                   label: const Text('记一笔交易'),
                 ),

@@ -137,6 +137,32 @@ CashFlowAdjustmentResult cashFlowAdjustmentsBetween(
       (dividends[source.holdingId] ??= []).add(row);
       continue;
     }
+    if (row.type == TransactionType.calibration.storageName) {
+      if (!row.costMoved) continue;
+      final source = identities[row.cashTargetId ?? row.holdingId];
+      if (source == null || source.liability || !source.type.isAmountBased) {
+        continue;
+      }
+      final signedDelta = row.quantity;
+      final costDelta = row.costMovedAmount;
+      if (signedDelta == null ||
+          costDelta == null ||
+          !signedDelta.isFinite ||
+          !costDelta.isFinite) {
+        return result(issue: '现金校准缺少有效的本金变动记录，收益调整待核对。');
+      }
+      final gainOutflow = costDelta - signedDelta;
+      if (gainOutflow.abs() < 1e-9) continue;
+      if (row.currency.toUpperCase() != 'CNY') {
+        return result(
+          issue: '缺少 ${row.currency.toUpperCase()} 的历史折算依据，现金流水收益调整待核对。',
+        );
+      }
+      final issue = check(row);
+      if (issue != null) return result(issue: issue);
+      add(source.holdingId, gainOutflow);
+      continue;
+    }
     final expense = row.type == TransactionType.expense.storageName;
     final withdrawal =
         row.type == TransactionType.sell.storageName &&

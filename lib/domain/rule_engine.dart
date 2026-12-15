@@ -91,6 +91,7 @@ class ConcentrationEvaluator extends RuleEvaluator {
 
     final results = <AlertResult>[];
     for (final h in ctx.holdings) {
+      if (h.archived) continue;
       if (AssetType.fromStorage(h.assetType) == AssetType.liability) continue;
       final type = AssetType.fromStorage(h.assetType);
       final marketValue =
@@ -144,6 +145,7 @@ class AssetRatioEvaluator extends RuleEvaluator {
     // not inflate the equity ratio.
     var equity = 0.0;
     for (final h in ctx.holdings) {
+      if (h.archived) continue;
       final type = AssetType.fromStorage(h.assetType);
       if (type == AssetType.liability) continue;
       if (effectiveCategoryOf(h) == AssetCategory.equity) {

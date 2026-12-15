@@ -211,8 +211,10 @@ double? intradayPortfolioProfit({
         // Increasing liability reduces net worth without investment loss.
         flow = -signedDelta;
       } else if (t.costMoved) {
-        // Operating-cash calibration adjusts principal, not investment P&L.
-        flow = t.costMovedAmount ?? signedDelta;
+        // Operating-cash calibration treats the entire balance move as an
+        // operating inflow/outflow (even when withdrawing accumulated gain),
+        // never investment P&L.
+        flow = signedDelta;
       }
       if (flow == 0) continue;
       if (rate == null || !rate.isFinite || rate <= 0) return null;

@@ -30,10 +30,13 @@ final categoryEarningsProvider = FutureProvider.autoDispose
           to: period.to,
         );
       }
+      final snapshotsFuture = ref.watch(snapshotsProvider.future);
+      final holdingsFuture = ref.watch(holdingsProvider.future);
+      final transactionsFuture = ref.watch(transactionsProvider.future);
       return () async {
-        final snapshots = await ref.watch(snapshotsProvider.future);
-        final holdings = await ref.watch(holdingsProvider.future);
-        final transactions = await ref.watch(transactionsProvider.future);
+        final snapshots = await snapshotsFuture;
+        final holdings = await holdingsFuture;
+        final transactions = await transactionsFuture;
         return categoryEarningsOf(
           snapshots,
           holdings: holdings,
