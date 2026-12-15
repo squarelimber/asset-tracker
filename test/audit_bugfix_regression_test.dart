@@ -34,6 +34,7 @@ import 'package:asset_tracker/ui/pages/assets/balance_calibration_sheet.dart';
 import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/markets/kline_page.dart';
 import 'package:asset_tracker/ui/pages/stats/category_earnings_page.dart';
+import 'package:asset_tracker/ui/tokens.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -1536,6 +1537,85 @@ void main() {
       expect(quotes[0].currency, 'USD');
       expect(quotes[1].isSuccess, isTrue);
       expect(quotes[1].currency, 'HKD');
+    },
+  );
+
+  testWidgets(
+    'InstrumentDetailPage shows positive interest calibration as red + and negative calibration as green -',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async => tester.runAsync(db.close));
+      final dao = AssetDao(db);
+
+      late int holdingId;
+      late HoldingRow holding;
+      await tester.runAsync(() async {
+        final accId = await dao.createAccount(
+          AccountsCompanion.insert(name: '支付宝', type: 'general'),
+        );
+        holdingId = await dao.createHolding(
+          HoldingsCompanion.insert(
+            accountId: accId,
+            name: '余额宝',
+            assetType: 'cash',
+            marketSource: const Value('manual'),
+            quantity: const Value(10000),
+            costPrice: const Value(10000),
+            latestPrice: const Value(1),
+            currency: const Value('CNY'),
+          ),
+        );
+        final svc = TransactionService(dao);
+        await svc.calibrateBalances([
+          BalanceCalibrationInput(
+            holdingId: holdingId,
+            newBalance: 10012.34,
+            isOperating: false,
+            note: '余额校准（结息/收益）',
+          ),
+        ]);
+        await svc.calibrateBalances([
+          BalanceCalibrationInput(
+            holdingId: holdingId,
+            newBalance: 9962.34,
+            isOperating: true,
+            note: '余额校准（日常收支）',
+          ),
+        ]);
+        holding = (await dao.getHolding(holdingId))!;
+      });
+
+      final theme = AppTheme.dark();
+      final palette = theme.extension<AppPalette>()!;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            hideAmountsProvider.overrideWith((ref) => false),
+            cnyRatesProvider.overrideWith((ref) async => const {}),
+            priceCacheProvider.overrideWith((ref) async => const {}),
+          ],
+          child: MaterialApp(
+            theme: theme,
+            home: InstrumentDetailPage(
+              instrumentKey: instrumentKeyForHolding(holding),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final posFinder = find.text('+¥12.34');
+      final negFinder = find.text('-¥50.00');
+      await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(posFinder, findsOneWidget);
+      expect(negFinder, findsOneWidget);
+      expect(tester.widget<Text>(posFinder).style?.color, palette.up);
+      expect(tester.widget<Text>(negFinder).style?.color, palette.down);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
     },
   );
 }

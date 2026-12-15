@@ -864,9 +864,17 @@ class _CompactTxnRow extends StatelessWidget {
       Formats.dateTime(txn.occurredAt.toLocal()),
       if (transfer?.counterpartySummary != null) transfer!.counterpartySummary!,
     ];
-    final isNeutral = transfer?.isNeutral ?? (type == TransactionType.split);
+    final isCalibration = type == TransactionType.calibration;
+    final calibrationDelta = isCalibration ? (txn.quantity ?? txn.amount) : 0.0;
+    final isSplit = type == TransactionType.split;
+    final isNeutral =
+        (transfer?.isNeutral ?? false) ||
+        isSplit ||
+        (isCalibration && calibrationDelta == 0);
     final isIn = transfer != null
         ? transfer.direction > 0
+        : isCalibration
+        ? calibrationDelta >= 0
         : (type == TransactionType.buy ||
               type == TransactionType.income ||
               type == TransactionType.dividend ||
@@ -922,6 +930,8 @@ class _CompactTxnRow extends StatelessWidget {
             Text(
               hidden
                   ? Formats.masked()
+                  : isSplit
+                  ? '×${Formats.smartNum(txn.amount)}'
                   : '$amountPrefix${Formats.money(txn.amount, txn.currency)}',
               style: palette.mono(
                 size: 12,

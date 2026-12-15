@@ -262,7 +262,9 @@ class _TransactionRow extends ConsumerWidget {
     final neutralTransfer = transfer?.isNeutral ?? false;
     final isSplit = type == TransactionType.split;
     final isCalibration = type == TransactionType.calibration;
-    final calibrationDelta = txn.quantity ?? txn.amount;
+    final calibrationDelta = isCalibration ? (txn.quantity ?? txn.amount) : 0.0;
+    final isNeutral =
+        neutralTransfer || isSplit || (isCalibration && calibrationDelta == 0);
     final isIn = transfer != null
         ? transfer.direction > 0
         : isCalibration
@@ -272,9 +274,9 @@ class _TransactionRow extends ConsumerWidget {
               type == TransactionType.income ||
               type == TransactionType.dividend;
     final label = transfer?.label ?? type.label;
-    final color = (neutralTransfer || isSplit)
+    final color = isNeutral
         ? context.palette.text2
-        : (isIn ? context.palette.up : context.palette.down);
+        : context.palette.changeColor(isIn ? 1 : -1);
     final hide = ref.watch(hideAmountsProvider);
     String? holdingName(int? id) {
       final holding = holdingsById[id];
@@ -344,7 +346,7 @@ class _TransactionRow extends ConsumerWidget {
                     ? '****'
                     : isSplit
                     ? '×${Formats.smartNum(txn.amount)}'
-                    : '${neutralTransfer ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
+                    : '${isNeutral ? '' : (isIn ? '+' : '-')}${Formats.money(txn.amount, txn.currency)}',
                 style: context.palette.mono(size: 13, weight: FontWeight.w600, color: color),
               ),
             ),

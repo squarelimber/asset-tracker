@@ -113,7 +113,7 @@ class _TransactionDetails extends ConsumerWidget {
         if (counterparty(transaction.cashTargetId) case final name?)
           (tgtField, name),
       ],
-      if (!isAmountBased) ...[
+      if (!isAmountBased && type != TransactionType.calibration) ...[
         if (transaction.price case final price?)
           ('成交价', hide ? '****' : Formats.plainNum(price, decimals: 6)),
         if (transaction.quantity case final quantity?)
@@ -126,7 +126,16 @@ class _TransactionDetails extends ConsumerWidget {
               ? '****'
               : '×${Formats.plainNum(transaction.amount, decimals: 6)}',
         )
-      else
+      else if (type == TransactionType.calibration) ...[
+        (
+          '变动金额',
+          hide
+              ? '****'
+              : '${(transaction.quantity ?? transaction.amount) >= 0 ? '+' : '-'}${Formats.money(transaction.amount, transaction.currency)}',
+        ),
+        if (transaction.price case final balance?)
+          ('校准后余额', hide ? '****' : Formats.money(balance, transaction.currency)),
+      ] else
         (
           '金额',
           hide
