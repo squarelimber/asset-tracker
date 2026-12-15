@@ -187,7 +187,17 @@ void main() {
       expect(exported[2]['profitAdjustment'], -3.5);
       final result = await BackupService(destination).importJson(payload);
       expect(result.ok, isTrue, reason: result.message);
-      expect(await destination.getSnapshots(), await source.getSnapshots());
+      final originalSnapshots = await source.getSnapshots();
+      final restoredSnapshots = await destination.getSnapshots();
+      expect(restoredSnapshots, hasLength(originalSnapshots.length));
+      for (var i = 0; i < originalSnapshots.length; i++) {
+        // Restore intentionally bumps snapshot.createdAt (its LWW sync timestamp)
+        // so restored snapshots outrank stale remote rows; all payload fields match.
+        expect(
+          restoredSnapshots[i].copyWith(createdAt: originalSnapshots[i].createdAt),
+          originalSnapshots[i],
+        );
+      }
       final originalHolding = (await source.getHoldings()).single;
       final restoredHolding = (await destination.getHoldings()).single;
       expect(restoredHolding.quantity, originalHolding.quantity);

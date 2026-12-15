@@ -241,14 +241,17 @@ void main() {
     expect(router.canPop(), isFalse);
     expect(shellCanPop(tester), isTrue);
 
-    // Switching from a detail page to another primary tab resets to that peer root.
+    // Secondary detail pages hide the phone bottom nav; navigating to another
+    // primary tab resets to that peer root and restores the bottom nav.
     await tester.tap(find.text('资产七'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('行情').first);
+    expect(find.byTooltip('记一笔'), findsNothing);
+    router.go('/markets');
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/markets');
     expect(router.canPop(), isFalse);
     expect(shellCanPop(tester), isTrue);
+    expect(find.byTooltip('记一笔'), findsOneWidget);
   }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 }
 
