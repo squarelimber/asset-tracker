@@ -44,7 +44,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(router.state.uri.path, '/settings');
     expect(find.byTooltip('记一笔'), findsNothing);
-    await tester.tap(find.text('同步设置'));
+    await tester.tap(find.text('自托管服务器与 AI'));
     await tester.pumpAndSettle();
     expect(find.byType(SyncSettingsPage), findsOneWidget);
     await tester.binding.handlePopRoute();

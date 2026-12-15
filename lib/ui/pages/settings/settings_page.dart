@@ -1,30 +1,55 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart' hide DataRow;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/analysis_keys.dart';
 import '../../../core/formats.dart';
+import '../../../core/history_sync.dart';
 import '../../../core/responsive.dart';
 import '../../../core/ui_prefs.dart';
+import '../../../domain/portfolio_calculator.dart';
+import '../../../domain/target_allocation.dart';
 import '../../../services/alert_notification_service.dart';
 import '../../../services/backup_service.dart';
 import '../../../services/csv_export.dart';
 import '../../../services/file_export.dart';
-import '../../components/data_row.dart';
+import '../../../sync/sync_service.dart';
+import '../../components/modern_dialog.dart';
+import '../../components/performance_settings_dialog.dart';
 import '../../components/rebuild_history_dialog.dart';
 import '../../components/secondary_page_back_button.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
+import '../alerts/alerts_page.dart';
+import '../portfolio/portfolio_page.dart' show summaryProvider;
+import '../portfolio/target_allocation_dialog.dart';
 import 'sync_settings_page.dart';
-import 'analysis_settings_page.dart';
 
 final backupServiceProvider = Provider<BackupService>(
   (ref) => BackupService(ref.watch(daoProvider)),
+);
+
+final _syncServerUrlProvider = StreamProvider<String?>(
+  (ref) => ref.watch(daoProvider).watchSetting(SyncSettingsKeys.serverUrl),
+);
+final _syncLastSyncAtProvider = StreamProvider<String?>(
+  (ref) => ref.watch(daoProvider).watchSetting(SyncSettingsKeys.lastSyncAt),
+);
+final _syncLastRevProvider = StreamProvider<String?>(
+  (ref) => ref.watch(daoProvider).watchSetting(SyncSettingsKeys.lastRev),
+);
+final _aiServerUrlProvider = StreamProvider<String?>(
+  (ref) => ref.watch(daoProvider).watchSetting(analysisServerUrlKey),
+);
+final _targetAllocationRawProvider = StreamProvider<String?>(
+  (ref) => ref.watch(daoProvider).watchSetting(targetAllocationKey),
 );
 
 class SettingsPage extends ConsumerWidget {
@@ -32,152 +57,114 @@ class SettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final pad = Responsive.isPhone(context) ? T.s3 : T.s5;
+    final historyPending =
+        !kIsWeb &&
+        (ref.watch(historyDirtyFlagProvider).valueOrNull == historyDirtySet ||
+            ref.watch(historyFullRebuildFlagProvider).valueOrNull == '1');
+
     return Scaffold(
       appBar: AppBar(
         leading: const SecondaryPageBackButton(),
         title: const Text('设置'),
       ),
-      body: ResponsiveShell(
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionHeader(label: '数据备份'),
-              Text('数据默认保存在本机。配置同步后会与所选服务器交换数据。可定期导出备份用于恢复。', style: context.palette.label()),
-              const SizedBox(height: T.s3),
-              TerminalCard(
-                child: Column(
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(pad, pad, pad, pad + T.s4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // ── 1. Appearance & Preferences ──────────────────────────────
+                const SectionHeader(label: '外观与偏好'),
+                _SettingsGroupCard(
                   children: [
-                    DataRow(
-                      leading: const Icon(Icons.upload_file),
-                      title: '导出备份',
-                      subtitle: const Text('将全部数据保存为 JSON 文件'),
-                      trailing: const SizedBox.shrink(),
-                      onTap: () => _export(context, ref),
-                    ),
-                    DataRow(
-                      leading: Icon(Icons.download, color: context.palette.warning),
-                      title: '导入备份',
-                      subtitle: const Text('从 JSON 文件恢复（将覆盖本机数据）'),
-                      trailing: const SizedBox.shrink(),
-                      onTap: () => _import(context, ref),
-                    ),
-                    // Derived-data repair, kept inside the existing card so it
-                    // adds a row rather than another section/button block.
+                    const _ColorPresetTile(),
+                    const _AmountVisibilityTile(),
+                    const _SpotlightHoldTile(),
+                    if (!kIsWeb) const _NotificationsTile(),
+                  ],
+                ),
+                const SizedBox(height: T.s4),
+
+                // ── 2. Unified Self-Hosted Server & AI ───────────────────────
+                const SectionHeader(label: '服务器与 AI'),
+                const _SettingsGroupCard(children: [_ServerAndAiTile()]),
+                const SizedBox(height: T.s4),
+
+                // ── 3. Investment & Review Shortcuts ─────────────────────────
+                const SectionHeader(label: '投资与复盘'),
+                const _SettingsGroupCard(
+                  children: [
+                    _TargetAllocationShortcutTile(),
+                    _PerformanceSettingsShortcutTile(),
+                    _AlertRulesShortcutTile(),
+                  ],
+                ),
+                const SizedBox(height: T.s4),
+
+                // ── 4. Data Management ───────────────────────────────────────
+                const SectionHeader(label: '数据管理'),
+                _SettingsGroupCard(
+                  children: [
                     if (!kIsWeb)
-                      DataRow(
-                        leading: const Icon(Icons.restart_alt),
+                      _SettingsTile(
+                        icon: Icons.restart_alt,
+                        iconColor: historyPending ? p.warning : p.accent,
                         title: '重建历史快照',
-                        subtitle: const Text(
-                          '修改旧流水或跨多日未同步时，手动用历史收盘价重算全部历史快照',
-                        ),
-                        trailing: const SizedBox.shrink(),
+                        subtitle: '修改旧流水或跨多日未同步时，用历史收盘价重算历史快照',
+                        trailing: historyPending
+                            ? _StatusPill(label: '建议重建', color: p.warning)
+                            : null,
+                        showChevron: true,
                         onTap: () => showRebuildHistoryDialog(context, ref),
                       ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: T.s4),
-              const SectionHeader(label: '导出数据'),
-              Text('导出为 Excel 可打开的 CSV（UTF-8）。', style: context.palette.label()),
-              const SizedBox(height: T.s3),
-              TerminalCard(
-                child: Column(
-                  children: [
-                    DataRow(
-                      leading: const Icon(Icons.table_chart_outlined),
+                    _SettingsTile(
+                      icon: Icons.upload_file_outlined,
+                      iconColor: p.accent,
+                      title: '导出备份 (JSON)',
+                      subtitle: '将全部账本数据保存为 JSON 文件，便于迁移与恢复',
+                      showChevron: true,
+                      onTap: () => _export(context, ref),
+                    ),
+                    _SettingsTile(
+                      icon: Icons.download_outlined,
+                      iconColor: p.warning,
+                      title: '导入备份 (JSON)',
+                      subtitle: '从 JSON 文件恢复（将覆盖本机数据）',
+                      showChevron: true,
+                      onTap: () => _import(context, ref),
+                    ),
+                    _SettingsTile(
+                      icon: Icons.table_chart_outlined,
+                      iconColor: p.text2,
                       title: '导出持仓 CSV',
-                      subtitle: const Text('账户、持仓明细、市值与收益'),
-                      trailing: const SizedBox.shrink(),
+                      subtitle: '账户、持仓明细、市值与收益（Excel 兼容 UTF-8）',
+                      showChevron: true,
                       onTap: () =>
-                          _exportCsv(context, ref, csv: true, holdings: true),
+                          _exportCsv(context, ref, holdings: true),
                     ),
-                    DataRow(
-                      leading: const Icon(Icons.receipt_long_outlined),
+                    _SettingsTile(
+                      icon: Icons.receipt_long_outlined,
+                      iconColor: p.text2,
                       title: '导出流水 CSV',
-                      subtitle: const Text('全部交易记录'),
-                      trailing: const SizedBox.shrink(),
+                      subtitle: '全部交易记录（Excel 兼容 UTF-8）',
+                      showChevron: true,
                       onTap: () =>
-                          _exportCsv(context, ref, csv: true, holdings: false),
+                          _exportCsv(context, ref, holdings: false),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: T.s4),
-              const SectionHeader(label: '数据同步'),
-              Text('在自建服务器（如 NAS）间同步多台设备的数据。', style: context.palette.label()),
-              const SizedBox(height: T.s3),
-              TerminalCard(
-                child: DataRow(
-                  leading: const Icon(Icons.sync),
-                  title: '同步设置',
-                  subtitle: const Text('服务器地址、访问令牌、立即同步'),
-                  trailing: const SizedBox.shrink(),
-                  showChevron: true,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SyncSettingsPage()),
-                  ),
-                ),
-              ),
-              const SizedBox(height: T.s4),
-              const SectionHeader(label: 'AI 分析'),
-              const SizedBox(height: T.s3),
-              TerminalCard(
-                child: DataRow(
-                  leading: const Icon(Icons.insights_outlined),
-                  title: 'AI 分析设置',
-                  subtitle: const Text('AI 服务地址、模型配置状态、连接检查'),
-                  trailing: const SizedBox.shrink(),
-                  showChevron: true,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const AnalysisSettingsPage()),
-                  ),
-                ),
-              ),
-              const SizedBox(height: T.s4),
-              const SectionHeader(label: '显示'),
-              const SizedBox(height: T.s3),
-              const TerminalCard(
-                child: Column(
-                  children: [
-                    _ColorPresetRow(),
-                    _AmountVisibilityRow(),
-                    _SpotlightHoldRow(),
-                  ],
-                ),
-              ),
-              const SizedBox(height: T.s4),
-              if (!kIsWeb) const _NotificationsSection(),
-              if (!kIsWeb) const SizedBox(height: T.s4),
-              const SectionHeader(label: '关于'),
-              TerminalCard(
-                child: Column(
-                  children: [
-                    const DataRow(
-                      leading: Icon(Icons.info_outline, size: 20),
-                      title: 'Asset Tracker',
-                      subtitle: Text(
-                        '本地优先的开源资产追踪工具\n'
-                        'MIT License · github.com/squarelimber/asset-tracker\n'
-                        '本应用仅供参考，不构成投资建议',
-                      ),
-                      trailing: SizedBox.shrink(),
-                    ),
-                    // Installed build id (e.g. 0.9.9+35) — the first thing a
-                    // bug report needs, and the one figure this page cannot
-                    // derive from the local database.
-                    DataRow(
-                      leading: const Icon(Icons.tag, size: 20),
-                      title: '当前版本',
-                      subtitle: Text(
-                        ref.watch(appVersionProvider).valueOrNull ?? '读取中…',
-                      ),
-                      trailing: const SizedBox.shrink(),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                const SizedBox(height: T.s4),
+
+                // ── 5. About ─────────────────────────────────────────────────
+                const SectionHeader(label: '关于'),
+                const _AboutCard(),
+              ],
+            ),
           ),
         ),
       ),
@@ -254,27 +241,124 @@ class SettingsPage extends ConsumerWidget {
         var busy = false;
         String? error;
         return StatefulBuilder(
-          builder: (dialogContext, setState) => PopScope(
-            canPop: !busy,
-            child: AlertDialog(
-              scrollable: true,
-              title: const Text('核对备份'),
-              content: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(backupFile.name, style: context.palette.label()),
-                  if (preview.exportedAt case final time?)
-                    Text('备份时间 ${Formats.dateTime(time.toLocal())}')
-                  else
-                    const Text('文件未记录备份时间'),
-                  const SizedBox(height: T.s2),
-                  Text('${preview.accounts} 个账户 · ${preview.holdings} 项持仓'),
-                  Text(
-                    '${preview.transactions} 条流水 · ${preview.snapshots} 个快照',
+          builder: (dialogContext, setState) {
+            final p = dialogContext.palette;
+            return PopScope(
+              canPop: !busy,
+              child: ModernDialog(
+                icon: Icons.restore_page_outlined,
+                iconColor: p.warning,
+                title: '核对备份',
+                subtitle: backupFile.name,
+                closeDisabled: busy,
+                body: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DialogSectionCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            preview.exportedAt != null
+                                ? '备份时间 · ${Formats.dateTime(preview.exportedAt!.toLocal())}'
+                                : '文件未记录备份时间',
+                            style: p.label(size: 12, color: p.text2),
+                          ),
+                          const SizedBox(height: T.s2),
+                          Wrap(
+                            spacing: T.s2,
+                            runSpacing: T.s2,
+                            children: [
+                              _BackupStatPill(
+                                label: '账户',
+                                value: '${preview.accounts}',
+                              ),
+                              _BackupStatPill(
+                                label: '持仓',
+                                value: '${preview.holdings}',
+                              ),
+                              _BackupStatPill(
+                                label: '流水',
+                                value: '${preview.transactions}',
+                              ),
+                              _BackupStatPill(
+                                label: '快照',
+                                value: '${preview.snapshots}',
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: T.s3),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: p.warning.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: p.warning.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Text(
+                        '恢复会覆盖当前账本。再次同步时，服务器上保留的记录可能重新合入。',
+                        style: p.label(size: 12, color: p.text2),
+                      ),
+                    ),
+                    const SizedBox(height: T.s2),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                setState(() {
+                                  busy = true;
+                                  error = null;
+                                });
+                                try {
+                                  final timestamp = DateTime.now()
+                                      .toIso8601String()
+                                      .split('.')
+                                      .first
+                                      .replaceAll(':', '');
+                                  await _export(
+                                    dialogContext,
+                                    ref,
+                                    fileName:
+                                        '恢复前_asset_tracker_$timestamp.json',
+                                  );
+                                } catch (_) {
+                                  if (dialogContext.mounted) {
+                                    error = '当前账本导出失败，请重试';
+                                  }
+                                } finally {
+                                  if (dialogContext.mounted) {
+                                    setState(() => busy = false);
+                                  }
+                                }
+                              },
+                        icon: const Icon(Icons.save_alt, size: 17),
+                        label: const Text('先导出当前账本'),
+                      ),
+                    ),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: T.s1),
+                        child: Text(
+                          error!,
+                          style: p.label(size: 12, color: p.up),
+                        ),
+                      ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: busy ? null : () => Navigator.pop(dialogContext),
+                    child: const Text('取消'),
                   ),
-                  const SizedBox(height: T.s2),
-                  const Text('恢复会覆盖当前账本。再次同步时，服务器上保留的记录可能重新合入。'),
-                  TextButton.icon(
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: p.up),
                     onPressed: busy
                         ? null
                         : () async {
@@ -282,62 +366,23 @@ class SettingsPage extends ConsumerWidget {
                               busy = true;
                               error = null;
                             });
-                            try {
-                              final timestamp = DateTime.now()
-                                  .toIso8601String()
-                                  .split('.')
-                                  .first
-                                  .replaceAll(':', '');
-                              await _export(
-                                dialogContext,
-                                ref,
-                                fileName: '恢复前_asset_tracker_$timestamp.json',
-                              );
-                            } catch (_) {
-                              if (dialogContext.mounted) error = '当前账本导出失败，请重试';
-                            } finally {
-                              if (dialogContext.mounted) {
-                                setState(() => busy = false);
-                              }
+                            final res = await service.importJson(json);
+                            if (!dialogContext.mounted) return;
+                            if (res.ok) {
+                              Navigator.pop(dialogContext, res);
+                            } else {
+                              setState(() {
+                                busy = false;
+                                error = res.message;
+                              });
                             }
                           },
-                    icon: const Icon(Icons.save_alt),
-                    label: const Text('先导出当前账本'),
+                    child: Text(busy ? '导入中…' : '覆盖导入'),
                   ),
-                  if (error != null)
-                    Text(error!, style: context.palette.label(color: context.palette.warning)),
                 ],
               ),
-              actions: [
-                TextButton(
-                  onPressed: busy ? null : () => Navigator.pop(dialogContext),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: context.palette.up),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          setState(() {
-                            busy = true;
-                            error = null;
-                          });
-                          final result = await service.importJson(json);
-                          if (!dialogContext.mounted) return;
-                          if (result.ok) {
-                            Navigator.pop(dialogContext, result);
-                          } else {
-                            setState(() {
-                              busy = false;
-                              error = result.message;
-                            });
-                          }
-                        },
-                  child: const Text('覆盖导入'),
-                ),
-              ],
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -352,14 +397,16 @@ class SettingsPage extends ConsumerWidget {
     required bool ok,
   }) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: ok ? null : context.palette.errorFill),
+      SnackBar(
+        content: Text(message),
+        backgroundColor: ok ? null : context.palette.errorFill,
+      ),
     );
   }
 
   Future<void> _exportCsv(
     BuildContext context,
     WidgetRef ref, {
-    required bool csv,
     required bool holdings,
   }) async {
     final dao = ref.read(daoProvider);
@@ -367,7 +414,6 @@ class SettingsPage extends ConsumerWidget {
     final accountName = {for (final a in accounts) a.id: a.name};
     final allHoldings = await dao.getHoldings();
     final holdingName = {for (final h in allHoldings) h.id: h.name};
-    // Await the rates before export. Unavailable conversions stay blank.
     final cnyRates = await ref
         .read(cnyRatesProvider.future)
         .catchError((_) => const <String, double>{});
@@ -389,19 +435,212 @@ class SettingsPage extends ConsumerWidget {
   }
 }
 
-class _ColorPresetRow extends ConsumerWidget {
-  const _ColorPresetRow();
+// ---------------------------------------------------------------------------
+// Shared grouped card & tile primitives
+// ---------------------------------------------------------------------------
+
+class _SettingsGroupCard extends StatelessWidget {
+  const _SettingsGroupCard({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return TerminalCard(
+      padding: EdgeInsets.zero,
+      margin: EdgeInsets.zero,
+      child: Column(
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) Divider(height: 1, indent: 56, color: p.borderSoft),
+            children[i],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SettingsTile extends StatelessWidget {
+  const _SettingsTile({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.showChevron = false,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final bool showChevron;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, size: 17, color: iconColor),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: p.text1,
+                  ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: p.label(size: 11.5, color: p.text3),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            trailing!,
+          ],
+          if (showChevron) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 18, color: p.text3),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, child: row);
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _BackupStatPill extends StatelessWidget {
+  const _BackupStatPill({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: p.surface2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.borderSoft),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: p.label(size: 11.5, color: p.text3)),
+          const SizedBox(width: 5),
+          Text(value, style: p.mono(size: 12.5, weight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Appearance & Preferences tiles
+// ---------------------------------------------------------------------------
+
+class _ColorPresetTile extends ConsumerWidget {
+  const _ColorPresetTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
     final preference = ref.watch(appColorPresetProvider);
     final current = preference.valueOrNull;
-    return DataRow(
-      leading: const Icon(Icons.palette_outlined),
+    final currentPalette = current == null
+        ? null
+        : AppPalette.forPreset(current);
+
+    return _SettingsTile(
+      icon: Icons.palette_outlined,
+      iconColor: p.accent,
       title: '配色方案',
-      trailing: Text(
-        current?.label ?? (preference.hasError ? '读取失败' : '读取中…'),
-        style: context.palette.label(size: 13),
+      subtitle: '全局明暗主题与金属总览卡配色',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (currentPalette != null) ...[
+            for (final c in [
+              currentPalette.bg,
+              currentPalette.surface,
+              currentPalette.accent,
+            ])
+              Container(
+                width: 11,
+                height: 11,
+                margin: const EdgeInsets.only(right: 3),
+                decoration: BoxDecoration(
+                  color: c,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: p.border),
+                ),
+              ),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            current?.label ?? (preference.hasError ? '读取失败' : '读取中…'),
+            style: p.label(size: 12.5, color: p.text2),
+          ),
+        ],
       ),
       showChevron: true,
       onTap: current == null ? null : () => _pick(context, ref, current),
@@ -413,46 +652,81 @@ class _ColorPresetRow extends ConsumerWidget {
     WidgetRef ref,
     AppColorPreset current,
   ) async {
-    final picked = await showDialog<AppColorPreset>(
+    final picked = await showModalBottomSheet<AppColorPreset>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('配色方案'),
-        children: [
-          for (final preset in AppColorPreset.values)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialogContext, preset),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: T.s2),
-                child: Row(
-                  children: [
-                    for (final color in [
-                      AppPalette.forPreset(preset).bg,
-                      AppPalette.forPreset(preset).surface,
-                      AppPalette.forPreset(preset).accent,
-                    ])
-                      Container(
-                        width: 14,
-                        height: 14,
-                        margin: const EdgeInsets.only(right: T.s1),
-                        decoration: BoxDecoration(
-                          color: color,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: dialogContext.palette.border),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final p = sheetContext.palette;
+        return SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Material(
+                color: p.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(T.rCard + 8),
+                  ),
+                  side: BorderSide(color: p.border),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: p.border,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
                         ),
                       ),
-                    const SizedBox(width: T.s1),
-                    Expanded(child: Text(preset.label)),
-                    if (preset == current) const Icon(Icons.check, size: 18),
-                  ],
+                      const SizedBox(height: 14),
+                      Text(
+                        '选择配色方案',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: p.text1,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '点击即可切换全局主题配色',
+                        style: p.label(size: 12, color: p.text3),
+                      ),
+                      const SizedBox(height: 14),
+                      for (final preset in AppColorPreset.values) ...[
+                        _PresetOptionCard(
+                          preset: preset,
+                          selected: preset == current,
+                          onTap: () => Navigator.pop(sheetContext, preset),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+        );
+      },
     );
     if (picked == null || picked == current || !context.mounted) return;
     try {
-      await ref.read(daoProvider).setSetting(appColorPresetKey, picked.storageKey);
+      await ref
+          .read(daoProvider)
+          .setSetting(appColorPresetKey, picked.storageKey);
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -463,16 +737,120 @@ class _ColorPresetRow extends ConsumerWidget {
   }
 }
 
-class _AmountVisibilityRow extends ConsumerWidget {
-  const _AmountVisibilityRow();
+class _PresetOptionCard extends StatelessWidget {
+  const _PresetOptionCard({
+    required this.preset,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppColorPreset preset;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final target = AppPalette.forPreset(preset);
+    return Material(
+      color: selected
+          ? p.accent.withValues(alpha: 0.08)
+          : p.surface2.withValues(alpha: 0.45),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(T.rCard),
+        side: BorderSide(
+          color: selected ? p.accent : p.borderSoft,
+          width: selected ? 1.4 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              // Mini theme card swatch
+              Container(
+                width: 44,
+                height: 30,
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: target.bg,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: target.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: target.accent,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Container(
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: target.surface,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: target.up,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  preset.label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: p.text1,
+                  ),
+                ),
+              ),
+              if (selected)
+                Icon(Icons.check_circle, size: 19, color: p.accent)
+              else
+                Icon(Icons.circle_outlined, size: 19, color: p.border),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AmountVisibilityTile extends ConsumerWidget {
+  const _AmountVisibilityTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
     final preference = ref.watch(hideAmountsOnStartupProvider);
-    return DataRow(
-      leading: const Icon(Icons.visibility_outlined),
+    return _SettingsTile(
+      icon: Icons.visibility_outlined,
+      iconColor: p.accent,
       title: '启动时隐藏金额',
-      subtitle: const Text('关闭时打开应用默认显示金额，小眼睛可临时切换'),
+      subtitle: '关闭时打开应用默认显示金额，总览页小眼睛可临时切换',
       trailing: Switch(
         value: preference.valueOrNull ?? false,
         onChanged: preference.hasValue
@@ -485,9 +863,9 @@ class _AmountVisibilityRow extends ConsumerWidget {
                   ref.read(hideAmountsProvider.notifier).state = hide;
                 } catch (_) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(const SnackBar(content: Text('保存设置失败，请重试')));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('保存设置失败，请重试')),
+                    );
                   }
                 }
               }
@@ -497,22 +875,23 @@ class _AmountVisibilityRow extends ConsumerWidget {
   }
 }
 
-/// 焦点滚轮卡的停留时长选择器。
-class _SpotlightHoldRow extends ConsumerWidget {
-  const _SpotlightHoldRow();
+class _SpotlightHoldTile extends ConsumerWidget {
+  const _SpotlightHoldTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
     final ms =
         ref.watch(spotlightHoldMsProvider).valueOrNull ??
         defaultSpotlightHoldMs;
-    return DataRow(
-      leading: const Icon(Icons.slow_motion_video_outlined),
+    return _SettingsTile(
+      icon: Icons.slow_motion_video_outlined,
+      iconColor: p.text2,
       title: '滚动卡停留时间',
-      subtitle: const Text('移动端每项停留时间；减少动态效果时可手动切换'),
+      subtitle: '移动端总览焦点滚动卡的每项停留时长',
       trailing: Text(
         spotlightHoldLabel(ms),
-        style: context.palette.mono(size: 13, color: context.palette.text2),
+        style: p.mono(size: 12.5, color: p.text2),
       ),
       showChevron: true,
       onTap: () => _pick(context, ref, ms),
@@ -520,41 +899,98 @@ class _SpotlightHoldRow extends ConsumerWidget {
   }
 
   Future<void> _pick(BuildContext context, WidgetRef ref, int current) async {
-    final picked = await showDialog<int>(
+    final picked = await showModalBottomSheet<int>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('滚动卡停留时间'),
-        children: [
-          for (final ms in spotlightHoldChoicesMs)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, ms),
-              child: Row(
-                children: [
-                  Expanded(child: Text(spotlightHoldLabel(ms))),
-                  if (ms == current) const Icon(Icons.check, size: 18),
-                ],
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final p = sheetContext.palette;
+        return SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Material(
+                color: p.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(T.rCard + 8),
+                  ),
+                  side: BorderSide(color: p.border),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: p.border,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        '滚动卡停留时间',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: p.text1,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      for (final ms in spotlightHoldChoicesMs)
+                        ListTile(
+                          dense: true,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          title: Text(
+                            spotlightHoldLabel(ms),
+                            style: p.mono(
+                              size: 13.5,
+                              weight: ms == current
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: p.text1,
+                            ),
+                          ),
+                          trailing: ms == current
+                              ? Icon(Icons.check_circle,
+                                  size: 18, color: p.accent)
+                              : null,
+                          onTap: () => Navigator.pop(sheetContext, ms),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
-        ],
-      ),
+          ),
+        );
+      },
     );
     if (picked == null) return;
     await ref.read(daoProvider).setSetting(spotlightHoldMsKey, '$picked');
   }
 }
 
-/// Local notifications toggle. Hidden on the web build, where the
-/// notification plugin is intentionally not initialized.
-class _NotificationsSection extends ConsumerStatefulWidget {
-  const _NotificationsSection();
+class _NotificationsTile extends ConsumerStatefulWidget {
+  const _NotificationsTile();
 
   @override
-  ConsumerState<_NotificationsSection> createState() =>
-      _NotificationsSectionState();
+  ConsumerState<_NotificationsTile> createState() => _NotificationsTileState();
 }
 
-class _NotificationsSectionState extends ConsumerState<_NotificationsSection> {
-  bool? _enabled; // null while loading
+class _NotificationsTileState extends ConsumerState<_NotificationsTile> {
+  bool? _enabled;
 
   @override
   void initState() {
@@ -579,38 +1015,299 @@ class _NotificationsSectionState extends ConsumerState<_NotificationsSection> {
           value ? 'true' : 'false',
         );
     if (!value) return;
-    // Re-enabling: make sure the OS permission is actually granted (this
-    // re-checks silently if the user fixed it in system settings).
     final notifications = ref.read(notificationServiceProvider);
     await notifications.init();
     final granted = await notifications.refreshPermission();
     if (!granted && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未获得系统通知权限，请在系统设置中允许 Asset Tracker 发送通知')),
+        const SnackBar(
+          content: Text('未获得系统通知权限，请在系统设置中允许 Asset Tracker 发送通知'),
+        ),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SectionHeader(label: '提醒通知'),
-        Text('规则触发时推送本地通知，同一条规则每天最多提醒一次。', style: context.palette.label()),
-        const SizedBox(height: T.s3),
-        TerminalCard(
-          child: DataRow(
-            leading: const Icon(Icons.notifications_outlined),
-            title: '本地通知',
-            subtitle: const Text('风险预警与现金流提醒'),
-            trailing: Switch(
-              value: _enabled ?? true,
-              onChanged: _enabled == null ? null : _onChanged,
+    final p = context.palette;
+    return _SettingsTile(
+      icon: Icons.notifications_outlined,
+      iconColor: p.accent,
+      title: '本地通知',
+      subtitle: '规则触发时推送提醒（每条规则每天最多一次）',
+      trailing: Switch(
+        value: _enabled ?? true,
+        onChanged: _enabled == null ? null : _onChanged,
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Unified Self-Hosted Server & AI tile
+// ---------------------------------------------------------------------------
+
+class _ServerAndAiTile extends ConsumerWidget {
+  const _ServerAndAiTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final syncUrl = (ref.watch(_syncServerUrlProvider).valueOrNull ?? '').trim();
+    final aiUrl = (ref.watch(_aiServerUrlProvider).valueOrNull ?? '').trim();
+    final lastSyncAt = ref.watch(_syncLastSyncAtProvider).valueOrNull;
+    final lastRev = ref.watch(_syncLastRevProvider).valueOrNull;
+
+    final configured = syncUrl.isNotEmpty || aiUrl.isNotEmpty;
+    final String subtitle;
+    if (!configured) {
+      subtitle = '统一配置多端数据同步、行情代理与 AI 投顾服务';
+    } else if (lastSyncAt != null && lastSyncAt.isNotEmpty) {
+      final parsed = DateTime.tryParse(lastSyncAt)?.toLocal();
+      final timeStr = parsed != null
+          ? '${parsed.month.toString().padLeft(2, '0')}-${parsed.day.toString().padLeft(2, '0')} '
+                '${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}'
+          : lastSyncAt;
+      final parts = <String>['上次同步 $timeStr'];
+      if (lastRev != null && lastRev.isNotEmpty) parts.add('rev #$lastRev');
+      subtitle = parts.join(' · ');
+    } else {
+      final host = Uri.tryParse(syncUrl.isNotEmpty ? syncUrl : aiUrl)?.host;
+      subtitle = host != null && host.isNotEmpty
+          ? '$host · 尚未同步'
+          : '已配置服务器 · 尚未同步';
+    }
+
+    return _SettingsTile(
+      icon: Icons.dns_outlined,
+      iconColor: configured ? p.down : p.accent,
+      title: '自托管服务器与 AI',
+      subtitle: subtitle,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: configured ? p.down : p.text3,
+              shape: BoxShape.circle,
             ),
           ),
-        ),
-      ],
+          const SizedBox(width: 5),
+          Text(
+            configured ? '已配置' : '未配置',
+            style: p.label(
+              size: 12,
+              color: configured ? p.down : p.text3,
+            ),
+          ),
+        ],
+      ),
+      showChevron: true,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const SyncSettingsPage()),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Investment & Review shortcuts
+// ---------------------------------------------------------------------------
+
+class _TargetAllocationShortcutTile extends ConsumerWidget {
+  const _TargetAllocationShortcutTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final raw = ref.watch(_targetAllocationRawProvider).valueOrNull;
+    final customized = raw != null && raw.trim().isNotEmpty;
+    return _SettingsTile(
+      icon: Icons.pie_chart_outline,
+      iconColor: p.accent,
+      title: '资产品类目标占比',
+      subtitle: '设定权益、固收、现金与商品的目标配比，用于偏离度体检',
+      trailing: Text(
+        customized ? '已自定义' : '默认配比',
+        style: p.label(size: 12, color: p.text2),
+      ),
+      showChevron: true,
+      onTap: () async {
+        final PortfolioSummary summary =
+            ref.read(summaryProvider).valueOrNull ??
+            await ref.read(summaryProvider.future);
+        if (!context.mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (_) => TargetAllocationDialog(summary: summary),
+        );
+      },
+    );
+  }
+}
+
+class _PerformanceSettingsShortcutTile extends ConsumerWidget {
+  const _PerformanceSettingsShortcutTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final startDate = ref.watch(performanceStartDateProvider).valueOrNull;
+    final rfRate =
+        ref.watch(riskFreeRateProvider).valueOrNull ?? defaultRiskFreeRate;
+    final rfStr = '${Formats.plainNum(rfRate * 100, decimals: 2)}%';
+    final badge = startDate != null ? '$startDate · $rfStr' : '全部 · $rfStr';
+
+    return _SettingsTile(
+      icon: Icons.tune,
+      iconColor: p.accent,
+      title: '绩效口径设置',
+      subtitle: '有效统计起始日与夏普比率无风险年利率',
+      trailing: Text(
+        badge,
+        style: p.mono(size: 11.5, color: p.text2),
+      ),
+      showChevron: true,
+      onTap: () => showPerformanceSettingsDialog(
+        context,
+        currentStartDate: startDate,
+        currentRiskFreeRate: rfRate,
+      ),
+    );
+  }
+}
+
+class _AlertRulesShortcutTile extends ConsumerWidget {
+  const _AlertRulesShortcutTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final rules = ref.watch(alertRulesProvider).valueOrNull;
+    final enabledCount = rules?.where((r) => r.enabled).length ?? 0;
+    return _SettingsTile(
+      icon: Icons.notifications_active_outlined,
+      iconColor: p.warning,
+      title: '预警规则管理',
+      subtitle: '查看与编辑价格异动、配置偏离与现金流提醒规则',
+      trailing: Text(
+        rules == null ? '' : '$enabledCount 条启用',
+        style: p.label(size: 12, color: p.text2),
+      ),
+      showChevron: true,
+      onTap: () {
+        final router = GoRouter.maybeOf(context);
+        if (router != null) {
+          router.push('/alerts');
+        } else {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const AlertsPage()),
+          );
+        }
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5. About card
+// ---------------------------------------------------------------------------
+
+class _AboutCard extends ConsumerWidget {
+  const _AboutCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final version = ref.watch(appVersionProvider).valueOrNull;
+
+    return TerminalCard(
+      margin: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: p.accent.withValues(alpha: 0.25)),
+                ),
+                child: Icon(
+                  Icons.account_balance_wallet_outlined,
+                  size: 20,
+                  color: p.accent,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Asset Tracker',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: p.text1,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      '本地优先的开源资产追踪工具',
+                      style: p.label(size: 11.5, color: p.text3),
+                    ),
+                  ],
+                ),
+              ),
+              InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: version == null
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(text: version));
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('已复制版本号 $version')),
+                        );
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surface2,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: p.borderSoft),
+                  ),
+                  child: Text(
+                    version != null ? 'v$version' : '读取中…',
+                    style: p.mono(
+                      size: 11.5,
+                      weight: FontWeight.w600,
+                      color: p.text2,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: p.borderSoft),
+          const SizedBox(height: 10),
+          Text(
+            'MIT License · github.com/squarelimber/asset-tracker\n'
+            '数据默认保存在本机，本应用仅供参考，不构成投资建议。',
+            style: p.label(size: 11.5, color: p.text3),
+          ),
+        ],
+      ),
     );
   }
 }
