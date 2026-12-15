@@ -100,6 +100,7 @@ Future<void> showHoldingTransactionDialog(
   final qtyCtrl = TextEditingController();
   final priceCtrl = TextEditingController();
   final amountCtrl = TextEditingController();
+  final unbilledCtrl = TextEditingController();
   final cashId = ValueNotifier<int?>(null);
   int? linkedCashId() => cashId.value == externalFunding ? null : cashId.value;
   final noteCtrl = TextEditingController();
@@ -379,65 +380,50 @@ Future<void> showHoldingTransactionDialog(
                             ),
                           ],
                         ] else ...[
-                          if (isLiability &&
-                              currentType == TransactionType.transferIn &&
-                              holding.quantity > 0) ...[
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '还款金额（当前待还 ${hidden ? '****' : Formats.money(holding.quantity, holding.currency)}）',
-                                    style: palette.label(
-                                      size: 11,
-                                      color: palette.text3,
-                                    ),
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () {
-                                    amountCtrl.text = holding.quantity
-                                        .toStringAsFixed(2)
-                                        .replaceFirst(RegExp(r'\.?0+$'), '');
-                                  },
-                                  style: TextButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                  ),
-                                  child: const Text(
-                                    '全额还清',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                          ],
                           ValueListenableBuilder<TransactionType>(
                             valueListenable: txnType,
-                            builder: (context, t, _) => TerminalTextField(
-                              controller: amountCtrl,
-                              label: switch (t) {
-                                TransactionType.dividend => '分红金额',
-                                TransactionType.income => '收入金额',
-                                TransactionType.expense => '支出金额',
-                                TransactionType.transferIn =>
-                                  isLiability ? '还款金额' : '转入金额',
-                                TransactionType.transferOut =>
-                                  isLiability ? '借款金额' : '转出金额',
-                                TransactionType.consume => '消费金额',
-                                TransactionType.split => '折算比例',
-                                _ => '金额',
-                              },
-                              hint: t == TransactionType.split
-                                  ? '如 2 = 1 份拆成 2 份'
-                                  : null,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
+                            builder: (context, t, _) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                TerminalTextField(
+                                  controller: amountCtrl,
+                                  label: switch (t) {
+                                    TransactionType.dividend => '分红金额',
+                                    TransactionType.income => '收入金额',
+                                    TransactionType.expense => '支出金额',
+                                    TransactionType.transferIn =>
+                                      isLiability ? '本次还款金额（账单金额）' : '转入金额',
+                                    TransactionType.transferOut =>
+                                      isLiability ? '借款金额' : '转出金额',
+                                    TransactionType.consume => '消费金额',
+                                    TransactionType.split => '折算比例',
+                                    _ => '金额',
+                                  },
+                                  hint: switch (t) {
+                                    TransactionType.split => '如 2 = 1 份拆成 2 份',
+                                    TransactionType.transferIn when isLiability =>
+                                      '输入银行账单实际还款金额',
+                                    _ => null,
+                                  },
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                ),
+                                if (isLiability &&
+                                    t == TransactionType.transferIn) ...[
+                                  const SizedBox(height: 12),
+                                  TerminalTextField(
+                                    controller: unbilledCtrl,
+                                    label: '还后剩余未出账单（选填）',
+                                    hint: '留空则自动扣减且不扣成负数',
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
                                   ),
+                                ],
+                              ],
                             ),
                           ),
                         ],
@@ -555,6 +541,7 @@ Future<void> showHoldingTransactionDialog(
                                   listenable: Listenable.merge([
                                     cashId,
                                     amountCtrl,
+                                    unbilledCtrl,
                                   ]),
                                   builder: (context, _) {
                                     final peer = dropdownHoldings
@@ -575,6 +562,7 @@ Future<void> showHoldingTransactionDialog(
                                         source: src,
                                         target: tgt,
                                         amountText: amountCtrl.text,
+                                        unbilledText: unbilledCtrl.text,
                                         hidden: hidden,
                                       ),
                                     );
@@ -667,6 +655,28 @@ Future<void> showHoldingTransactionDialog(
                             !AssetType.fromStorage(
                               source.assetType,
                             ).isAmountBased;
+                        final isLiabilityRepay =
+                            isLiability &&
+                            t == TransactionType.transferIn &&
+                            source != null &&
+                            AssetType.fromStorage(
+                              source.assetType,
+                            ).isAmountBased;
+                        double? remainingUnbilled;
+                        if (isLiabilityRepay &&
+                            unbilledCtrl.text.trim().isNotEmpty) {
+                          remainingUnbilled = double.tryParse(
+                            unbilledCtrl.text.trim(),
+                          );
+                          if (remainingUnbilled == null ||
+                              !remainingUnbilled.isFinite ||
+                              remainingUnbilled < 0) {
+                            setState(() {
+                              saveError = '剩余未出账单须为有效的非负数字';
+                            });
+                            return;
+                          }
+                        }
                         // 补录历史日期的流水同样更新当前持仓并校验当前余额；
                         // 日期用于后续历史回放。
                         final when = occurredAt.value;
@@ -690,6 +700,17 @@ Future<void> showHoldingTransactionDialog(
                                   targetQuantity: qty ?? 0,
                                   targetPrice: price,
                                   amount: amount,
+                                  currency: holding.currency,
+                                  occurredAt: when,
+                                  note: noteCtrl.text.trim(),
+                                )
+                              : isLiabilityRepay
+                              ? await service.recordRepayment(
+                                  accountId: source.accountId,
+                                  sourceHoldingId: source.id,
+                                  liabilityHoldingId: holding.id,
+                                  amount: amount,
+                                  remainingUnbilled: remainingUnbilled,
                                   currency: holding.currency,
                                   occurredAt: when,
                                   note: noteCtrl.text.trim(),
@@ -776,6 +797,7 @@ Future<void> showHoldingTransactionDialog(
   qtyCtrl.dispose();
   priceCtrl.dispose();
   amountCtrl.dispose();
+  unbilledCtrl.dispose();
   noteCtrl.dispose();
   occurredAt.dispose();
   txnType.dispose();
@@ -899,7 +921,7 @@ String counterpartyLabel(
 String _sourceItemLabel(HoldingRow h, bool hidden) {
   final t = AssetType.fromStorage(h.assetType);
   if (t == AssetType.liability) {
-    return '${h.name} (${t.label}) · 待还 ${hidden ? '****' : Formats.amount(h.quantity)}';
+    return '${h.name} (${t.label})';
   }
   // Same fallback chain as the save-time deduction check
   // (transaction_service: latestPrice -> costPrice -> 1.0), so a share-based
@@ -1057,6 +1079,7 @@ Future<void> showAccountTransactionDialog(
   final sourceId = ValueNotifier<int?>(defaultSourceId);
   final targetId = ValueNotifier<int?>(defaultTargetId);
   final amountCtrl = TextEditingController();
+  final unbilledCtrl = TextEditingController();
   final noteCtrl = TextEditingController();
   final occurredAt = ValueNotifier<DateTime>(DateTime.now());
 
@@ -1282,6 +1305,7 @@ Future<void> showAccountTransactionDialog(
                                       sourceId,
                                       targetId,
                                       amountCtrl,
+                                      unbilledCtrl,
                                     ]),
                                     builder: (context, _) {
                                       final src = findHolding(sourceId.value);
@@ -1299,6 +1323,7 @@ Future<void> showAccountTransactionDialog(
                                         source: src,
                                         target: tgt,
                                         amountText: amountCtrl.text,
+                                        unbilledText: unbilledCtrl.text,
                                         hidden: hidden,
                                       );
                                     },
@@ -1336,52 +1361,32 @@ Future<void> showAccountTransactionDialog(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (currentType == TransactionType.transferOut &&
-                            targetIsLiability &&
-                            currentTarget.quantity > 0) ...[
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '待还 ${hidden ? '****' : Formats.money(currentTarget.quantity, currentTarget.currency)}',
-                                  style: palette.label(
-                                    size: 11,
-                                    color: palette.text3,
-                                  ),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  amountCtrl.text = currentTarget.quantity
-                                      .toStringAsFixed(2)
-                                      .replaceFirst(RegExp(r'\.?0+$'), '');
-                                },
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                ),
-                                child: const Text(
-                                  '全额还清',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                        ],
                         TerminalTextField(
                           controller: amountCtrl,
                           label: currentType == TransactionType.transferOut &&
                                   targetIsLiability
-                              ? '还款金额'
+                              ? '本次还款金额（账单金额）'
                               : '金额',
+                          hint: currentType == TransactionType.transferOut &&
+                                  targetIsLiability
+                              ? '输入银行账单实际还款金额'
+                              : null,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
                         ),
+                        if (currentType == TransactionType.transferOut &&
+                            targetIsLiability) ...[
+                          const SizedBox(height: 12),
+                          TerminalTextField(
+                            controller: unbilledCtrl,
+                            label: '还后剩余未出账单（选填）',
+                            hint: '留空则自动扣减且不扣成负数',
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         _TransactionDateField(value: occurredAt),
                         const SizedBox(height: 12),
@@ -1494,6 +1499,33 @@ Future<void> showAccountTransactionDialog(
                           }
                         }
                         final srcHolding = findHolding(sourceId.value);
+                        final tgtHolding = findHolding(targetId.value);
+                        final isCashToLiabilityRepay =
+                            txnTypeValue == TransactionType.transferOut &&
+                            srcHolding != null &&
+                            tgtHolding != null &&
+                            AssetType.fromStorage(
+                              srcHolding.assetType,
+                            ).isAmountBased &&
+                            AssetType.fromStorage(tgtHolding.assetType) ==
+                                AssetType.liability;
+                        double? remainingUnbilled;
+                        if (isCashToLiabilityRepay &&
+                            unbilledCtrl.text.trim().isNotEmpty) {
+                          remainingUnbilled = double.tryParse(
+                            unbilledCtrl.text.trim(),
+                          );
+                          if (remainingUnbilled == null ||
+                              !remainingUnbilled.isFinite ||
+                              remainingUnbilled < 0) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('剩余未出账单须为有效的非负数字'),
+                              ),
+                            );
+                            return;
+                          }
+                        }
                         setState(() {
                           saving = true;
                           saveError = null;
@@ -1505,22 +1537,35 @@ Future<void> showAccountTransactionDialog(
                           final record = backdated
                               ? service.recordHistorical
                               : service.record;
-                          final result = await record(
-                            accountId: srcHolding?.accountId ?? accountId,
-                            occurredAt: when,
-                            type: txnTypeValue,
-                            amount: amount,
-                            cashSourceId:
-                                txnTypeValue == TransactionType.transferOut
-                                ? sourceId.value
-                                : null,
-                            cashTargetId:
-                                txnTypeValue == TransactionType.transferOut
-                                ? targetId.value
-                                : sourceId.value,
-                            note: noteCtrl.text.trim(),
-                            currency: srcHolding?.currency ?? 'CNY',
-                          );
+                          final result = isCashToLiabilityRepay
+                              ? await service.recordRepayment(
+                                  accountId: srcHolding.accountId,
+                                  sourceHoldingId: srcHolding.id,
+                                  liabilityHoldingId: tgtHolding.id,
+                                  amount: amount,
+                                  remainingUnbilled: remainingUnbilled,
+                                  currency: srcHolding.currency,
+                                  occurredAt: when,
+                                  note: noteCtrl.text.trim(),
+                                )
+                              : await record(
+                                  accountId: srcHolding?.accountId ?? accountId,
+                                  occurredAt: when,
+                                  type: txnTypeValue,
+                                  amount: amount,
+                                  cashSourceId:
+                                      txnTypeValue ==
+                                          TransactionType.transferOut
+                                      ? sourceId.value
+                                      : null,
+                                  cashTargetId:
+                                      txnTypeValue ==
+                                          TransactionType.transferOut
+                                      ? targetId.value
+                                      : sourceId.value,
+                                  note: noteCtrl.text.trim(),
+                                  currency: srcHolding?.currency ?? 'CNY',
+                                );
                           if (!context.mounted) return;
                           if (!result.ok) {
                             setState(() {
@@ -1558,6 +1603,7 @@ Future<void> showAccountTransactionDialog(
   // Same exit-animation guard as above (see showHoldingTransactionDialog).
   await Future<void>.delayed(const Duration(milliseconds: 350));
   amountCtrl.dispose();
+  unbilledCtrl.dispose();
   noteCtrl.dispose();
   txnType.dispose();
   sourceId.dispose();
@@ -1570,12 +1616,14 @@ class _TransferEffectBanner extends StatelessWidget {
     required this.source,
     required this.target,
     required this.amountText,
+    required this.unbilledText,
     required this.hidden,
   });
 
   final HoldingRow source;
   final HoldingRow target;
   final String amountText;
+  final String unbilledText;
   final bool hidden;
 
   @override
@@ -1589,6 +1637,13 @@ class _TransferEffectBanner extends StatelessWidget {
     final amount = parsed != null && parsed.isFinite && parsed > 0
         ? parsed
         : null;
+    final parsedUnbilled = unbilledText.trim().isEmpty
+        ? null
+        : double.tryParse(unbilledText.trim());
+    final unbilled =
+        parsedUnbilled != null && parsedUnbilled.isFinite && parsedUnbilled >= 0
+        ? parsedUnbilled
+        : null;
     final amtStr = amount == null
         ? ''
         : (hidden ? ' ****' : ' ${Formats.money(amount, source.currency)}');
@@ -1597,10 +1652,18 @@ class _TransferEffectBanner extends StatelessWidget {
     late final bool warn;
     String? extraWarning;
     if (!srcDebt && tgtDebt) {
-      summary = '还款：从「${source.name}」扣款$amtStr →「${target.name}」欠款减少$amtStr';
       warn = false;
-      if (amount != null && amount > target.quantity + 1e-6) {
-        extraWarning = '还款金额大于当前欠款，保存后负债将变为负值（溢缴款）';
+      if (unbilled != null) {
+        final unbilledStr = hidden
+            ? '****'
+            : Formats.money(unbilled, target.currency);
+        summary =
+            '还款：从「${source.name}」扣款$amtStr →「${target.name}」同步为未出账单 $unbilledStr';
+      } else if (amount != null && amount > target.quantity + 1e-6) {
+        summary =
+            '还款：从「${source.name}」扣款$amtStr →「${target.name}」欠款归零（自动补齐未记消费）';
+      } else {
+        summary = '还款：从「${source.name}」扣款$amtStr →「${target.name}」欠款减少$amtStr';
       }
     } else if (srcDebt && !tgtDebt) {
       summary = '借款：「${source.name}」欠款增加$amtStr →「${target.name}」余额增加$amtStr';
@@ -1700,8 +1763,10 @@ class MoneyDropdown extends StatelessWidget {
   String _moneyOptionLabel(HoldingRow h) {
     final acc = accountNames[h.accountId] ?? '账户 #${h.accountId}';
     final type = AssetType.fromStorage(h.assetType);
-    final balTag = type == AssetType.liability ? '待还' : '可用';
+    if (type == AssetType.liability) {
+      return '$acc · ${h.name} (${type.label})';
+    }
     final bal = hidden ? '****' : Formats.amount(h.quantity);
-    return '$acc · ${h.name} (${type.label} · $balTag $bal)';
+    return '$acc · ${h.name} (${type.label} · 可用 $bal)';
   }
 }

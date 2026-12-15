@@ -1,7 +1,12 @@
 import 'package:asset_tracker/app/providers.dart';
+import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
+import 'package:asset_tracker/domain/credit_card_cycle.dart';
+import 'package:asset_tracker/domain/transaction_service.dart';
 import 'package:asset_tracker/ui/components/transaction_presentation.dart';
 import 'package:asset_tracker/ui/pages/transaction_dialogs.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -78,7 +83,7 @@ void main() {
     expect(income.holdings.map((h) => h.id), [2]);
   });
 
-  testWidgets('信用卡去还款自动预填目标负债、开放全部现金来源，并提供全额还清与方向预览', (
+  testWidgets('信用卡去还款隐藏待还金额与全额还清，提供账单金额与可选未出账单预览', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(420, 900);
@@ -128,6 +133,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          hideAmountsProvider.overrideWith((ref) => false),
           accountsProvider.overrideWith(
             (ref) => Stream.value([account(1, '招商银行'), account(2, '信用卡账户')]),
           ),
@@ -165,15 +171,31 @@ void main() {
     expect(source.value.value, 1);
     expect(target.value.value, 2);
     expect(find.textContaining('还款：从「招行活期」扣款'), findsOneWidget);
-    expect(find.text('全额还清'), findsOneWidget);
+    expect(find.text('全额还清'), findsNothing);
+    expect(find.textContaining('待还'), findsNothing);
+    expect(find.text('本次还款金额（账单金额）'), findsOneWidget);
+    expect(find.text('还后剩余未出账单（选填）'), findsOneWidget);
 
-    await tester.tap(find.text('全额还清'));
+    // Entering bill > recorded stale debt previews auto-zeroing (no negative warning).
+    await tester.enterText(
+      find.widgetWithText(TextField, '本次还款金额（账单金额）'),
+      '3200',
+    );
     await tester.pump();
-    expect(find.text('2350'), findsOneWidget);
+    expect(find.textContaining('欠款归零（自动补齐未记消费）'), findsOneWidget);
+    expect(find.textContaining('溢缴款'), findsNothing);
+
+    // Entering optional remaining unbilled previews exact unbilled alignment.
+    await tester.enterText(
+      find.widgetWithText(TextField, '还后剩余未出账单（选填）'),
+      '1800',
+    );
+    await tester.pump();
+    expect(find.textContaining('同步为未出账单 ¥1,800.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('负债持仓记一笔显示消费/还款/借款与待还余额', (tester) async {
+  testWidgets('负债持仓记一笔显示消费/还款/借款，还款支持账单金额与可选未出账单', (tester) async {
     tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -244,13 +266,115 @@ void main() {
     await tester.tap(find.text('还款'));
     await tester.pumpAndSettle();
     expect(find.text('还款资金来源'), findsOneWidget);
-    expect(find.text('全额还清'), findsOneWidget);
+    expect(find.text('全额还清'), findsNothing);
+    expect(find.text('本次还款金额（账单金额）'), findsOneWidget);
+    expect(find.text('还后剩余未出账单（选填）'), findsOneWidget);
 
     await tester.tap(find.text('借款'));
     await tester.pumpAndSettle();
     expect(find.text('借款入账去向'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test(
+    'TransactionService.recordRepayment aligns optional unbilled debt, avoids negative overpayment, and rolls back atomically on insufficient cash',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final service = TransactionService(dao);
+
+      final bankAcc = await dao.createAccount(
+        AccountsCompanion.insert(name: '招行', type: 'bank'),
+      );
+      final cardAcc = await dao.createAccount(
+        AccountsCompanion.insert(name: '信用卡', type: 'credit_card'),
+      );
+      final cashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: bankAcc,
+          name: '招行储蓄卡',
+          assetType: 'savings',
+          quantity: const Value(10000),
+          costPrice: const Value(10000),
+          latestPrice: const Value(1),
+        ),
+      );
+      final cardId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: cardAcc,
+          name: '招行信用卡',
+          assetType: 'liability',
+          quantity: const Value(1000),
+          costPrice: const Value(1),
+          latestPrice: const Value(1),
+          note: const Value('账单日5号 · 还款日25号'),
+        ),
+      );
+
+      // 1. Repay bill 3200 with optional unbilled 1800 -> cash 6800, card 1800.
+      final res1 = await service.recordRepayment(
+        accountId: bankAcc,
+        sourceHoldingId: cashId,
+        liabilityHoldingId: cardId,
+        amount: 3200,
+        remainingUnbilled: 1800,
+        occurredAt: DateTime(2026, 12, 22),
+      );
+      expect(res1.ok, isTrue, reason: res1.message);
+      expect((await dao.getHolding(cashId))!.quantity, 6800);
+      expect((await dao.getHolding(cardId))!.quantity, 1800);
+
+      // Billing cycle reminder should now treat Dec 25 cycle as repaid.
+      final txnsAfter1 = await dao.getTransactions();
+      expect(
+        hasRepaymentForDueCycle(
+          txnsAfter1,
+          liabilityId: cardId,
+          dueDate: DateTime(2026, 12, 25),
+          statementDay: 5,
+        ),
+        isTrue,
+      );
+      expect(
+        hasRepaymentForDueCycle(
+          txnsAfter1,
+          liabilityId: cardId,
+          dueDate: DateTime(2027, 1, 25),
+          statementDay: 5,
+        ),
+        isFalse,
+      );
+
+      // 2. Repay bill 2500 without unbilled while recorded debt is only 1800 ->
+      //    cash 4300, card cleanly settles to 0 (never -700).
+      final res2 = await service.recordRepayment(
+        accountId: bankAcc,
+        sourceHoldingId: cashId,
+        liabilityHoldingId: cardId,
+        amount: 2500,
+        occurredAt: DateTime(2026, 12, 23),
+      );
+      expect(res2.ok, isTrue, reason: res2.message);
+      expect((await dao.getHolding(cashId))!.quantity, 4300);
+      expect((await dao.getHolding(cardId))!.quantity, 0);
+
+      // 3. Insufficient cash (5000 > 4300) rolls back completely (no calibration written).
+      final countBeforeFail = (await dao.getTransactions()).length;
+      final res3 = await service.recordRepayment(
+        accountId: bankAcc,
+        sourceHoldingId: cashId,
+        liabilityHoldingId: cardId,
+        amount: 5000,
+        remainingUnbilled: 500,
+        occurredAt: DateTime(2026, 12, 24),
+      );
+      expect(res3.ok, isFalse);
+      expect((await dao.getHolding(cashId))!.quantity, 4300);
+      expect((await dao.getHolding(cardId))!.quantity, 0);
+      expect((await dao.getTransactions()).length, countBeforeFail);
+    },
+  );
 
   test('describeTransfer 准确区分还款、借款、单标的转入转出与全局转账', () {
     final now = DateTime(2026, 12, 14);

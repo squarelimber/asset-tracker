@@ -99,6 +99,52 @@ DateTime? nextMonthlyDueDate(
   return null;
 }
 
+/// Returns whether [txns] already contains a repayment into [liabilityId] for
+/// the billing cycle ending on [dueDate], so the overview todo reminder
+/// automatically clears once the user records their payment.
+bool hasRepaymentForDueCycle(
+  Iterable<TransactionRow> txns, {
+  required int liabilityId,
+  required DateTime dueDate,
+  int? statementDay,
+}) {
+  final due = DateTime(dueDate.year, dueDate.month, dueDate.day);
+  final DateTime cycleStart;
+  if (statementDay != null && statementDay >= 1 && statementDay <= 31) {
+    final sameMonthLast = DateTime(due.year, due.month + 1, 0).day;
+    final sameMonthStmt = DateTime(
+      due.year,
+      due.month,
+      statementDay.clamp(1, sameMonthLast),
+    );
+    if (sameMonthStmt.isBefore(due)) {
+      cycleStart = sameMonthStmt;
+    } else {
+      final prevLast = DateTime(due.year, due.month, 0).day;
+      cycleStart = DateTime(
+        due.year,
+        due.month - 1,
+        statementDay.clamp(1, prevLast),
+      );
+    }
+  } else {
+    cycleStart = DateTime(due.year, due.month, due.day - 10);
+  }
+  for (final t in txns) {
+    final isRepay =
+        (t.type == TransactionType.transferOut.storageName &&
+            t.cashTargetId == liabilityId) ||
+        (t.type == TransactionType.transferIn.storageName &&
+            (t.holdingId == liabilityId || t.cashTargetId == liabilityId));
+    if (!isRepay) continue;
+    final d = DateTime(t.occurredAt.year, t.occurredAt.month, t.occurredAt.day);
+    if (!d.isBefore(cycleStart) && !d.isAfter(due)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Parses a monthly statement day (1–31) from a credit card note or name.
 int? parseStatementDay(String? text) {
   if (text == null || text.trim().isEmpty) return null;

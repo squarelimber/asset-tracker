@@ -818,6 +818,117 @@ class TransactionService {
     }
   }
 
+  /// Records a liability / credit-card repayment from [sourceHoldingId] to
+  /// [liabilityHoldingId] tailored for asset-tracker usage (where daily swipes
+  /// are not individually logged):
+  ///
+  /// - Cash [sourceHoldingId] decreases by the exact [amount] (bill amount).
+  /// - When [remainingUnbilled] is provided (`>= 0`), the liability ends at
+  ///   exactly [remainingUnbilled] by first writing a standard liability
+  ///   `calibration` to `remainingUnbilled + amount` (only when different from
+  ///   the current recorded debt), followed by the `transferOut` repayment.
+  /// - When [remainingUnbilled] is `null`, the liability decreases by [amount]
+  ///   and never drops below `0`: if the recorded debt is smaller than [amount],
+  ///   a pre-repayment operating `calibration` brings the debt up to [amount] so
+  ///   the card settles cleanly to `0` instead of a fake negative overpayment.
+  Future<TransactionResult> recordRepayment({
+    required int accountId,
+    required int sourceHoldingId,
+    required int liabilityHoldingId,
+    required double amount,
+    double? remainingUnbilled,
+    String currency = 'CNY',
+    DateTime? occurredAt,
+    String? note,
+  }) async {
+    try {
+      _validateNumbers(amount: amount);
+      if (remainingUnbilled != null &&
+          (!remainingUnbilled.isFinite || remainingUnbilled < 0)) {
+        throw ArgumentError('剩余未出账单须为有效的非负数');
+      }
+      if (sourceHoldingId == liabilityHoldingId) {
+        throw ArgumentError('资金来源和去向不能相同');
+      }
+      final when = occurredAt ?? DateTime.now();
+      double movedCost = 0;
+
+      await _dao.transaction(() async {
+        final source = await _getHolding(sourceHoldingId);
+        final liability = await _getHolding(liabilityHoldingId);
+        final sourceType = AssetType.fromStorage(source.assetType);
+        final liabilityType = AssetType.fromStorage(liability.assetType);
+        if (!sourceType.isAmountBased) {
+          throw ArgumentError('还款资金来源须为现金/存款/活期类持仓');
+        }
+        if (liabilityType != AssetType.liability) {
+          throw ArgumentError('还款目标须为负债/信用卡持仓');
+        }
+        _assertSameCurrency(source, liability);
+        await _validateHoldingDates(when, [sourceHoldingId, liabilityHoldingId]);
+        if (source.quantity + 1e-6 < amount) {
+          throw ArgumentError(
+            '「${source.name}」余额不足（可用 ${_fmt(source.quantity)}）',
+          );
+        }
+
+        final targetAfterRepay = remainingUnbilled ??
+            (liability.quantity > amount ? liability.quantity - amount : 0.0);
+        final targetBeforeRepay = targetAfterRepay + amount;
+        final calibDelta = targetBeforeRepay - liability.quantity;
+
+        if (calibDelta.abs() >= 1e-6) {
+          await _updateHolding(liability, quantity: targetBeforeRepay);
+          await _dao.createTransaction(
+            TransactionsCompanion.insert(
+              accountId: liability.accountId,
+              holdingId: Value(liability.id),
+              cashTargetId: Value(liability.id),
+              type: TransactionType.calibration.storageName,
+              quantity: Value(calibDelta),
+              price: Value(targetBeforeRepay),
+              amount: calibDelta.abs(),
+              currency: Value(liability.currency),
+              occurredAt: when,
+              note: Value(
+                remainingUnbilled != null ? '还款前未出账单同步' : '还款前补齐未记消费',
+              ),
+              costMoved: const Value(false),
+              costMovedAmount: const Value(0.0),
+              internalMove: const Value(false),
+            ),
+          );
+        }
+
+        movedCost = await _applyTransfer(
+          sourceId: sourceHoldingId,
+          targetId: liabilityHoldingId,
+          amount: amount,
+        );
+        await _dao.createTransaction(
+          TransactionsCompanion.insert(
+            accountId: accountId,
+            cashSourceId: Value(sourceHoldingId),
+            cashTargetId: Value(liabilityHoldingId),
+            type: TransactionType.transferOut.storageName,
+            amount: amount,
+            currency: Value(currency),
+            occurredAt: when,
+            note: note == null || note.isEmpty
+                ? const Value.absent()
+                : Value(note),
+            costMovedAmount: Value(movedCost),
+            internalMove: const Value(false),
+          ),
+        );
+      });
+
+      return TransactionResult.okWith(movedCost);
+    } catch (e) {
+      return TransactionResult.fail(_failMessage(e));
+    }
+  }
+
   /// Buys into [holdingId], optionally funded from [cashSourceId]. Returns
   /// the invested amount the funding leg moved (0 when it has no cash leg).
   ///

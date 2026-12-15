@@ -818,7 +818,7 @@ class _PortfolioTodoCard extends ConsumerWidget {
     }
 
     for (final h in holdings) {
-      if (h.archived || h.quantity <= 0) continue;
+      if (h.archived) continue;
       if (AssetType.fromStorage(h.assetType) != AssetType.liability) continue;
       final day = parseRepaymentDay(h.note) ?? parseRepaymentDay(h.name);
       if (day == null || coveredDays.contains(day)) continue;
@@ -830,14 +830,20 @@ class _PortfolioTodoCard extends ConsumerWidget {
         due.day,
       ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
       if (daysUntil < 0 || daysUntil > 5) continue;
-      final amtText = hidden
-          ? Formats.masked()
-          : Formats.amountCompact(h.quantity);
+      final stmtDay = parseStatementDay(h.note) ?? parseStatementDay(h.name);
+      if (hasRepaymentForDueCycle(
+        txns,
+        liabilityId: h.id,
+        dueDate: due,
+        statementDay: stmtDay,
+      )) {
+        continue;
+      }
       upcoming.add((
         daysUntil: daysUntil,
         text: daysUntil == 0
-            ? '今天「${h.name}」还款日 · 待还 $amtText'
-            : '「${h.name}」还有 $daysUntil 天还款（${due.month}月${due.day}日 · $amtText）',
+            ? '今天「${h.name}」还款日（${due.month}月${due.day}日）'
+            : '「${h.name}」还有 $daysUntil 天还款（${due.month}月${due.day}日）',
         cta: '去还款',
         warn: daysUntil <= 2,
         onTap: () => showAccountTransactionDialog(
