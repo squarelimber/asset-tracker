@@ -203,7 +203,7 @@ class _HoldingChartState extends ConsumerState<_HoldingChart> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${widget.symbol.toUpperCase()} · 腾讯行情 · ${_showIntraday ? '分时' : '未复权'}',
+          '${widget.symbol.toUpperCase()} · ${klineSourceLabel(widget.symbol)} · ${_showIntraday ? '分时' : '未复权'}',
           style: context.palette.label(),
         ),
         const SizedBox(height: T.s2),

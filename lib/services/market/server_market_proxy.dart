@@ -52,66 +52,71 @@ class ServerMarketProxyClient {
     );
   }
 
-  /// Fetches live quotes via `/api/market/quotes`, or returns null when the
-  /// proxy is not configured or unavailable so callers can fall back directly.
+  /// Fetches live quotes via `/api/market/quotes`, chunking above 80 symbols
+  /// to stay within the server's 100-symbol per-request limit. Returns null
+  /// when the proxy is not configured or unavailable so callers fall back.
   Future<List<MarketQuote>?> fetchQuotes(
     MarketSource source,
     List<String> symbols,
   ) async {
     if (symbols.isEmpty) return const [];
-    final ep = await _endpoint('/api/market/quotes', {
-      'source': source.storageName,
-      'symbols': symbols.join(','),
-    });
-    if (ep == null) return null;
-    try {
-      final resp = await _client
-          .get(ep.uri, headers: ep.headers)
-          .timeout(marketHttpTimeout);
-      if (resp.statusCode != 200) return null;
-      final body = jsonDecode(utf8.decode(resp.bodyBytes));
-      if (body is! Map<String, dynamic> || body['quotes'] is! List) return null;
-      final quotes = <MarketQuote>[];
-      for (final raw in body['quotes'] as List) {
-        if (raw is! Map<String, dynamic>) continue;
-        final sym = (raw['symbol'] ?? '').toString();
-        if (sym.isEmpty) continue;
-        if (raw['ok'] != true) {
-          quotes.add(
-            MarketQuote.failure(
-              sym,
-              source,
-              (raw['error'] ?? '无行情').toString(),
+    final allQuotes = <MarketQuote>[];
+    for (final batch in MarketFetchHelper.chunk(symbols, 80)) {
+      final ep = await _endpoint('/api/market/quotes', {
+        'source': source.storageName,
+        'symbols': batch.join(','),
+      });
+      if (ep == null) return null;
+      try {
+        final resp = await _client
+            .get(ep.uri, headers: ep.headers)
+            .timeout(marketHttpTimeout);
+        if (resp.statusCode != 200) return null;
+        final body = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (body is! Map<String, dynamic> || body['quotes'] is! List) {
+          return null;
+        }
+        for (final raw in body['quotes'] as List) {
+          if (raw is! Map<String, dynamic>) continue;
+          final sym = (raw['symbol'] ?? '').toString();
+          if (sym.isEmpty) continue;
+          if (raw['ok'] != true) {
+            allQuotes.add(
+              MarketQuote.failure(
+                sym,
+                source,
+                (raw['error'] ?? '无行情').toString(),
+              ),
+            );
+            continue;
+          }
+          final price = (raw['price'] as num?)?.toDouble();
+          if (price == null || !price.isFinite || price <= 0) {
+            allQuotes.add(MarketQuote.failure(sym, source, '价格异常'));
+            continue;
+          }
+          allQuotes.add(
+            MarketQuote(
+              symbol: sym,
+              source: source,
+              name: (raw['name'] ?? '').toString(),
+              price: price,
+              currency: (raw['currency'] ?? 'CNY').toString(),
+              prevClose: (raw['prevClose'] as num?)?.toDouble(),
+              change: (raw['change'] as num?)?.toDouble(),
+              changePct: (raw['changePct'] as num?)?.toDouble(),
+              quoteDate: raw['quoteDate']?.toString(),
+              fetchedAt:
+                  DateTime.tryParse(raw['fetchedAt']?.toString() ?? '') ??
+                  DateTime.now(),
             ),
           );
-          continue;
         }
-        final price = (raw['price'] as num?)?.toDouble();
-        if (price == null || !price.isFinite || price <= 0) {
-          quotes.add(MarketQuote.failure(sym, source, '价格异常'));
-          continue;
-        }
-        quotes.add(
-          MarketQuote(
-            symbol: sym,
-            source: source,
-            name: (raw['name'] ?? '').toString(),
-            price: price,
-            currency: (raw['currency'] ?? 'CNY').toString(),
-            prevClose: (raw['prevClose'] as num?)?.toDouble(),
-            change: (raw['change'] as num?)?.toDouble(),
-            changePct: (raw['changePct'] as num?)?.toDouble(),
-            quoteDate: raw['quoteDate']?.toString(),
-            fetchedAt:
-                DateTime.tryParse(raw['fetchedAt']?.toString() ?? '') ??
-                DateTime.now(),
-          ),
-        );
+      } catch (_) {
+        return null;
       }
-      return quotes.isEmpty ? null : quotes;
-    } catch (_) {
-      return null;
     }
+    return allQuotes.isEmpty ? null : allQuotes;
   }
 
   /// Fetches daily historical closes via `/api/market/history`, or returns null
@@ -179,10 +184,28 @@ class ProxyMarketDataSource extends MarketDataSource {
             !bySymbol[s.toUpperCase()]!.isSuccess)
           s,
     ];
+    MarketQuote withSymbol(MarketQuote q, String requested) =>
+        q.symbol == requested
+        ? q
+        : MarketQuote(
+            symbol: requested,
+            source: q.source,
+            name: q.name,
+            price: q.price,
+            currency: q.currency,
+            prevClose: q.prevClose,
+            change: q.change,
+            changePct: q.changePct,
+            quoteDate: q.quoteDate,
+            fetchedAt: q.fetchedAt,
+          );
+
     if (missing.isEmpty) {
       return [
         for (final s in symbols)
-          bySymbol[s.toUpperCase()] ?? MarketQuote.failure(s, source, '无行情'),
+          bySymbol[s.toUpperCase()] == null
+              ? MarketQuote.failure(s, source, '无行情')
+              : withSymbol(bySymbol[s.toUpperCase()]!, s),
       ];
     }
 
@@ -195,7 +218,9 @@ class ProxyMarketDataSource extends MarketDataSource {
     }
     return [
       for (final s in symbols)
-        bySymbol[s.toUpperCase()] ?? MarketQuote.failure(s, source, '无行情'),
+        bySymbol[s.toUpperCase()] == null
+            ? MarketQuote.failure(s, source, '无行情')
+            : withSymbol(bySymbol[s.toUpperCase()]!, s),
     ];
   }
 }

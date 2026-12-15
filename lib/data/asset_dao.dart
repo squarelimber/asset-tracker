@@ -933,6 +933,7 @@ class AssetDao {
   Future<void> deleteAllAccounts() => _db.delete(_db.accounts).go();
   Future<void> deleteAllSnapshots() => _db.delete(_db.snapshots).go();
   Future<void> deleteAllAlertRules() => _db.delete(_db.alertRules).go();
+  Future<void> deleteAllLedgerEvents() => _db.delete(_db.ledgerEvents).go();
 
   // ---------------------------------------------------------------------------
   // M2: Persistent daily price history & FX history

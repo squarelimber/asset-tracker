@@ -161,12 +161,15 @@ class _HoldingRow extends ConsumerWidget {
     final unitCost = type.isAmountBased
         ? h.costPrice
         : (tradeCosts[h.id] ?? h.costPrice);
+    final isLiability = type == AssetType.liability;
     final marketValue = nativeHoldingValueOf(h);
     final displayCurrency = isFxLinked(h) ? 'CNY' : h.currency;
-    final cost = type.isAmountBased
+    final cost = isLiability
+        ? 0.0
+        : type.isAmountBased
         ? effectiveCostOf(h)
         : h.quantity * unitCost;
-    final profit = marketValue - cost;
+    final profit = isLiability ? 0.0 : marketValue - cost;
     final profitPct = cost == 0 ? 0.0 : profit / cost;
     final hide = ref.watch(hideAmountsProvider);
     final closed = isHoldingClosed(h);
@@ -178,7 +181,7 @@ class _HoldingRow extends ConsumerWidget {
       dimmed: closed || h.archived,
       leading: Icon(type.icon, size: 16, color: context.palette.dataColor(type.color)),
       subtitle: Text(
-        type == AssetType.liability
+        isLiability
             ? '负债 · 起始 ${Formats.date(h.purchaseDate ?? h.createdAt)}'
             : type.isAmountBased
             ? '持有 ${Formats.holdingDuration(h.purchaseDate ?? h.createdAt)}'
@@ -199,20 +202,31 @@ class _HoldingRow extends ConsumerWidget {
                 style: context.palette.mono(
                   size: 13,
                   weight: FontWeight.w600,
-                  color: context.palette.text1,
+                  color: isLiability && marketValue > 0
+                      ? context.palette.down
+                      : context.palette.text1,
                 ),
               ),
             ),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: DeltaText(
-                value: profit,
-                text: hide
-                    ? '****'
-                    : '${profit >= 0 ? '+' : ''}${Formats.money(profit, displayCurrency)} (${Formats.pct(profitPct)})',
-                size: 12,
+            if (isLiability)
+              Text(
+                marketValue > 0 ? '当前欠款' : '已还清',
+                style: context.palette.label(
+                  size: 11,
+                  color: context.palette.text3,
+                ),
+              )
+            else
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: DeltaText(
+                  value: profit,
+                  text: hide
+                      ? '****'
+                      : '${profit >= 0 ? '+' : ''}${Formats.money(profit, displayCurrency)} (${Formats.pct(profitPct)})',
+                  size: 12,
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -437,7 +451,7 @@ class _AccountTrackingCardState extends ConsumerState<_AccountTrackingCard> {
       }
       final type = AssetType.fromStorage(h.assetType);
       if (type == AssetType.liability) {
-        totalDebt += h.quantity * rate;
+        totalDebt += nativeHoldingValueOf(h) * rate;
       } else if (type.isAmountBased) {
         totalAssets += h.quantity * rate;
         totalCost += effectiveCostOf(h) * costRateOf(h, rates);

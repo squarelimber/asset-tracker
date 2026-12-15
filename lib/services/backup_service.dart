@@ -8,6 +8,7 @@ import '../data/asset_dao.dart';
 import '../data/database.dart';
 import '../domain/target_allocation.dart' show targetAllocationKey;
 import '../core/analysis_keys.dart';
+import '../sync/sync_service.dart' show SyncSettingsKeys;
 
 /// Result of an import attempt.
 class ImportResult {
@@ -51,10 +52,19 @@ class BackupService {
     final transactions = await _dao.getTransactions();
     final snapshots = await _dao.getSnapshots();
     final rules = await _dao.getAlertRules();
-    // Carry the target-allocation plan along (it lives in the settings
-    // key-value table, which is deliberately not dumped wholesale: sync
-    // credentials etc. must not end up in a shareable file).
+    // Carry non-sensitive analysis/allocation preferences along (the settings
+    // key-value table is deliberately not dumped wholesale: sync credentials
+    // etc. must not end up in a shareable file).
     final targetAllocation = await _dao.getSetting(targetAllocationKey);
+    final performanceStartDate = await _dao.getSetting('performance_start_date');
+    final riskFreeRate = await _dao.getSetting('risk_free_rate_annual');
+    final exportedSettings = <String, String>{
+      'target_allocation': ?targetAllocation,
+      if (performanceStartDate != null && performanceStartDate.isNotEmpty)
+        'performance_start_date': performanceStartDate,
+      if (riskFreeRate != null && riskFreeRate.isNotEmpty)
+        'risk_free_rate_annual': riskFreeRate,
+    };
 
     return jsonEncode({
       'app': 'asset_tracker',
@@ -65,9 +75,7 @@ class BackupService {
       'transactions': transactions.map((t) => _transactionToJson(t)).toList(),
       'snapshots': snapshots.map((s) => _snapshotToJson(s)).toList(),
       'alertRules': rules.map((r) => _ruleToJson(r)).toList(),
-      'settings': targetAllocation == null
-          ? null
-          : {'target_allocation': targetAllocation},
+      'settings': exportedSettings.isEmpty ? null : exportedSettings,
     });
   });
 
@@ -185,11 +193,14 @@ class BackupService {
           // Stale fired events would otherwise suppress fresh dedup of the
           // newly imported rules.
           _dao.deleteAllAlertEvents,
-          // Stale local tombstones must not outlive the restore.
+          // Stale local tombstones and incremental event logs must not outlive
+          // the restore or push pre-restore mutations on the next sync.
           _dao.deleteAllTombstones,
+          _dao.deleteAllLedgerEvents,
         ]) {
           await table();
         }
+        await _dao.deleteSetting(SyncSettingsKeys.lastEventSeq);
         await _dao.deleteSetting(portfolioIntradaySamplesKey);
         await _dao.deleteSetting(analysisReportKey);
         await _dao.deleteSetting(analysisConversationKey);
@@ -256,7 +267,7 @@ class BackupService {
                     : h['costRecorded'] == true,
               ),
               latestPrice: Value((h['latestPrice'] as num?)?.toDouble() ?? 0),
-              manualNavHistory: Value(h['manualNavHistory'] as String?),
+              manualNavHistory: Value(h['manualNavHistory']?.toString()),
               costFxRate: h['costFxRate'] == null
                   ? const Value.absent()
                   : Value((h['costFxRate'] as num).toDouble()),
@@ -343,7 +354,10 @@ class BackupService {
               holdingValues: Value(s['holdingValues'] as String?),
               realizedProfit: Value((s['realizedProfit'] as num?)?.toDouble()),
               profitAdjustment: Value((s['profitAdjustment'] as num?)?.toDouble()),
-              createdAt: Value(_parseDate(s['createdAt']) ?? DateTime.now()),
+              // Stamp restored snapshots with restoredAt (which doubles as
+              // SnapshotRow's LWW updatedAt) so a restore outranks stale server
+              // snapshots or deletion tombstones on the next sync.
+              createdAt: Value(restoredAt),
             ),
           );
         }
@@ -367,14 +381,24 @@ class BackupService {
         // Populate canonical instruments and ensure every restored row carries
         // a stable UUIDv7 identity.
         await _dao.backfillInstrumentsForAllHoldings();
-        // Restore carried-over settings (target-allocation plan). Absent
-        // in older backups: skip, keeping the device's own settings.
+        // Restore carried-over settings (target-allocation plan & performance
+        // preferences). Absent in older backups: skip, keeping device settings.
         final settings = payload['settings'];
         final plan = settings is Map ? settings['target_allocation'] : null;
         if (plan != null) {
           await _dao.setSetting(targetAllocationKey, plan.toString());
         } else if (payload['version'] == 2 && payload.containsKey('settings')) {
           await _dao.deleteSetting(targetAllocationKey);
+        }
+        if (settings is Map) {
+          final startDate = settings['performance_start_date']?.toString();
+          if (startDate != null && startDate.isNotEmpty) {
+            await _dao.setSetting('performance_start_date', startDate);
+          }
+          final rf = settings['risk_free_rate_annual']?.toString();
+          if (rf != null && rf.isNotEmpty) {
+            await _dao.setSetting('risk_free_rate_annual', rf);
+          }
         }
       });
       return ImportResult(

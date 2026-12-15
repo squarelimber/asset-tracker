@@ -257,6 +257,7 @@ class MarketProxyService {
           }
           String mergedFrom = from;
           String mergedTo = to;
+          var shouldUpdateCoverage = true;
           if (covRows.isNotEmpty) {
             final prevFrom = covRows.first['covered_from'] as String;
             final prevTo = covRows.first['covered_to'] as String;
@@ -266,7 +267,8 @@ class MarketProxyService {
             final toDate = DateTime.tryParse(to);
             // Only merge coverage windows when they overlap or touch (<=1 day
             // gap). Merging disjoint windows would falsely claim the unfetched
-            // middle gap is cached and serve incomplete history.
+            // middle gap is cached; if the existing window is newer, keep it
+            // intact instead of trashing recent cache coverage.
             final contiguous =
                 prevFromDate != null &&
                 prevToDate != null &&
@@ -277,16 +279,20 @@ class MarketProxyService {
             if (contiguous) {
               mergedFrom = from.compareTo(prevFrom) < 0 ? from : prevFrom;
               mergedTo = to.compareTo(prevTo) > 0 ? to : prevTo;
+            } else if (prevTo.compareTo(to) > 0) {
+              shouldUpdateCoverage = false;
             }
           }
-          _db.execute(
-            '''
-            INSERT OR REPLACE INTO market_history_coverage
-              (source, symbol, covered_from, covered_to, fetched_at_ms)
-            VALUES (?, ?, ?, ?, ?);
-            ''',
-            [source, normSymbol, mergedFrom, mergedTo, nowMs],
-          );
+          if (shouldUpdateCoverage) {
+            _db.execute(
+              '''
+              INSERT OR REPLACE INTO market_history_coverage
+                (source, symbol, covered_from, covered_to, fetched_at_ms)
+              VALUES (?, ?, ?, ?, ?);
+              ''',
+              [source, normSymbol, mergedFrom, mergedTo, nowMs],
+            );
+          }
           _db.execute('COMMIT;');
         } catch (_) {
           _db.execute('ROLLBACK;');
@@ -495,8 +501,21 @@ class MarketProxyService {
       }
       final text = latin1.decode(resp.bodyBytes, allowInvalid: true);
       final parsed = _parseTencentText(text, source, nowIso);
+      final lowerParsed = {
+        for (final entry in parsed.entries) entry.key.toLowerCase(): entry.value,
+      };
+      Map<String, dynamic>? lookup(String s) {
+        final lower = s.toLowerCase();
+        var hit = parsed[s] ?? lowerParsed[lower];
+        if (hit == null && lower.startsWith('us')) {
+          final dot = lower.indexOf('.');
+          if (dot > 2) hit = lowerParsed[lower.substring(0, dot)];
+        }
+        return hit == null ? null : {...hit, 'symbol': s};
+      }
+
       return [
-        for (final s in symbols) parsed[s] ?? _failureQuote(s, source, '无行情'),
+        for (final s in symbols) lookup(s) ?? _failureQuote(s, source, '无行情'),
       ];
     } catch (_) {
       return [for (final s in symbols) _failureQuote(s, source, '请求失败')];
@@ -620,7 +639,7 @@ class MarketProxyService {
     try {
       final uri = Uri.parse('https://api.coingecko.com/api/v3/simple/price')
           .replace(queryParameters: {
-        'ids': symbols.join(','),
+        'ids': symbols.map((s) => s.toLowerCase()).toSet().join(','),
         'vs_currencies': 'cny',
         'include_24hr_change': 'true',
       });
@@ -633,7 +652,7 @@ class MarketProxyService {
       final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
       final out = <Map<String, dynamic>>[];
       for (final s in symbols) {
-        final coin = data[s];
+        final coin = data[s] ?? data[s.toLowerCase()];
         if (coin is! Map<String, dynamic>) {
           out.add(_failureQuote(s, 'coingecko', '未知币种'));
           continue;
@@ -683,7 +702,7 @@ class MarketProxyService {
         return _fetchTencentKlineHistory(fxCode, from, to);
       case 'sge':
         if (!_goldAliases.contains(symbol.toUpperCase())) return const {};
-        final xau = await _fetchTencentKlineHistory('hf_XAU', from, to);
+        final xau = await _fetchEastmoneyGlobalHistory('122.XAU', from, to);
         final usd = await _fetchTencentKlineHistory('whUSDCNY', from, to);
         if (xau.isEmpty || usd.isEmpty) return const {};
         final sortedUsd = usd.keys.toList()..sort();
@@ -700,11 +719,83 @@ class MarketProxyService {
     }
   }
 
+  Future<Map<String, double>> _fetchEastmoneyGlobalHistory(
+    String secId,
+    String from,
+    String to,
+  ) async {
+    final result = <String, double>{};
+    try {
+      final uri = Uri.https(
+        'push2his.eastmoney.com',
+        '/api/qt/stock/kline/get',
+        {
+          'secid': secId,
+          'fields1': 'f1,f2,f3,f4,f5,f6',
+          'fields2': 'f51,f53',
+          'klt': '101',
+          'fqt': '0',
+          'beg': from.replaceAll('-', ''),
+          'end': to.replaceAll('-', ''),
+          'lmt': '1000',
+        },
+      );
+      final resp = await _httpGet(uri, headers: const {
+        'Referer': 'https://quote.eastmoney.com/',
+        'User-Agent': 'Mozilla/5.0',
+      });
+      if (resp.statusCode != 200) return result;
+      final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      final klines = body is Map && body['data'] is Map
+          ? body['data']['klines']
+          : null;
+      if (klines is! List) return result;
+      for (final item in klines) {
+        if (item is! String) continue;
+        final parts = item.split(',');
+        if (parts.length < 2) continue;
+        final d = parts[0];
+        if (d.compareTo(from) < 0 || d.compareTo(to) > 0) continue;
+        final close = double.tryParse(parts[1]);
+        if (close != null && close.isFinite && close > 0) result[d] = close;
+      }
+    } catch (_) {}
+    return result;
+  }
+
+  Future<String> _resolveTencentHistorySymbol(String symbol) async {
+    if (!symbol.toLowerCase().startsWith('us')) return symbol;
+    final ticker = symbol.substring(2);
+    if (RegExp(r'\.(?:OQ|N|AM|PK|OB|PS)$', caseSensitive: false).hasMatch(ticker)) {
+      return symbol;
+    }
+    try {
+      final resp = await _httpGet(Uri.https('qt.gtimg.cn', '/q=$symbol'));
+      if (resp.statusCode != 200) return symbol;
+      final text = latin1.decode(resp.bodyBytes, allowInvalid: true);
+      final m = RegExp('v_${RegExp.escape(symbol)}="([^"]*)"', caseSensitive: false)
+          .firstMatch(text);
+      if (m == null) return symbol;
+      final fields = m.group(1)!.split('~');
+      if (fields.length < 3) return symbol;
+      final resolved = fields[2].trim().toUpperCase();
+      final prefix = '${ticker.toUpperCase()}.';
+      if (resolved.startsWith(prefix) &&
+          RegExp(r'^[A-Z0-9.\-]+$').hasMatch(resolved) &&
+          resolved.length > prefix.length) {
+        return 'us$resolved';
+      }
+    } catch (_) {}
+    return symbol;
+  }
+
   Future<Map<String, double>> _fetchTencentKlineHistory(
     String symbol,
     String from,
     String to,
   ) async {
+    final resolved = await _resolveTencentHistorySymbol(symbol);
+    final adjMode = resolved.startsWith('wh') ? 'bfq' : 'qfq';
     final start = DateTime.parse(from);
     final end = DateTime.parse(to);
     final result = <String, double>{};
@@ -718,7 +809,7 @@ class MarketProxyService {
       for (final base in _klineEndpoints) {
         try {
           final uri = Uri.parse(base).replace(queryParameters: {
-            'param': '$symbol,day,${_dateKey(cursor)},${_dateKey(chunkEnd)},$count,qfq',
+            'param': '$resolved,day,${_dateKey(cursor)},${_dateKey(chunkEnd)},$count,$adjMode',
           });
           final resp = await _httpGet(uri, headers: const {
             'Referer': 'https://gu.qq.com/',
@@ -727,9 +818,11 @@ class MarketProxyService {
           if (resp.statusCode != 200) continue;
           final body = jsonDecode(utf8.decode(resp.bodyBytes));
           if (body is! Map || body['data'] is! Map) continue;
-          final symData = (body['data'] as Map)[symbol];
+          final symData = (body['data'] as Map)[resolved];
           if (symData is! Map) continue;
-          final list = symData['qfqday'] ?? symData['day'];
+          final list = adjMode == 'qfq'
+              ? (symData['qfqday'] ?? symData['day'])
+              : (symData['day'] ?? symData['qfqday']);
           if (list is List) {
             rows = list;
             break;
@@ -848,12 +941,18 @@ class MarketProxyService {
         final chg = double.tryParse(f[31]);
         final pct = double.tryParse(f[32]);
         if (price == null || !price.isFinite || price <= 0) continue;
+        final lowerCode = code.toLowerCase();
+        final currency = lowerCode.startsWith('hk')
+            ? 'HKD'
+            : lowerCode.startsWith('us')
+            ? 'USD'
+            : 'CNY';
         out[code] = {
           'symbol': code,
           'source': source,
           'name': '',
           'price': price,
-          'currency': 'CNY',
+          'currency': currency,
           'prevClose': (prev != null && prev.isFinite && prev > 0) ? prev : null,
           'change': (chg != null && chg.isFinite) ? chg : null,
           'changePct': (pct != null && pct.isFinite) ? pct / 100 : null,

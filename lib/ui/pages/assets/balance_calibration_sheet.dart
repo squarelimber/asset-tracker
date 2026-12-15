@@ -180,9 +180,7 @@ class _BalanceCalibrationSheetState
       if (parsed == null || !parsed.isFinite || parsed <= 0) continue;
       count++;
       if (updateLatest && h.latestPrice > 0) {
-        final rate = h.currency.toUpperCase() == 'CNY'
-            ? 1.0
-            : (rates[h.currency.toUpperCase()] ?? 1.0);
+        final rate = valueRateOf(h, rates);
         deltaCny += (parsed - h.latestPrice) * h.quantity * rate;
       }
     }
@@ -682,6 +680,7 @@ class _BalanceCalibrationSheetState
     Map<String, double> rates,
   ) {
     final palette = context.palette;
+    final hidden = ref.watch(hideAmountsProvider);
     final today = DateUtils.dateOnly(DateTime.now());
     final yesterday = DateTime(today.year, today.month, today.day - 1);
     final hasAnyManualNav = navItems.any(hasManualNav);
@@ -935,7 +934,9 @@ class _BalanceCalibrationSheetState
                       children: [
                         Expanded(
                           child: Text(
-                            '持有 ${Formats.smartNum(h.quantity)} 份${h.currency == 'CNY' ? '' : ' · ${h.currency}'}',
+                            hidden
+                                ? '持有 **** 份${h.currency == 'CNY' ? '' : ' · ${h.currency}'}'
+                                : '持有 ${Formats.smartNum(h.quantity)} 份${h.currency == 'CNY' ? '' : ' · ${h.currency}'}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: palette.label(
@@ -948,7 +949,7 @@ class _BalanceCalibrationSheetState
                         if (changed && valDelta != null)
                           Text(
                             '${pctDelta != null ? '${pctDelta >= 0 ? '+' : ''}${Formats.pct(pctDelta)} · ' : ''}'
-                            '${valDelta >= 0 ? '+' : ''}${Formats.amount(valDelta)}',
+                            '${hidden ? Formats.masked() : '${valDelta >= 0 ? '+' : ''}${Formats.amount(valDelta)}'}',
                             style: palette.mono(
                               size: 11,
                               color: palette.changeColor(valDelta),
@@ -999,11 +1000,13 @@ class _BalanceCalibrationSheetState
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${preview.valueDeltaCny >= 0 ? '+' : ''}${Formats.amount(preview.valueDeltaCny)}',
+                    hidden
+                        ? Formats.masked()
+                        : '${preview.valueDeltaCny >= 0 ? '+' : ''}${Formats.amount(preview.valueDeltaCny)}',
                     style: palette.mono(
                       size: 14,
                       weight: FontWeight.w700,
-                      color: preview.valueDeltaCny.abs() < 1e-6
+                      color: hidden || preview.valueDeltaCny.abs() < 1e-6
                           ? palette.text2
                           : palette.changeColor(preview.valueDeltaCny),
                     ),

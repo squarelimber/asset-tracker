@@ -431,6 +431,16 @@ void main() {
       expect(hMidGap.statusCode, 200);
       expect(upstreamCalls, 4); // middle gap must hit upstream, not fake cache!
 
+      // 2c. Recent coverage (2026-12-01..2026-12-02) must still be served from
+      // cache even after querying an older disjoint range (2025-01-01..2025-01-10).
+      final hRecentAgain = await handler(Request(
+        'GET',
+        Uri.parse('http://localhost/api/market/history?source=sina&symbol=sh518880&from=2026-12-01&to=2026-12-02'),
+        headers: authHeaders(),
+      ));
+      expect(hRecentAgain.statusCode, 200);
+      expect(upstreamCalls, 4);
+
       // 3. Calendar + cache hit
       final c1 = await handler(Request(
         'GET',
@@ -450,6 +460,91 @@ void main() {
       expect(s1.statusCode, 200);
       final s1Body = jsonDecode(await s1.readAsString()) as Map<String, dynamic>;
       expect((s1Body['results'] as List).single['name'], '华商盛世成长混合');
+    });
+
+    test('market proxy infers HKD/USD currencies, handles mixed-case CoinGecko IDs, and fetches gold/US history', () async {
+      final seenUrls = <String>[];
+      final customProxy = MarketProxyService(
+        store.database,
+        httpGet: (uri, {headers}) async {
+          final url = Uri.decodeFull(uri.toString());
+          seenUrls.add(url);
+          if (url.contains('qt.gtimg.cn/q=hk00700')) {
+            final f = List.filled(34, '0');
+            f[3] = '400.0';
+            f[4] = '395.0';
+            f[30] = '2026-12-15 16:00:00';
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(
+                'v_hk00700="${f.join('~')}";v_usAAPL="${f.join('~')}";',
+              ),
+            );
+          }
+          if (url.contains('qt.gtimg.cn/q=usAAPL')) {
+            final f = List.filled(34, '0');
+            f[2] = 'AAPL.OQ';
+            f[3] = '230.0';
+            return (statusCode: 200, bodyBytes: utf8.encode('v_usAAPL="${f.join('~')}";'));
+          }
+          if (url.contains('coingecko.com')) {
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({'bitcoin': {'cny': 700000.0, 'cny_24h_change': 2.0}})),
+            );
+          }
+          if (url.contains('secid=122.XAU')) {
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({
+                'data': {
+                  'klines': ['2026-12-10,2650.00'],
+                },
+              })),
+            );
+          }
+          if (url.contains('whUSDCNY,day') && url.contains(',bfq')) {
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({
+                'data': {
+                  'whUSDCNY': {
+                    'day': [['2026-12-10', '7.20', '7.22', '7.25', '7.18', '0']],
+                  },
+                },
+              })),
+            );
+          }
+          if (url.contains('usAAPL.OQ,day')) {
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({
+                'data': {
+                  'usAAPL.OQ': {
+                    'qfqday': [['2026-12-10', '228.0', '231.5', '232.0', '227.0', '100']],
+                  },
+                },
+              })),
+            );
+          }
+          return (statusCode: 404, bodyBytes: <int>[]);
+        },
+      );
+
+      final quotes = await customProxy.fetchQuotes('sina', ['hk00700', 'usAAPL.OQ']);
+      expect(quotes[0]['currency'], 'HKD');
+      expect(quotes[1]['currency'], 'USD');
+      expect(quotes[1]['symbol'], 'usAAPL.OQ');
+
+      final cg = await customProxy.fetchQuotes('coingecko', ['Bitcoin']);
+      expect(cg.single['ok'], isTrue);
+      expect(cg.single['price'], closeTo(700000.0, 1e-6));
+
+      final goldHist = await customProxy.fetchHistory('sge', 'AU99.99', '2026-12-10', '2026-12-10');
+      expect(goldHist['2026-12-10'], closeTo(2650.0 * 7.22 / 31.1034768, 1e-4));
+
+      final usHist = await customProxy.fetchHistory('sina', 'usAAPL', '2026-12-10', '2026-12-10');
+      expect(usHist['2026-12-10'], closeTo(231.5, 1e-6));
     });
   });
 }

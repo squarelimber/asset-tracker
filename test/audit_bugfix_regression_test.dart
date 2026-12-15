@@ -18,7 +18,10 @@ import 'package:asset_tracker/domain/performance_metrics.dart';
 import 'package:asset_tracker/domain/portfolio_intraday.dart';
 import 'package:asset_tracker/domain/range_stats.dart';
 import 'package:asset_tracker/domain/smooth_history.dart';
+import 'package:asset_tracker/domain/tracking_series.dart';
 import 'package:asset_tracker/domain/transaction_service.dart';
+import 'package:asset_tracker/services/backup_service.dart';
+import 'package:asset_tracker/services/csv_export.dart';
 import 'package:asset_tracker/services/history_backfill_service.dart';
 import 'package:asset_tracker/services/market/history_source.dart';
 import 'package:asset_tracker/services/market/kline_source.dart';
@@ -1616,6 +1619,231 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 1));
+    },
+  );
+
+  test(
+    'buildHoldingSetTrackingSeries applies cross-holding transfer adjustments and keeps day-1 profit',
+    () {
+      // Day 1: only cash (id=1) exists with value=10200, cost=10000 (+200 gain).
+      // Day 2: user buys ETF (id=2) with 10200 from cash (costMoved=10000),
+      // and ETF rises by +50 to 10250 by close.
+      final d1 = SnapshotRow(
+        date: '2026-12-01',
+        currency: 'CNY',
+        totalValue: 10200,
+        totalCost: 10000,
+        liabilities: 0,
+        holdingValues: encodeHoldingValues([
+          const DayHoldingValue(
+            holdingId: 1,
+            name: '余额宝',
+            type: AssetType.cash,
+            value: 10200,
+            cost: 10000,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 12, 1, 20),
+      );
+      final d2 = SnapshotRow(
+        date: '2026-12-02',
+        currency: 'CNY',
+        totalValue: 10250,
+        totalCost: 10000,
+        liabilities: 0,
+        holdingValues: encodeHoldingValues([
+          const DayHoldingValue(
+            holdingId: 1,
+            name: '余额宝',
+            type: AssetType.cash,
+            value: 0,
+            cost: 0,
+            liability: false,
+          ),
+          const DayHoldingValue(
+            holdingId: 2,
+            name: '沪深300ETF',
+            type: AssetType.etf,
+            value: 10250,
+            cost: 10000,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 12, 2, 20),
+      );
+      final buy = TransactionRow(
+        id: 1,
+        accountId: 1,
+        holdingId: 2,
+        cashSourceId: 1,
+        type: TransactionType.buy.storageName,
+        quantity: 2500,
+        price: 4.08,
+        amount: 10200,
+        currency: 'CNY',
+        occurredAt: DateTime(2026, 12, 2, 10),
+        costMoved: true,
+        costMovedAmount: 10000,
+        internalMove: false,
+        updatedAt: DateTime(2026, 12, 2, 10),
+      );
+
+      // ETF subset {2} must get adjustment -200 (carried gain from cash) so
+      // day-1 profit = (10250 - 10000) - 200 = +50 (NOT +250, NOT wiped to 0).
+      final etfSeries = buildHoldingSetTrackingSeries(
+        snapshots: [d1, d2],
+        holdingIds: const {2},
+        transactions: [buy],
+      );
+      expect(etfSeries, hasLength(1));
+      expect(etfSeries.single.dailyProfit, closeTo(50.0, 1e-6));
+
+      // Cash subset {1} must get adjustment +200 so day-2 profit = 0 (NOT -200).
+      final cashSeries = buildHoldingSetTrackingSeries(
+        snapshots: [d1, d2],
+        holdingIds: const {1},
+        transactions: [buy],
+      );
+      expect(cashSeries, hasLength(2));
+      expect(cashSeries[1].dailyProfit, closeTo(0.0, 1e-6));
+    },
+  );
+
+  test(
+    'BackupService.importJson refreshes snapshot createdAt, clears ledger events, and round-trips performance settings',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final backup = BackupService(dao);
+
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '现金',
+          assetType: 'cash',
+          quantity: const Value(1000),
+          costPrice: const Value(1000),
+          latestPrice: const Value(1),
+        ),
+      );
+      final oldSnapTime = DateTime(2026, 1, 2, 16);
+      await dao.upsertSnapshot(
+        SnapshotsCompanion.insert(
+          date: '2026-01-02',
+          totalValue: 1000,
+          totalCost: 1000,
+          createdAt: Value(oldSnapTime),
+        ),
+      );
+      await dao.setSetting(performanceStartDateSettingKey, '2026-01-01');
+      await dao.setSetting(riskFreeRateSettingKey, '0.025');
+      final exported = await backup.exportJson();
+
+      // Seed stale pre-restore event log & cursor.
+      await dao.recordLedgerEvent(
+        eventId: 'stale-ev-1',
+        hlc: '2026-12-15T00:00:00.000Z-0000-dev',
+        deviceId: 'dev',
+        entityTable: 'accounts',
+        entityUuid: 'acc-stale',
+        op: 'upsert',
+        payloadJson: '{}',
+        synced: false,
+      );
+      await dao.setSetting(SyncSettingsKeys.lastEventSeq, '42');
+      await dao.deleteSetting(performanceStartDateSettingKey);
+      await dao.deleteSetting(riskFreeRateSettingKey);
+
+      final res = await backup.importJson(exported);
+      expect(res.ok, isTrue, reason: res.message);
+      expect(await dao.getLedgerEvents(), isEmpty);
+      expect(await dao.getSetting(SyncSettingsKeys.lastEventSeq), isNull);
+      expect(
+        await dao.getSetting(performanceStartDateSettingKey),
+        '2026-01-01',
+      );
+      expect(await dao.getSetting(riskFreeRateSettingKey), '0.025');
+      final restoredSnap = (await dao.getSnapshots()).single;
+      expect(restoredSnap.createdAt.isAfter(oldSnapTime), isTrue);
+    },
+  );
+
+  test(
+    'CsvExport.transactionsDetailed preserves source and target holdings for transfers and repayments',
+    () {
+      final now = DateTime(2026, 12, 15, 10);
+      final repay = TransactionRow(
+        id: 1,
+        accountId: 1,
+        holdingId: null,
+        cashSourceId: 10,
+        cashTargetId: 20,
+        type: TransactionType.transferOut.storageName,
+        amount: 3000,
+        currency: 'CNY',
+        occurredAt: now,
+        note: '招行还款',
+        costMoved: true,
+        internalMove: false,
+        updatedAt: now,
+      );
+      final csv = const CsvExport().transactionsDetailed(
+        [repay],
+        {10: '招行储蓄卡', 20: '招行信用卡'},
+        {1: '招行'},
+      );
+      final dataRow = csv.trimRight().split('\n')[1];
+      expect(dataRow, contains('"招行储蓄卡"'));
+      expect(dataRow, contains('"招行信用卡"'));
+    },
+  );
+
+  test(
+    'ProxyMarketDataSource chunks >80 symbols and preserves requested symbol casing',
+    () async {
+      final requestCounts = <int>[];
+      final client = MockClient((req) async {
+        final syms = (req.url.queryParameters['symbols'] ?? '').split(',');
+        requestCounts.add(syms.length);
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'quotes': [
+                for (final s in syms)
+                  {
+                    'symbol': s.toUpperCase(),
+                    'ok': true,
+                    'name': s,
+                    'price': 10.0,
+                    'currency': 'CNY',
+                  },
+              ],
+            }),
+          ),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final proxy = ServerMarketProxyClient(
+        () async => (url: 'http://sync.local', token: null),
+        client: client,
+      );
+      final source = ProxyMarketDataSource(
+        source: MarketSource.sina,
+        proxy: proxy,
+        directFallback: _StubFallbackSource(MarketSource.sina),
+      );
+      final requested = [for (var i = 0; i < 95; i++) 'sh600${i.toString().padLeft(3, '0')}'];
+      final quotes = await source.fetch(requested);
+      expect(requestCounts, [80, 15]);
+      expect(quotes, hasLength(95));
+      expect(quotes.first.symbol, 'sh600000');
+      expect(quotes.last.symbol, 'sh600094');
     },
   );
 }

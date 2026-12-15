@@ -133,7 +133,7 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
           '• 时间加权收益 (TWR)：按每日净值分段复利，剔除充提与余额校准干扰，衡量策略本身表现。\n'
           '• 资金加权年化 (XIRR)：计入资金进出时点与金额权重，反映真实资金年化回报（区间满 30 天展示）。\n'
           '• 最大回撤：基于 TWR 曲线计算区间内高点至低点最大跌幅及修复天数。\n'
-          '• 夏普比率与波动率：按 252 个交易日年化波动率，并结合无风险年利率（${Formats.pct(rfRate)}）估算（区间满 30 天展示）。',
+          '• 夏普比率与波动率：按实际日历日步长年化波动率，并结合无风险年利率（${Formats.pct(rfRate)}）估算（区间满 30 天展示）。',
         ),
         actions: [
           TextButton(

@@ -105,6 +105,7 @@ List<TrackingPoint> buildHoldingSetTrackingSeries({
 
   final points = <TrackingPoint>[];
   Map<int, DayHoldingValue>? prevAssets;
+  Set<int>? allPrevAssetIds;
   String? prevDate;
   var cumulative = 0.0;
 
@@ -113,12 +114,16 @@ List<TrackingPoint> buildHoldingSetTrackingSeries({
     if (values == null) continue;
 
     final curAssets = <int, DayHoldingValue>{};
+    final allCurAssetIds = <int>{};
     var assets = 0.0;
     var cost = 0.0;
     var liabilities = 0.0;
     var hasAnyRow = false;
 
     for (final row in values) {
+      if (!row.liability && (row.value != 0 || row.cost != 0)) {
+        allCurAssetIds.add(row.holdingId);
+      }
       if (!holdingIds.contains(row.holdingId)) continue;
       hasAnyRow = true;
       if (row.liability) {
@@ -136,6 +141,7 @@ List<TrackingPoint> buildHoldingSetTrackingSeries({
     // Skip leading empty snapshots before any holding in the set existed.
     if (points.isEmpty && !hasCurPosition && !hasAnyRow) {
       prevAssets = curAssets;
+      allPrevAssetIds = allCurAssetIds;
       prevDate = snap.date;
       continue;
     }
@@ -143,11 +149,19 @@ List<TrackingPoint> buildHoldingSetTrackingSeries({
     var dailyProfit = 0.0;
     if (prevAssets != null && prevDate != null) {
       final observedIds = <int>{...prevAssets.keys, ...curAssets.keys};
+      // Pass ALL portfolio non-liability holding IDs from both snapshots so
+      // cross-holding / cross-account funded buys, sells, and transfers apply
+      // their carried-gain adjustment to the selected subset accurately.
+      final allObservedIds = <int>{
+        ...?allPrevAssetIds,
+        ...allCurAssetIds,
+        ...observedIds,
+      };
       final adjustments = internalTransferProfitAdjustments(
         resolvedTxns,
         prevDate,
         snap.date,
-        observedIds,
+        allObservedIds,
         snapshotCreatedAt: snap.createdAt,
       );
       for (final id in observedIds) {
@@ -174,10 +188,6 @@ List<TrackingPoint> buildHoldingSetTrackingSeries({
         (hadPrevAsset && points.isNotEmpty) ||
         dailyProfit.abs() >= 1e-6;
     if (isObserved) {
-      if (points.isEmpty) {
-        // First observable day has no prior baseline for the selected set.
-        dailyProfit = 0.0;
-      }
       cumulative += dailyProfit;
       points.add(
         TrackingPoint(
@@ -192,6 +202,7 @@ List<TrackingPoint> buildHoldingSetTrackingSeries({
     }
 
     prevAssets = curAssets;
+    allPrevAssetIds = allCurAssetIds;
     prevDate = snap.date;
   }
 

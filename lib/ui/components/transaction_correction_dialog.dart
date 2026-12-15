@@ -89,6 +89,8 @@ class _TransactionCorrectionDialogState
       if (mounted) setState(() => _preview = result);
     } on ArgumentError catch (error) {
       if (mounted) setState(() => _error = error.message.toString());
+    } catch (error) {
+      if (mounted) setState(() => _error = '更正预览失败：$error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

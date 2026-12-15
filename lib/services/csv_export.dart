@@ -85,10 +85,16 @@ class CsvExport {
     final buf = StringBuffer('\uFEFF');
     buf.writeln('日期,类型,持仓,数量,单价,金额,币种,备注');
     for (final t in txns) {
+      final type = TransactionType.fromStorage(t.type);
+      final primaryHoldingId =
+          t.holdingId ??
+          (type == TransactionType.transferOut
+              ? t.cashSourceId ?? t.cashTargetId
+              : t.cashTargetId ?? t.cashSourceId);
       buf.writeln([
         Formats.date(t.occurredAt.toLocal()),
-        TransactionType.fromStorage(t.type).label,
-        _esc(t.holdingId == null ? '' : (holdingName[t.holdingId] ?? '')),
+        type.label,
+        _esc(primaryHoldingId == null ? '' : (holdingName[primaryHoldingId] ?? '')),
         t.quantity == null ? '' : _num(t.quantity!),
         t.price == null ? '' : _num(t.price!),
         _num(t.amount),
@@ -110,23 +116,31 @@ class CsvExport {
     buf.writeln('日期,类型,账户,持仓,数量,单价,金额,币种,对手方,备注');
     for (final t in txns) {
       final type = TransactionType.fromStorage(t.type);
-      final counterparty = switch (type) {
-        TransactionType.buy =>
-          t.cashSourceId == null ? '' : (holdingName[t.cashSourceId!] ?? ''),
-        TransactionType.sell || TransactionType.dividend ||
-        TransactionType.income || TransactionType.expense =>
-          t.cashTargetId == null ? '' : (holdingName[t.cashTargetId!] ?? ''),
+      final primaryHoldingId =
+          t.holdingId ??
+          (type == TransactionType.transferOut
+              ? t.cashSourceId ?? t.cashTargetId
+              : t.cashTargetId ?? t.cashSourceId);
+      final counterpartyId = switch (type) {
+        TransactionType.buy => t.cashSourceId,
+        TransactionType.sell ||
+        TransactionType.dividend ||
+        TransactionType.income ||
+        TransactionType.expense =>
+          t.cashTargetId == primaryHoldingId ? null : t.cashTargetId,
         TransactionType.transferIn =>
-          t.cashSourceId == null ? '' : (holdingName[t.cashSourceId!] ?? ''),
+          t.cashSourceId == primaryHoldingId ? null : t.cashSourceId,
         TransactionType.transferOut =>
-          t.cashTargetId == null ? '' : (holdingName[t.cashTargetId!] ?? ''),
-        _ => '',
+          t.cashTargetId == primaryHoldingId ? null : t.cashTargetId,
+        _ => null,
       };
+      final counterparty =
+          counterpartyId == null ? '' : (holdingName[counterpartyId] ?? '');
       buf.writeln([
         Formats.date(t.occurredAt.toLocal()),
         type.label,
         _esc(accountName[t.accountId] ?? ''),
-        _esc(t.holdingId == null ? '' : (holdingName[t.holdingId] ?? '')),
+        _esc(primaryHoldingId == null ? '' : (holdingName[primaryHoldingId] ?? '')),
         t.quantity == null ? '' : _num(t.quantity!),
         t.price == null ? '' : _num(t.price!),
         _num(t.amount),
