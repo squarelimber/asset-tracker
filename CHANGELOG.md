@@ -2,6 +2,25 @@
 
 All notable changes to Asset Tracker. Entries are condensed from the commit history; dates follow the release tags.
 
+## [0.14.6] - 2026-12-17
+
+### Added
+
+- 买卖交易支持「手续费（选填）」与「实际扣款 / 实收净额」双向联动：修改数量、成交单价或手续费自动重算实付/实收金额，直接修改实付/实收金额自动反推手续费；买入时实时展示含费摊薄单价，卖出时「预计落袋收益」直接按扣费后净额计算，流水详情同步识别并展示手续费与实付/实收净额（零表结构变更，多端同步与备份完全兼容）。
+- 标的收益排行（红黑榜）新增「含纯现金」切换按钮，默认剔除纯现金账户（`现金`），保留银行存款（余额宝/朝朝宝）与活期理财（天天宝）等生息现金产品。
+
+### Changed
+
+- 升级卖出回款记账口径（方案 A）：股票/基金卖出回款至现金账户时，现金余额与本金按实收净额 1:1 同步增减（现金账户保持 0 浮盈亏），已实现盈亏直接归属至原卖出标的（`externalSellPrincipal` / `realizedProfit`），不再将股票盈利结转挂在现金账户上；历史已有的旧结转流水完全向后兼容，可正常撤销与更正。
+- 余额校准界面将非日常收支模式文案升级为「结息/摩擦（本金不变，差额计入收益或手续费损耗）」，便于月末对账兜底核销券商零碎佣金与过户费。
+- 同步更新 `README.md` 版本链接与最新功能说明至 `v0.14.6`。
+
+### Fixed
+
+- 修复平滑历史回填（`SmoothHistoryCalculator.amountHistory`、`HistoryBackfillService` 与 `ProductEarningsService`）未向余额曲线传入 `soldPrincipalById` 导致与本金曲线不对称的硬 BUG，消除旧版无 `costMovedAmount` 卖出流水在现金、朝朝宝、天天宝、余额宝上引发的建仓首日假浮盈亏与卖出日假跳变。
+- 修复 `PortfolioCalculator._realizedProfit` 未过滤非卖出（`sell`）类型流水的防卫缺陷，避免传入全量流水时含手续费买入行被误算为负已实现收益。
+- 补齐 `TransactionCorrection._historicalGainPreview` 对已实现卖出收益变动的统计，使更正历史买入成本时预览的历史总收益变化与实际一致。
+
 ## [0.14.5] - 2026-12-15
 
 ### Changed
