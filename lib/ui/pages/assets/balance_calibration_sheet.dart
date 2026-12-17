@@ -501,7 +501,7 @@ class _BalanceCalibrationSheetState
                   ? '填写最新余额后自动识别收支或收益，也可按笔切换'
                   : (operating
                         ? '日常收支：同步调本金，不计入投资盈亏'
-                        : '结息/收益：本金不变，差额计入投资收益');
+                        : '结息/交易摩擦：本金不变，差额计入收益或手续费损耗');
               final accName = accountMap[h.accountId]?.name;
 
               return Padding(
@@ -608,7 +608,7 @@ class _BalanceCalibrationSheetState
                           ),
                           const SizedBox(width: 6),
                           _CalibrationModeChip(
-                            label: '结息/收益',
+                            label: '结息/摩擦',
                             selected: !operating,
                             onTap: () => setState(
                               () => _operatingOverride[h.id] = false,

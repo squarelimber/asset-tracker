@@ -192,12 +192,29 @@ String? riskSnapshotValidationIssue(
           break;
         }
         if (target != null) {
-          valid =
-              target != subject &&
-              cash(target) &&
-              amount(recordedPrincipal) &&
-              add(subject, -moved) &&
-              add(target, moved);
+          if (isCashRealizedSale(transaction)) {
+            final principal = transaction.externalSellPrincipal;
+            valid =
+                target != subject &&
+                cash(target) &&
+                share(subject) &&
+                amount(recordedPrincipal) &&
+                _close(recordedPrincipal!, transaction.amount) &&
+                amount(principal) &&
+                add(subject, -principal!) &&
+                add(target, moved);
+            if (valid) {
+              final id = subject!;
+              realized[id] = realized[id]! + transaction.amount - principal;
+            }
+          } else {
+            valid =
+                target != subject &&
+                cash(target) &&
+                amount(recordedPrincipal) &&
+                add(subject, -moved) &&
+                add(target, moved);
+          }
         } else if (transaction.internalMove) {
           final partner = _redemptionPartner(transaction, ordered);
           valid =

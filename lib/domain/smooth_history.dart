@@ -47,6 +47,7 @@ class SmoothHistoryCalculator {
     List<TransactionRow> flows, {
     required DateTime from,
     required DateTime to,
+    Map<int, double>? soldPrincipalById,
     DateTime? today,
   }) {
     final result = <String, double>{};
@@ -55,7 +56,11 @@ class SmoothHistoryCalculator {
     final movedGainByDay = <DateTime, double>{};
     var totalMovedGain = 0.0;
     for (final flow in flows) {
-      final delta = _movedGainOf(h, flow);
+      final delta = _movedGainOf(
+        h,
+        flow,
+        soldPrincipalById: soldPrincipalById,
+      );
       if (delta == 0) continue;
       final day = _dayOf(flow.occurredAt);
       movedGainByDay.update(day, (value) => value + delta, ifAbsent: () => delta);
@@ -71,7 +76,13 @@ class SmoothHistoryCalculator {
     // post-[to] flows stay outside the window and the gain is spread over
     // the full accrual period rather than compressed into [from, to].
     final horizon = dayTo.isBefore(dayToday) ? dayToday : dayTo;
-    final segments = _amountSegments(h, flows, from: from, to: horizon);
+    final segments = _amountSegments(
+      h,
+      flows,
+      from: from,
+      to: horizon,
+      soldPrincipalById: soldPrincipalById,
+    );
 
     // Distribute the total gain by principal x days. Only positive-principal
     // spans participate in the denominator: a negative principal (a legacy
@@ -257,15 +268,16 @@ class SmoothHistoryCalculator {
     List<TransactionRow> flows, {
     required DateTime from,
     required DateTime to,
+    Map<int, double>? soldPrincipalById,
   }) => _segmentsFor(
     h,
     flows,
     from: from,
     to: to,
-    // The *value* curve mirrors the recorded cash amount: sell proceeds
-    // credit it by the move recorded on the row (costMovedAmount for
-    // post-fix rows, the raw amount for legacy ones).
-    deltaOf: (h, t) => _flowDelta(h, t),
+    // Keep value-side principal segments symmetric with [_principalSegments]
+    // for legacy sell rows lacking [costMovedAmount]; the gain carried by the
+    // sale is then added explicitly on the sell day via [_movedGainOf].
+    deltaOf: (h, t) => _flowDelta(h, t, soldPrincipalById: soldPrincipalById),
     current: effectiveCostOf(h),
   );
 
@@ -417,7 +429,9 @@ class SmoothHistoryCalculator {
         // legs left the replayed balance/cost stuck at the pre-redemption
         // level until today (visible as a cliff).
         if (t.cashTargetId == h.id) {
-          return t.costMovedAmount ?? soldPrincipalById?[t.id] ?? t.amount;
+          return t.costMovedAmount ??
+              (t.costMoved ? (soldPrincipalById?[t.id]) : null) ??
+              t.amount;
         }
         if (t.holdingId == h.id &&
             AssetType.fromStorage(h.assetType).isAmountBased) {
@@ -436,12 +450,20 @@ class SmoothHistoryCalculator {
     return 0;
   }
 
-  static double _movedGainOf(HoldingRow h, TransactionRow t) {
+  static double _movedGainOf(
+    HoldingRow h,
+    TransactionRow t, {
+    Map<int, double>? soldPrincipalById,
+  }) {
     final type = TransactionType.fromStorage(t.type);
     if (type == TransactionType.dividend && t.cashTargetId == h.id) {
       return t.amount;
     }
-    final principal = t.costMovedAmount;
+    final principal =
+        t.costMovedAmount ??
+        (type == TransactionType.sell && t.cashTargetId == h.id && t.costMoved
+            ? (soldPrincipalById?[t.id])
+            : null);
     if (principal == null) return 0;
     final gain = t.amount - principal;
     switch (type) {

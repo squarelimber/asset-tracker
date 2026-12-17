@@ -252,6 +252,7 @@ class PortfolioCalculator {
     };
     var total = 0.0;
     for (final t in sells) {
+      if (TransactionType.fromStorage(t.type) != TransactionType.sell) continue;
       final holdingId = t.holdingId;
       if (holdingId == null) continue;
       // An internal redemption (proceeds fund another holding) carries the

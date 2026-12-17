@@ -18,7 +18,7 @@ class ExternalSaleGains {
     Map<int, double> replayedPrincipal = const {},
   }) {
     final byId = {for (final h in holdings) h.id: h};
-    final sales = transactions.where(isExternalSale).toList();
+    final sales = transactions.where(isRealizedSale).toList();
     final missing = {
       for (final sale in sales)
         if (sale.externalSellPrincipal == null &&

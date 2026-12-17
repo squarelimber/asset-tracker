@@ -31,6 +31,23 @@ bool isExternalSale(TransactionRow row) =>
     row.cashTargetId == null &&
     row.holdingId != null;
 
+/// True for a Scheme-A cash-credited sale where net proceeds credit the cash
+/// holding 1:1 (balance and cost move together) and the sold holding directly
+/// realizes its gain/loss via [TransactionRow.externalSellPrincipal].
+bool isCashRealizedSale(TransactionRow row) =>
+    row.type == TransactionType.sell.storageName &&
+    !row.internalMove &&
+    row.holdingId != null &&
+    row.cashTargetId != null &&
+    row.externalSellPrincipal != null;
+
+/// True for any sale that realizes profit directly on the sold holding
+/// (either an external sale or a Scheme-A cash-credited sale). Legacy
+/// carried-cost sales (`internalMove == true` or `cashTargetId != null` with
+/// `externalSellPrincipal == null`) return false so they are never double-counted.
+bool isRealizedSale(TransactionRow row) =>
+    isExternalSale(row) || isCashRealizedSale(row);
+
 bool isRedemptionLeg(TransactionRow row) =>
     row.internalMove &&
     row.holdingId != null &&

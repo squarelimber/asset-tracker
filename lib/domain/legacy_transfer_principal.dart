@@ -158,9 +158,18 @@ Map<int, TransactionRow> _recover(
         }
         if (target != null) {
           if (!cash(target) || target == id) return {};
-          flows.add(
-            _CostFlow(row, {id!: -1, target: 1}, row.costMovedAmount, 'cost'),
-          );
+          if (isCashRealizedSale(row)) {
+            flows.add(
+              _CostFlow(row, {id!: -1}, row.externalSellPrincipal, 'fixed'),
+            );
+            flows.add(
+              _CostFlow(row, {target: 1}, row.costMovedAmount, 'fixed'),
+            );
+          } else {
+            flows.add(
+              _CostFlow(row, {id!: -1, target: 1}, row.costMovedAmount, 'cost'),
+            );
+          }
         } else if (row.internalMove || cash(id)) {
           flows.add(_CostFlow(row, {id!: -1}, row.costMovedAmount, 'cost'));
         } else {

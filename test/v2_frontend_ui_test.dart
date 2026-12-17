@@ -308,7 +308,7 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '12500');
     await tester.pump();
     expect(find.textContaining('+2,500.00'), findsWidgets);
-    expect(find.textContaining('结息/收益：本金不变'), findsOneWidget);
+    expect(find.textContaining('结息/交易摩擦：本金不变'), findsOneWidget);
     await tester.tap(find.text('日常收支'));
     await tester.pump();
     expect(find.textContaining('日常收支：同步调本金'), findsOneWidget);

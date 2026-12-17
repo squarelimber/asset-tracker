@@ -425,15 +425,14 @@ void main() {
       expect(fundAfter.costPrice, 15);
       final cashAfter = (await dao.getHolding(cash))!;
       expect(cashAfter.quantity, 1000);
-      // Proceeds land in full, but only the *sold principal* (50 x 15 = 750)
-      // enters the invested amount — the 250 gain stays unrealized on the
-      // cash account, so the portfolio's total cost is conserved and the
-      // sell day shows no phantom loss. Booking the full 1000 re-books the
-      // gain as principal (2026-09-24「直接赎回到现金也资产算错」report).
-      expect(cashAfter.costPrice, closeTo(750, 1e-6));
-      // Sell into a tracked cash holding: an internal movement, not a
-      // realization (excluded from the realized-profit estimates).
-      expect((await dao.getTransactions()).single.internalMove, isTrue);
+      // Scheme A: net proceeds credit cash 1:1 (balance and cost both +1000),
+      // while the sold principal (50 x 15 = 750) is recorded on
+      // externalSellPrincipal so the 250 realized gain stays on the sold fund.
+      expect(cashAfter.costPrice, closeTo(1000, 1e-6));
+      final row = (await dao.getTransactions()).single;
+      expect(row.internalMove, isFalse);
+      expect(row.costMovedAmount, closeTo(1000, 1e-6));
+      expect(row.externalSellPrincipal, closeTo(750, 1e-6));
     });
 
     test('sell without a cash target (“回款不入账”) realizes', () async {
@@ -1412,8 +1411,9 @@ void main() {
         occurredAt: date.add(const Duration(days: 1)),
       )).ok, isTrue);
       final sell = (await dao.getTransactions()).singleWhere((t) => t.type == 'sell');
-      expect(sell.internalMove, isTrue);
-      expect(sell.costMovedAmount, 200);
+      expect(sell.internalMove, isFalse);
+      expect(sell.costMovedAmount, 300);
+      expect(sell.externalSellPrincipal, 200);
     });
 
     test('backdated buy settles balances like an ordinary record', () async {
@@ -1677,9 +1677,11 @@ void main() {
       expect((await dao.getHolding(fund))!.quantity, closeTo(5000, 1e-6));
       // 活期收到 5000 转出 2000 = 3000
       expect((await dao.getHolding(other))!.quantity, closeTo(3000, 1e-6));
-      // 总成本：内转/买卖不改变；分红成本法把 1,000 从基金成本移出（收益落袋）。
-      expect(await portfolioCost(), closeTo(startCost - 1000, 1e-3),
-          reason: '内部转账/买卖不改变总成本，分红收回本金再从总成本扣除');
+      // 方案 A 总成本：分红成本法扣除 1,000 后基金单位成本由 2.0 降至 1.9，
+      // 卖出 5,000 份 @2.0 实现 500 盈利（现金本金 +10,000，基金本金 -9,500），
+      // 因此总成本 = startCost - 1000 + 500，总收益（浮盈 + 已实现）完全守恒。
+      expect(await portfolioCost(), closeTo(startCost - 500, 1e-3),
+          reason: '分红成本法减 1,000，卖出实现 500 盈利转入现金本金');
       await expectNoNegativeCash();
     });
 
@@ -1990,9 +1992,10 @@ void main() {
           reason: '全序列后现金余额应精确结算');
       // 基金：卖出后 7000 → 拆分 14000 → 再买 2000 = 16000
       expect((await dao.getHolding(fund))!.quantity, closeTo(16000, 1e-6));
-      // 总成本：分红 1000 从基金成本移出（成本法），其余内部移动守恒
-      expect(await portfolioCost(), closeTo(startCost - 1000, 1e-3),
-          reason: '跨类型序列后总成本仅因分红成本法减少 1000');
+      // 方案 A 总成本：卖出 3,000 份 @1.5 实现 +1,500 盈利（转入现金 1:1 本金），
+      // 分红 1,000 从基金成本移出（成本法），净成本变化 +500。
+      expect(await portfolioCost(), closeTo(startCost + 500, 1e-3),
+          reason: '卖出实现 +1,500 转入现金本金，分红成本法减少 1,000');
       await expectNoNegativeCash();
     });
 
@@ -2024,8 +2027,9 @@ void main() {
           reason: '部分卖出保留单位成本（移动平均不变）');
       // 现金 = 10000 - 10000 + 5000 = 5000
       expect((await dao.getHolding(cash))!.quantity, closeTo(5000, 1e-6));
-      // 总成本守恒：未实现收益留在基金，总成本不变
-      expect(await portfolioCost(), closeTo(10000, 1e-3));
+      // 方案 A：卖出 2,000 份 @2.5 实现 +1,000 盈利留在基金（现金本金 1:1 记 +5,000），
+      // 总成本由 10,000 变为 11,000（剩余基金成本 6,000 + 现金成本 5,000）。
+      expect(await portfolioCost(), closeTo(11000, 1e-3));
     });
 
     test('负债完整生命周期：借款→消费→还款→清空', () async {

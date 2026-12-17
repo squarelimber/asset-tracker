@@ -301,7 +301,7 @@ class HistoryBackfillService {
         if (h.currency.toUpperCase() != 'CNY' && !isFxLinked(h))
           h.currency.toUpperCase(),
       for (final t in historyTransactions)
-        if (isExternalSale(t))
+        if (isRealizedSale(t))
           if (holdingsById[t.holdingId] case final h? when !isFxLinked(h)) ...[
             if (t.currency.toUpperCase() != 'CNY') t.currency.toUpperCase(),
             if (h.currency.toUpperCase() != 'CNY') h.currency.toUpperCase(),
@@ -472,6 +472,7 @@ class HistoryBackfillService {
         from: windowStart,
         to: current,
         today: current,
+        soldPrincipalById: soldPrincipalById,
       );
       smoothPrincipals[h.id] = smoothCalc.amountPrincipal(
         h,
@@ -976,6 +977,7 @@ class HistoryBackfillService {
         from: windowStart,
         to: current,
         today: current,
+        soldPrincipalById: soldPrincipalById,
       );
       smoothPrincipals[h.id] = smoothCalc.amountPrincipal(
         h,

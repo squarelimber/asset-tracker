@@ -190,13 +190,13 @@ AnalysisSnapshot _calculateInvestmentSnapshot(
 ) {
   final (input, rates) = request;
   var history = input.history;
-  if (input.transactions.any(isExternalSale)) {
+  if (input.transactions.any(isRealizedSale)) {
     final ordered = history.where((row) => row.currency == 'CNY').toList()
       ..sort((a, b) => a.date.compareTo(b.date));
     history = ExternalSaleGains(
       input.holdings,
       input.transactions,
-      input.transactions.any((t) => isExternalSale(t) && t.currency != 'CNY')
+      input.transactions.any((t) => isRealizedSale(t) && t.currency != 'CNY')
           ? rates
           : const <String, double>{},
     ).fillLegacy(ordered);

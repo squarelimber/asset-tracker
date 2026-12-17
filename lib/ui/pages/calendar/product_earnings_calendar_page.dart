@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../data/database.dart';
@@ -46,6 +47,7 @@ class _ProductEarningsCalendarPageState
   late int _month;
   late _RankPeriod _period;
   _RankFilter _filter = _RankFilter.all;
+  bool _includePureCash = false;
   _RankOrder _order = _RankOrder.amount;
   bool _descending = true; // true = 红榜（赚最多在前）, false = 黑榜（亏最多在前）
 
@@ -102,12 +104,15 @@ class _ProductEarningsCalendarPageState
           month: _month,
           period: _period,
           filter: _filter,
+          includePureCash: _includePureCash,
           order: _order,
           descending: _descending,
           onRefresh: () =>
               ref.invalidate(productEarningsReportProvider(queryYear)),
           onPeriodChanged: (p) => setState(() => _period = p),
           onFilterChanged: (f) => setState(() => _filter = f),
+          onToggleIncludePureCash: () =>
+              setState(() => _includePureCash = !_includePureCash),
           onOrderChanged: (o) => setState(() {
             if (_order == o) {
               _descending = !_descending;
@@ -150,11 +155,13 @@ class _LeaderboardBody extends StatelessWidget {
     required this.month,
     required this.period,
     required this.filter,
+    required this.includePureCash,
     required this.order,
     required this.descending,
     required this.onRefresh,
     required this.onPeriodChanged,
     required this.onFilterChanged,
+    required this.onToggleIncludePureCash,
     required this.onOrderChanged,
     required this.onToggleDirection,
     required this.onShiftYear,
@@ -168,11 +175,13 @@ class _LeaderboardBody extends StatelessWidget {
   final int month;
   final _RankPeriod period;
   final _RankFilter filter;
+  final bool includePureCash;
   final _RankOrder order;
   final bool descending;
   final VoidCallback onRefresh;
   final ValueChanged<_RankPeriod> onPeriodChanged;
   final ValueChanged<_RankFilter> onFilterChanged;
+  final VoidCallback onToggleIncludePureCash;
   final ValueChanged<_RankOrder> onOrderChanged;
   final VoidCallback onToggleDirection;
   final ValueChanged<int> onShiftYear;
@@ -182,6 +191,7 @@ class _LeaderboardBody extends StatelessWidget {
     const calc = ProductEarningsCalculator();
     final rows = <_RankedProduct>[];
     for (final p in report.products) {
+      if (!includePureCash && p.type == AssetType.cash) continue;
       if (filter == _RankFilter.held && p.closed) continue;
 
       switch (period) {
@@ -612,71 +622,90 @@ class _LeaderboardBody extends StatelessWidget {
 
             // Filter & sort bar
             const SizedBox(height: T.s2),
-            Row(
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                _TinyTogglePill(
-                  label: '全部',
-                  selected: filter == _RankFilter.all,
-                  onTap: () => onFilterChanged(_RankFilter.all),
-                ),
-                const SizedBox(width: 6),
-                _TinyTogglePill(
-                  label: '在持',
-                  selected: filter == _RankFilter.held,
-                  onTap: () => onFilterChanged(_RankFilter.held),
-                ),
-                const Spacer(),
-                _TinyTogglePill(
-                  label: '收益额',
-                  selected: order == _RankOrder.amount,
-                  onTap: () => onOrderChanged(_RankOrder.amount),
-                ),
-                const SizedBox(width: 6),
-                _TinyTogglePill(
-                  label: '收益率',
-                  selected: order == _RankOrder.rate,
-                  onTap: () => onOrderChanged(_RankOrder.rate),
-                ),
-                const SizedBox(width: 6),
-                InkWell(
-                  borderRadius: BorderRadius.circular(T.rInput),
-                  onTap: onToggleDirection,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 5,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _TinyTogglePill(
+                      label: '全部',
+                      selected: filter == _RankFilter.all,
+                      onTap: () => onFilterChanged(_RankFilter.all),
                     ),
-                    decoration: BoxDecoration(
-                      color: (descending ? palette.up : palette.down)
-                          .withValues(alpha: 0.12),
+                    const SizedBox(width: 6),
+                    _TinyTogglePill(
+                      label: '在持',
+                      selected: filter == _RankFilter.held,
+                      onTap: () => onFilterChanged(_RankFilter.held),
+                    ),
+                    const SizedBox(width: 6),
+                    _TinyTogglePill(
+                      label: '含纯现金',
+                      selected: includePureCash,
+                      onTap: onToggleIncludePureCash,
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _TinyTogglePill(
+                      label: '收益额',
+                      selected: order == _RankOrder.amount,
+                      onTap: () => onOrderChanged(_RankOrder.amount),
+                    ),
+                    const SizedBox(width: 6),
+                    _TinyTogglePill(
+                      label: '收益率',
+                      selected: order == _RankOrder.rate,
+                      onTap: () => onOrderChanged(_RankOrder.rate),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
                       borderRadius: BorderRadius.circular(T.rInput),
-                      border: Border.all(
-                        color: (descending ? palette.up : palette.down)
-                            .withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          descending ? '红榜' : '黑榜',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: descending ? palette.up : palette.down,
+                      onTap: onToggleDirection,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (descending ? palette.up : palette.down)
+                              .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(T.rInput),
+                          border: Border.all(
+                            color: (descending ? palette.up : palette.down)
+                                .withValues(alpha: 0.35),
                           ),
                         ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          descending
-                              ? Icons.arrow_downward_rounded
-                              : Icons.arrow_upward_rounded,
-                          size: 12,
-                          color: descending ? palette.up : palette.down,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              descending ? '红榜' : '黑榜',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: descending ? palette.up : palette.down,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              descending
+                                  ? Icons.arrow_downward_rounded
+                                  : Icons.arrow_upward_rounded,
+                              size: 12,
+                              color: descending ? palette.up : palette.down,
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ],
             ),

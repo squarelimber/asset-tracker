@@ -347,7 +347,7 @@ class HoldingReplay {
         t.amount,
         costBasis,
         t.id,
-        isExternalSale(t) ? t.externalSellPrincipal :
+        isRealizedSale(t) ? t.externalSellPrincipal :
             (keepsPrincipal ? t.costMovedAmount : null),
       ));
     }

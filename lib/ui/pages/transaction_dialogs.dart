@@ -99,6 +99,7 @@ Future<void> showHoldingTransactionDialog(
   final txnType = ValueNotifier<TransactionType>(available.first);
   final qtyCtrl = TextEditingController();
   final priceCtrl = TextEditingController();
+  final feeCtrl = TextEditingController();
   final amountCtrl = TextEditingController();
   final unbilledCtrl = TextEditingController();
   final cashId = ValueNotifier<int?>(null);
@@ -137,6 +138,13 @@ Future<void> showHoldingTransactionDialog(
     }
     if (qtyCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty) {
       return '请填写数量和单价';
+    }
+    final feeText = feeCtrl.text.trim();
+    if (feeText.isNotEmpty) {
+      final fee = double.tryParse(feeText);
+      if (fee == null || !fee.isFinite || fee < 0) {
+        return '手续费须为有效的非负数字';
+      }
     }
     if (t == TransactionType.buy) {
       final id = linkedCashId();
@@ -263,6 +271,17 @@ Future<void> showHoldingTransactionDialog(
                                 unbilledCtrl.clear();
                               }
                               txnType.value = s.first;
+                              if (isShare &&
+                                  (s.first == TransactionType.buy ||
+                                      s.first == TransactionType.sell)) {
+                                syncAmount(
+                                  qtyCtrl,
+                                  priceCtrl,
+                                  amountCtrl,
+                                  feeCtrl: feeCtrl,
+                                  isSell: s.first == TransactionType.sell,
+                                );
+                              }
                             }),
                           ),
                         ),
@@ -292,7 +311,13 @@ Future<void> showHoldingTransactionDialog(
                                     // Keep the exact quantity so selling all leaves no fractional balance.
                                     qtyCtrl.text = holding.quantity.toString();
                                     priceCtrl.text = unit.toString();
-                                    syncAmount(qtyCtrl, priceCtrl, amountCtrl);
+                                    syncAmount(
+                                      qtyCtrl,
+                                      priceCtrl,
+                                      amountCtrl,
+                                      feeCtrl: feeCtrl,
+                                      isSell: true,
+                                    );
                                   },
                                   icon: const Icon(Icons.select_all, size: 15),
                                   label: const Text(
@@ -325,6 +350,8 @@ Future<void> showHoldingTransactionDialog(
                                     qtyCtrl,
                                     priceCtrl,
                                     amountCtrl,
+                                    feeCtrl: feeCtrl,
+                                    isSell: currentType == TransactionType.sell,
                                   ),
                                 ),
                               ),
@@ -341,19 +368,109 @@ Future<void> showHoldingTransactionDialog(
                                     qtyCtrl,
                                     priceCtrl,
                                     amountCtrl,
+                                    feeCtrl: feeCtrl,
+                                    isSell: currentType == TransactionType.sell,
                                   ),
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 12),
-                          TerminalTextField(
-                            controller: amountCtrl,
-                            label: '金额（自动 = 数量 × 单价，可改）',
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 4,
+                                child: TerminalTextField(
+                                  controller: feeCtrl,
+                                  label: '手续费（选填）',
+                                  hint: '0',
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  onChanged: (_) => syncAmount(
+                                    qtyCtrl,
+                                    priceCtrl,
+                                    amountCtrl,
+                                    feeCtrl: feeCtrl,
+                                    isSell: currentType == TransactionType.sell,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                flex: 6,
+                                child: TerminalTextField(
+                                  controller: amountCtrl,
+                                  label: currentType == TransactionType.sell
+                                      ? '实收净额（联动可改）'
+                                      : '实际扣款（联动可改）',
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  onChanged: (_) => syncFeeFromAmount(
+                                    qtyCtrl,
+                                    priceCtrl,
+                                    amountCtrl,
+                                    feeCtrl,
+                                    isSell: currentType == TransactionType.sell,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
+                          if (currentType == TransactionType.buy)
+                            ListenableBuilder(
+                              listenable: Listenable.merge([
+                                qtyCtrl,
+                                priceCtrl,
+                                feeCtrl,
+                                amountCtrl,
+                              ]),
+                              builder: (context, _) {
+                                final q = double.tryParse(qtyCtrl.text.trim());
+                                final a = double.tryParse(
+                                  amountCtrl.text.trim(),
+                                );
+                                final f =
+                                    double.tryParse(feeCtrl.text.trim()) ?? 0;
+                                if (q == null ||
+                                    q <= 0 ||
+                                    a == null ||
+                                    a <= 0 ||
+                                    f <= 0.004) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.surface,
+                                      borderRadius: BorderRadius.circular(
+                                        T.rInput,
+                                      ),
+                                      border: Border.all(
+                                        color: palette.borderSoft,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      hidden
+                                          ? '含手续费 · 摊薄单价 ****'
+                                          : '含手续费 ${Formats.money(f, holding.currency)} · 摊薄单价 ${Formats.plainNum(a / q, decimals: 4)}',
+                                      style: palette.mono(
+                                        size: 11.5,
+                                        color: palette.text2,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
                           if (currentType == TransactionType.sell) ...[
                             const SizedBox(height: 8),
                             ListenableBuilder(
@@ -361,25 +478,38 @@ Future<void> showHoldingTransactionDialog(
                                 txnType,
                                 qtyCtrl,
                                 priceCtrl,
+                                feeCtrl,
+                                amountCtrl,
                               ]),
-                              builder: (context, _) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: palette.surface,
-                                  borderRadius: BorderRadius.circular(T.rInput),
-                                  border: Border.all(color: palette.borderSoft),
-                                ),
-                                child: Text(
-                                  '预计落袋收益：${hidden ? '****' : sellProfitText(qtyCtrl, priceCtrl, holding, costPrice: tradeCostPrice)}',
-                                  style: palette.mono(
-                                    size: 11.5,
-                                    color: palette.text2,
+                              builder: (context, _) {
+                                final f =
+                                    double.tryParse(feeCtrl.text.trim()) ?? 0;
+                                final feeSuffix = !hidden && f > 0.004
+                                    ? '（已扣手续费 ${Formats.money(f, holding.currency)}）'
+                                    : '';
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
                                   ),
-                                ),
-                              ),
+                                  decoration: BoxDecoration(
+                                    color: palette.surface,
+                                    borderRadius: BorderRadius.circular(
+                                      T.rInput,
+                                    ),
+                                    border: Border.all(
+                                      color: palette.borderSoft,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '预计落袋收益：${hidden ? '****' : sellProfitText(qtyCtrl, priceCtrl, holding, costPrice: tradeCostPrice, amountCtrl: amountCtrl)}$feeSuffix',
+                                    style: palette.mono(
+                                      size: 11.5,
+                                      color: palette.text2,
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                           ],
                         ] else ...[
@@ -845,6 +975,7 @@ Future<void> showHoldingTransactionDialog(
   await Future<void>.delayed(const Duration(milliseconds: 350));
   qtyCtrl.dispose();
   priceCtrl.dispose();
+  feeCtrl.dispose();
   amountCtrl.dispose();
   unbilledCtrl.dispose();
   noteCtrl.dispose();
@@ -924,11 +1055,18 @@ String sellProfitText(
   TextEditingController priceCtrl,
   HoldingRow holding, {
   double? costPrice,
+  TextEditingController? amountCtrl,
 }) {
   final qty = double.tryParse(qtyCtrl.text.trim());
   final price = double.tryParse(priceCtrl.text.trim());
   if (qty == null || price == null) return '--';
-  final profit = (price - (costPrice ?? holding.costPrice)) * qty;
+  final actualNet = amountCtrl == null
+      ? null
+      : double.tryParse(amountCtrl.text.trim());
+  final proceeds = (actualNet != null && actualNet.isFinite && actualNet >= 0)
+      ? actualNet
+      : price * qty;
+  final profit = proceeds - (costPrice ?? holding.costPrice) * qty;
   return '${profit >= 0 ? '+' : ''}${Formats.money(profit, holding.currency)}';
 }
 
@@ -1015,12 +1153,52 @@ String _buySourceHint(
 void syncAmount(
   TextEditingController qtyCtrl,
   TextEditingController priceCtrl,
-  TextEditingController amountCtrl,
-) {
+  TextEditingController amountCtrl, {
+  TextEditingController? feeCtrl,
+  bool isSell = false,
+}) {
   final qty = double.tryParse(qtyCtrl.text.trim());
   final price = double.tryParse(priceCtrl.text.trim());
   if (qty != null && price != null) {
-    amountCtrl.text = (qty * price).toStringAsFixed(2);
+    final gross = qty * price;
+    final parsedFee = feeCtrl == null
+        ? 0.0
+        : (double.tryParse(feeCtrl.text.trim()) ?? 0.0);
+    final fee = parsedFee.isFinite && parsedFee > 0 ? parsedFee : 0.0;
+    final net = isSell
+        ? (gross - fee).clamp(0.0, double.infinity)
+        : gross + fee;
+    amountCtrl.text = net.toStringAsFixed(2);
+  }
+}
+
+void syncFeeFromAmount(
+  TextEditingController qtyCtrl,
+  TextEditingController priceCtrl,
+  TextEditingController amountCtrl,
+  TextEditingController feeCtrl, {
+  required bool isSell,
+}) {
+  final qty = double.tryParse(qtyCtrl.text.trim());
+  final price = double.tryParse(priceCtrl.text.trim());
+  final actual = double.tryParse(amountCtrl.text.trim());
+  if (qty == null ||
+      price == null ||
+      actual == null ||
+      !qty.isFinite ||
+      !price.isFinite ||
+      !actual.isFinite ||
+      qty <= 0 ||
+      price <= 0 ||
+      actual < 0) {
+    return;
+  }
+  final gross = qty * price;
+  final inferred = isSell ? gross - actual : actual - gross;
+  if (inferred > 0.004) {
+    feeCtrl.text = inferred.toStringAsFixed(2);
+  } else {
+    feeCtrl.clear();
   }
 }
 

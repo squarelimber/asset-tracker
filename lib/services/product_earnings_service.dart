@@ -110,6 +110,7 @@ class ProductEarningsService {
     final smoothValues = <int, Map<String, double>>{};
     final smoothPrincipals = <int, Map<String, double>>{};
     final replays = <int, Map<String, (double, double)>>{};
+    final soldPrincipalById = <int, double>{};
     final sellMarks = <int, Map<String, double>>{};
     final futures = <Future<void>>[];
 
@@ -118,27 +119,18 @@ class ProductEarningsService {
       if (type == AssetType.liability) continue;
       if (skippedFx.contains(h.id)) continue;
       if (isSmoothedHolding(h)) {
-        final flows = await _dao.getTransactionsForHolding(h.id);
-        if (type.isAmountBased) {
-          smoothValues[h.id] = smoothCalc.amountHistory(
-            h,
-            flows,
-            from: from,
-            to: current,
-            today: current,
-          );
-          smoothPrincipals[h.id] = smoothCalc.amountPrincipal(
-            h,
-            flows,
-            from: from,
-            to: current,
-            today: current,
-          );
-        } else {
+        if (!type.isAmountBased) {
+          final flows = await _dao.getTransactionsForHolding(h.id);
           // Share-based smoothed holdings (manual-NAV / FX-linked bank
           // wealth) replay their flows too, so a partial redemption does not
           // collapse the pre-redemption days (2026-09-24 月月宝 report).
-          replays[h.id] = replay.replay(h, flows, from: from, to: current);
+          replays[h.id] = replay.replay(
+            h,
+            flows,
+            from: from,
+            to: current,
+            capturedSellPrincipal: soldPrincipalById,
+          );
         }
         continue;
       }
@@ -162,10 +154,39 @@ class ProductEarningsService {
         }
       }());
       final flows = await _dao.getTransactionsForHolding(h.id);
-      replays[h.id] = replay.replay(h, flows, from: from, to: current);
+      replays[h.id] = replay.replay(
+        h,
+        flows,
+        from: from,
+        to: current,
+        capturedSellPrincipal: soldPrincipalById,
+      );
       sellMarks[h.id] = _sellMarks(flows);
     }
     await Future.wait(futures);
+
+    for (final h in holdings) {
+      final type = AssetType.fromStorage(h.assetType);
+      if (type == AssetType.liability || skippedFx.contains(h.id)) continue;
+      if (!isSmoothedHolding(h) || !type.isAmountBased) continue;
+      final flows = await _dao.getTransactionsForHolding(h.id);
+      smoothValues[h.id] = smoothCalc.amountHistory(
+        h,
+        flows,
+        from: from,
+        to: current,
+        today: current,
+        soldPrincipalById: soldPrincipalById,
+      );
+      smoothPrincipals[h.id] = smoothCalc.amountPrincipal(
+        h,
+        flows,
+        from: from,
+        to: current,
+        today: current,
+        soldPrincipalById: soldPrincipalById,
+      );
+    }
 
     final calc = const ProductEarningsCalculator();
     final seriesList = <HoldingSeries>[];

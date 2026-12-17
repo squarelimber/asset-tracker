@@ -834,13 +834,13 @@ final snapshotsProvider = StreamProvider<List<SnapshotRow>>(
   (ref) {
     final stream = ref.watch(daoProvider).watchSnapshots(currency: 'CNY');
     final transactions = ref.watch(transactionsProvider).valueOrNull;
-    if (transactions == null || !transactions.any(isExternalSale)) {
+    if (transactions == null || !transactions.any(isRealizedSale)) {
       return stream;
     }
     final holdings = ref.watch(holdingsStructureProvider).valueOrNull?.items;
     if (holdings == null) return stream;
     final rates =
-        transactions.any((t) => isExternalSale(t) && t.currency != 'CNY')
+        transactions.any((t) => isRealizedSale(t) && t.currency != 'CNY')
         ? ref.watch(transactionCnyRatesProvider).valueOrNull ??
               const <String, double>{}
         : const <String, double>{};

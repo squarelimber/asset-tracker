@@ -95,8 +95,8 @@ void main() {
       );
       expect(cashImpact.before.quantity, 995);
       expect(cashImpact.after.quantity, 995);
-      expect(cashImpact.before.costPrice, 983);
-      expect(cashImpact.after.costPrice, 1000);
+      expect(cashImpact.before.costPrice, 995);
+      expect(cashImpact.after.costPrice, 995);
       final result = await service.saveCorrection(preview);
       expect(result.ok, isTrue, reason: result.message);
       final rows = await dao.getTransactions();
@@ -110,12 +110,13 @@ void main() {
         rows.map((r) => r.recordedAtMicros),
         originalRows.map((r) => r.recordedAtMicros),
       );
-      expect(rows.skip(1).map((r) => r.costMovedAmount), [20, 12, 8]);
+      expect(rows.skip(1).map((r) => r.costMovedAmount), [15, 12, 8]);
+      expect(rows.skip(1).map((r) => r.externalSellPrincipal), [20, 12, 8]);
       expect(rows[1].quantity, 10);
       expect(rows[1].price, 1.5);
       expect((await dao.getHolding(fixture.etf))!.quantity, 0);
       expect((await dao.getHolding(fixture.cash))!.quantity, 995);
-      expect((await dao.getHolding(fixture.cash))!.costPrice, 1000);
+      expect((await dao.getHolding(fixture.cash))!.costPrice, 995);
       expect(await dao.getSetting(historySyncDirtyKey), historyDirtySet);
       expect(await dao.getSetting(historyFullRebuildKey), '1');
     },
@@ -310,7 +311,8 @@ void main() {
         SnapshotsCompanion.insert(
           date: snapshotDay,
           totalValue: 2115,
-          totalCost: 2000,
+          totalCost: 2010,
+          realizedProfit: const Value(10),
           holdingValues: Value(
             encodeHoldingValues([
               DayHoldingValue(
@@ -320,13 +322,14 @@ void main() {
                 value: 1155,
                 cost: 1050,
                 liability: false,
+                realizedProfit: 10,
               ),
               DayHoldingValue(
                 holdingId: cash,
                 name: '现金',
                 type: AssetType.cash,
                 value: 960,
-                cost: 950,
+                cost: 960,
                 liability: false,
               ),
             ]),
@@ -363,7 +366,8 @@ void main() {
       expect(rows.first.price, 12);
       expect(rows.first.amount, 240);
       expect(rows.first.recordedAtMicros, buy.recordedAtMicros);
-      expect(rows.last.costMovedAmount, closeTo(5 * 1240 / 120, 1e-8));
+      expect(rows.last.costMovedAmount, closeTo(60, 1e-8));
+      expect(rows.last.externalSellPrincipal, closeTo(5 * 1240 / 120, 1e-8));
       expect((await dao.getHolding(etf))!.quantity, 115);
       expect((await dao.getHolding(cash))!.quantity, 820);
       expect(await dao.getSetting(historySyncDirtyKey), historyDirtySet);

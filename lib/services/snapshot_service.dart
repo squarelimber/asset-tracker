@@ -74,7 +74,7 @@ class SnapshotService {
                       : h.quantity * h.costPrice != 0)))
             h.currency.toUpperCase(),
       for (final t in transactions)
-        if (isExternalSale(t))
+        if (isRealizedSale(t))
           if (holdingsById[t.holdingId] case final h? when !isFxLinked(h)) ...[
             if (t.currency.toUpperCase() != 'CNY') t.currency.toUpperCase(),
             if (h.currency.toUpperCase() != 'CNY') h.currency.toUpperCase(),

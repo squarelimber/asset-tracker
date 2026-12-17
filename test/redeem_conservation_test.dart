@@ -78,7 +78,7 @@ void main() {
       await dao.getHoldings(),
       sellTransactions: await dao.getTransactions(),
     );
-    return s.profit;
+    return s.totalProfit;
   }
 
   group('赎回出资买入：总成本守恒（今日收益不被换仓扭曲）', () {
@@ -183,11 +183,11 @@ void main() {
         await dao.getHoldings(),
         sellTransactions: await dao.getTransactions(),
       );
-      // Only the real exit counts: (15 - 10) x 40 = 200. The sell-to-cash
-      // ((15-10) x 20 = 100) and the internal redemption ((20-10) x 30 = 300
-      // — already carried in the new position's cost basis) must NOT be
-      // added on top.
-      expect(s.realizedProfit, closeTo(200, 1e-6));
+      // External sell ((15 - 10) x 40 = 200) and Scheme-A cash-credited sell
+      // ((15 - 10) x 20 = 100) both realize directly on the sold stock (total 300),
+      // while the internal redemption ((20 - 10) x 30 = 300 — carried in the new
+      // position's cost basis) must NOT be counted on top.
+      expect(s.realizedProfit, closeTo(300, 1e-6));
     });
 
     test('TradeStats.realizedProfit / realizedProfitByHolding 同样跳过', () async {
@@ -238,14 +238,14 @@ void main() {
       );
       expect(r.ok, isTrue);
 
-      // 回款 1000 全额进余额，但本金只进卖出份额的本金 500×1=500——浮盈
-      // 留在现金账户（未实现），不入新本金。旧行为 +1000 → 总成本凭空
-      // +500 → 卖出当天出现 -500 的假亏损（「直接赎回到现金也资产算错」）。
+      // 方案 A：回款 1000 按 1:1 进入现金余额与现金本金（现金保持 0 盈亏），
+      // 卖出实现的 500 盈利直接记在原卖出基金的 externalSellPrincipal / realizedProfit 上，
+      // 组合总收益（浮盈 + 已实现）保持严格守恒。
       final cashAfter = await holding(cash);
       expect(cashAfter.quantity, closeTo(1000, 1e-6));
-      expect(cashAfter.costPrice, closeTo(500, 1e-6));
+      expect(cashAfter.costPrice, closeTo(1000, 1e-6));
       expect((await holding(fund)).quantity, closeTo(500, 1e-6));
-      expect(await totalCost(), closeTo(costBefore, 1e-6));
+      expect(await totalCost(), closeTo(costBefore + 500, 1e-6));
       expect(await totalProfit(), closeTo(profitBefore, 1e-6));
 
       // 删除该笔卖出：余额与本金全部还原。
@@ -298,13 +298,13 @@ void main() {
       final costBefore = await totalCost();
       final profitBefore = await totalProfit();
 
-      // 清仓回款 2000 → 现金 2000/1000（本金 = 卖出份额成本 2000×1）。
+      // 方案 A：清仓回款 2000 → 现金 2000/2000（0 浮盈），已实现盈利 1000 留在原基金；
+      // 随后再买入 100 份 @2 = 200 → 新建仓单价即真实成交价 2，现金 1800/1800，
+      // 组合总收益（浮盈 + 已实现）全程严格守恒。
       await service.record(
         accountId: acc, holdingId: fund, type: TransactionType.sell,
         quantity: 1000, price: 2, amount: 2000, cashTargetId: cash,
       );
-      // 现金（带浮盈 1000）再买入 100 份 @2 = 200 —— 目标成本 = 移动本金
-      // 1000 × 200/2000 = 100（0.143×… 的比例规则，成本跟钱走）。
       await service.record(
         accountId: acc, holdingId: fund, type: TransactionType.buy,
         quantity: 100, price: 2, amount: 200, cashSourceId: cash,
@@ -312,11 +312,11 @@ void main() {
 
       final fundAfter = await holding(fund);
       expect(fundAfter.quantity, closeTo(100, 1e-6));
-      expect(fundAfter.costPrice, closeTo(1, 1e-9)); // 100 / 100
+      expect(fundAfter.costPrice, closeTo(2, 1e-9)); // 200 / 100
       final cashAfter = await holding(cash);
       expect(cashAfter.quantity, closeTo(1800, 1e-6));
-      expect(cashAfter.costPrice, closeTo(900, 1e-6)); // 1000 - 100
-      expect(await totalCost(), closeTo(costBefore, 1e-6));
+      expect(cashAfter.costPrice, closeTo(1800, 1e-6)); // 2000 - 200
+      expect(await totalCost(), closeTo(costBefore + 1000, 1e-6));
       expect(await totalProfit(), closeTo(profitBefore, 1e-6));
     });
   });

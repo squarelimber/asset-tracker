@@ -304,7 +304,7 @@ extension TransactionCorrection on TransactionService {
       for (final (index, previous) in before.indexed)
         (before: previous, after: after[index]),
     ];
-    final historicalGain = await _historicalGainPreview(impacts, rows);
+    final historicalGain = await _historicalGainPreview(impacts, rows, updated);
     var historyFrom = original.occurredAt;
     for (final row in rows) {
       if (row != updated[row.id] && row.occurredAt.isBefore(historyFrom)) {
@@ -476,6 +476,7 @@ extension TransactionCorrection on TransactionService {
   Future<({String date, double before, double after})?> _historicalGainPreview(
     List<({HoldingRow before, HoldingRow after})> holdings,
     List<TransactionRow> rows,
+    Map<int, TransactionRow> updated,
   ) async {
     final snapshot = await _dao.getLatestSnapshot('CNY');
     if (snapshot == null ||
@@ -526,6 +527,17 @@ extension TransactionCorrection on TransactionService {
       newGain += newValue - newCost;
       checked++;
     }
+    for (final row in rows) {
+      if (isRealizedSale(row) && row.externalSellPrincipal != null) {
+        oldGain += row.amount - row.externalSellPrincipal!;
+      }
+      final next = updated[row.id];
+      if (next != null &&
+          isRealizedSale(next) &&
+          next.externalSellPrincipal != null) {
+        newGain += next.amount - next.externalSellPrincipal!;
+      }
+    }
     return checked == 0 || !oldGain.isFinite || !newGain.isFinite
         ? null
         : (date: snapshot.date, before: oldGain, after: newGain);
@@ -557,7 +569,7 @@ extension TransactionCorrection on TransactionService {
     if (holding != null &&
         !AssetType.fromStorage(holding.assetType).isAmountBased) {
       if (type == TransactionType.sell && uncertainBasis.remove(holding.id)) {
-        final principal = isExternalSale(row)
+        final principal = isRealizedSale(row)
             ? row.externalSellPrincipal
             : row.costMovedAmount;
         final quantity = row.quantity ?? 0;
@@ -662,6 +674,10 @@ extension TransactionCorrection on TransactionService {
       } else if (type == TransactionType.calibration) {
         moved = await _applyCalibrationReplay(row);
       } else {
+        final legacyCarrySell =
+            type == TransactionType.sell &&
+            original.cashTargetId != null &&
+            !isCashRealizedSale(original);
         moved = await _applyFlow(
           type: type,
           holdingId: row.holdingId,
@@ -670,6 +686,7 @@ extension TransactionCorrection on TransactionService {
           cashSourceId: row.cashSourceId,
           cashTargetId: row.cashTargetId,
           moveCost: row.costMoved,
+          carrySellCostToCash: legacyCarrySell,
         );
       }
       final tracked =
@@ -678,7 +695,12 @@ extension TransactionCorrection on TransactionService {
               row.cashSourceId == null
           ? row.amount
           : moved;
-      updated[row.id] = isExternalSale(row)
+      updated[row.id] = isCashRealizedSale(original)
+          ? row.copyWith(
+              costMovedAmount: Value(row.amount),
+              externalSellPrincipal: Value(moved),
+            )
+          : isExternalSale(row)
           ? row.copyWith(externalSellPrincipal: Value(moved))
           : _correctionMovedCost(original, row, tracked);
     }

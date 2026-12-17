@@ -100,9 +100,11 @@ class TransactionService {
           cashSourceId: cashSourceId,
           cashTargetId: cashTargetId,
         );
-        final externalPrincipal =
-            type == TransactionType.sell && cashTargetId == null ? movedCost : null;
-        if (externalPrincipal != null) movedCost = 0;
+        final isSell = type == TransactionType.sell;
+        final externalPrincipal = isSell ? movedCost : null;
+        if (isSell) {
+          movedCost = cashTargetId != null ? amount : 0;
+        }
 
         await _dao.createTransaction(TransactionsCompanion.insert(
           accountId: accountId,
@@ -118,14 +120,10 @@ class TransactionService {
           note: note == null || note.isEmpty ? const Value.absent() : Value(note),
           costMovedAmount: Value(movedCost),
           externalSellPrincipal: Value(externalPrincipal),
-          // A sell whose proceeds are parked in a tracked cash holding never
-          // leaves the portfolio (the balance grows by the proceeds, the
-          // invested amount by the sold principal): it is an internal
-          // movement, not a realization, and must not feed the
-          // realized-profit estimates (2026-09-24「直接赎回到现金」report).
-          internalMove: Value(
-            type == TransactionType.sell && cashTargetId != null,
-          ),
+          // Scheme A: sales credited to cash move cash balance & principal 1:1
+          // and realize profit directly on the sold holding via
+          // externalSellPrincipal, so internalMove stays false.
+          internalMove: const Value(false),
         ));
       });
       return TransactionResult.okWith(movedCost);
@@ -184,9 +182,11 @@ class TransactionService {
           cashSourceId: cashSourceId,
           cashTargetId: cashTargetId,
         );
-        final externalPrincipal =
-            type == TransactionType.sell && cashTargetId == null ? movedCost : null;
-        if (externalPrincipal != null) movedCost = 0;
+        final isSell = type == TransactionType.sell;
+        final externalPrincipal = isSell ? movedCost : null;
+        if (isSell) {
+          movedCost = cashTargetId != null ? amount : 0;
+        }
 
         await _dao.createTransaction(TransactionsCompanion.insert(
           accountId: accountId,
@@ -204,9 +204,7 @@ class TransactionService {
           note: note == null || note.isEmpty ? const Value.absent() : Value(note),
           costMovedAmount: Value(movedCost),
           externalSellPrincipal: Value(externalPrincipal),
-          internalMove: Value(
-            type == TransactionType.sell && cashTargetId != null,
-          ),
+          internalMove: const Value(false),
         ));
         if (todayKey(occurredAt.toLocal()) != todayKey()) {
           await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
@@ -654,6 +652,7 @@ class TransactionService {
     required int? cashSourceId,
     required int? cashTargetId,
     bool moveCost = true,
+    bool carrySellCostToCash = false,
   }) async {
     switch (type) {
       case TransactionType.buy:
@@ -669,6 +668,7 @@ class TransactionService {
           quantity: quantity,
           amount: amount,
           cashTargetId: cashTargetId,
+          carryCostToCash: carrySellCostToCash,
         );
       case TransactionType.transferIn || TransactionType.transferOut:
         return _applyTransfer(
@@ -1001,22 +1001,24 @@ class TransactionService {
     return 0;
   }
 
-  /// Sells out of [holdingId], optionally parking the proceeds in
-  /// [cashTargetId]. Returns the cost basis of the sold position.
+  /// Sells out of [holdingId], optionally crediting net proceeds into
+  /// [cashTargetId]. Returns the sold cost basis (`quantity x unit cost`).
   ///
-  /// A sell into a tracked cash holding is an **internal** movement: the
-  /// balance receives the full proceeds but the cash account's invested
-  /// amount grows only by the sold principal (`quantity x unit cost`), so
-  /// the unrealized gain of the sold lots stays unrealized — now carried by
-  /// the cash — and the portfolio's total cost is conserved. Booking the
-  /// full proceeds as "new capital" (the plain income rule) re-books the
-  /// gain as principal, inflates total cost and shows a phantom loss of the
-  /// gain's size on the sell day (2026-09-24「直接赎回到现金也资产算错」).
+  /// Under Scheme A ([carryCostToCash] = false, default for all new sells):
+  /// net proceeds credit the cash holding 1:1 (both balance and invested
+  /// principal grow by [amount]), so cash accounts stay P/L-neutral while the
+  /// realized gain/loss (`amount - soldPrincipal`) remains attributed to the
+  /// sold holding via `externalSellPrincipal`.
+  ///
+  /// Legacy carried-cost sells (`internalMove == true`) still replay with
+  /// [carryCostToCash] = true during transaction correction so historical rows
+  /// remain reversible and reconcilable.
   Future<double> _applySell({
     required int? holdingId,
     required double? quantity,
     required double amount,
     int? cashTargetId,
+    bool carryCostToCash = false,
   }) async {
     if (holdingId == null || quantity == null || quantity <= 0 || amount <= 0) {
       throw ArgumentError('卖出需指定持仓、数量和金额');
@@ -1034,12 +1036,15 @@ class TransactionService {
     if (cashTargetId != null) {
       final target = await _getHolding(cashTargetId);
       _assertSameCurrency(target, holding);
-      return _applyCashMove(
-        cashTargetId,
-        amount,
-        invested: true,
-        costCredit: soldPrincipal,
-      );
+      if (carryCostToCash) {
+        return _applyCashMove(
+          cashTargetId,
+          amount,
+          invested: true,
+          costCredit: soldPrincipal,
+        );
+      }
+      await _applyCashMove(cashTargetId, amount, invested: true);
     }
     return soldPrincipal;
   }

@@ -12,14 +12,19 @@ import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/cash_flow_adjustments.dart';
 import 'package:asset_tracker/domain/credit_card_cycle.dart';
+import 'package:asset_tracker/domain/earnings_breakdown.dart';
 import 'package:asset_tracker/domain/holding_valuation.dart';
 import 'package:asset_tracker/domain/instrument_registry.dart';
 import 'package:asset_tracker/domain/nice_ticks.dart';
 import 'package:asset_tracker/domain/performance_metrics.dart';
+import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/domain/portfolio_intraday.dart';
+import 'package:asset_tracker/domain/product_monthly_earnings.dart';
 import 'package:asset_tracker/domain/range_stats.dart';
+import 'package:asset_tracker/domain/risk_snapshot_validation.dart';
 import 'package:asset_tracker/domain/smooth_history.dart';
 import 'package:asset_tracker/domain/tracking_series.dart';
+import 'package:asset_tracker/domain/trade_stats.dart';
 import 'package:asset_tracker/domain/transaction_service.dart';
 import 'package:asset_tracker/services/backup_service.dart';
 import 'package:asset_tracker/services/csv_export.dart';
@@ -38,8 +43,10 @@ import 'package:asset_tracker/sync/sync_service.dart';
 import 'package:asset_tracker/ui/components/day_earnings_panel.dart';
 import 'package:asset_tracker/ui/pages/assets/balance_calibration_sheet.dart';
 import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
+import 'package:asset_tracker/ui/pages/calendar/product_earnings_calendar_page.dart';
 import 'package:asset_tracker/ui/pages/markets/kline_page.dart';
 import 'package:asset_tracker/ui/pages/stats/category_earnings_page.dart';
+import 'package:asset_tracker/ui/pages/transaction_dialogs.dart';
 import 'package:asset_tracker/ui/tokens.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -1947,6 +1954,314 @@ void main() {
       );
       final infQuotes = await SinaSource(client: infClient).fetch(['sh600519']);
       expect(infQuotes.single.isSuccess, isFalse);
+    },
+  );
+
+  test(
+    'Scheme A cash-credited sell with fees keeps cash P/L-neutral and attributes realized gain to stock',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final service = TransactionService(dao);
+      final acc = await dao.createAccount(
+        AccountsCompanion.insert(name: '券商', type: 'broker'),
+      );
+      final cashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '现金账户',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(2000),
+          costPrice: const Value(2000),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      final stockId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '测试股票',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh600000'),
+          quantity: const Value(0),
+          costPrice: const Value(0),
+          latestPrice: const Value(12),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+
+      // Buy 100 @ 10 + fee 5 = 1005 -> diluted unit cost = 10.05, cash 1:1.
+      final buyRes = await service.record(
+        accountId: acc,
+        holdingId: stockId,
+        type: TransactionType.buy,
+        quantity: 100,
+        price: 10,
+        amount: 1005,
+        cashSourceId: cashId,
+        occurredAt: DateTime(2026, 1, 2, 10),
+      );
+      expect(buyRes.ok, isTrue, reason: buyRes.message);
+      var cash = (await dao.getHolding(cashId))!;
+      var stock = (await dao.getHolding(stockId))!;
+      expect(cash.quantity, closeTo(995, 1e-6));
+      expect(cash.costPrice, closeTo(995, 1e-6));
+      expect(stock.costPrice, closeTo(10.05, 1e-6));
+
+      // Sell 50 @ 12 - fee 10 = net 590 -> sold principal = 502.5, realized = +87.5.
+      final sellRes = await service.record(
+        accountId: acc,
+        holdingId: stockId,
+        type: TransactionType.sell,
+        quantity: 50,
+        price: 12,
+        amount: 590,
+        cashTargetId: cashId,
+        occurredAt: DateTime(2026, 1, 3, 14),
+      );
+      expect(sellRes.ok, isTrue, reason: sellRes.message);
+      cash = (await dao.getHolding(cashId))!;
+      stock = (await dao.getHolding(stockId))!;
+      expect(cash.quantity, closeTo(1585, 1e-6));
+      expect(cash.costPrice, closeTo(1585, 1e-6));
+      expect(stock.quantity, closeTo(50, 1e-6));
+
+      final holdings = await dao.getHoldings();
+      final txns = await dao.getTransactions();
+      final summary = const PortfolioCalculator().compute(
+        holdings,
+        sellTransactions: txns,
+      );
+      // Unrealized on remaining 50 shares: 50 * (12 - 10.05) = +97.5
+      // Realized on sold 50 shares (after 10 fee): 590 - 502.5 = +87.5
+      // Total profit = +185.0 (gross 200 - 5 buy fee - 10 sell fee).
+      expect(summary.realizedProfit, closeTo(87.5, 1e-6));
+      expect(summary.unrealizedProfit, closeTo(97.5, 1e-6));
+      expect(summary.totalProfit, closeTo(185.0, 1e-6));
+
+      final stats = const TradeStatsCalculator().compute(txns, holdings);
+      expect(stats.realizedProfit, closeTo(87.5, 1e-6));
+
+      // Backfill & risk validation must reconcile cleanly with 0 cash P/L.
+      final backfill = HistoryBackfillService(
+        dao,
+        sources: {MarketSource.sina: _FlatHistory(12)},
+      );
+      final bfRes = await backfill.backfill(
+        forceRebuild: true,
+        now: DateTime.now().add(const Duration(seconds: 5)),
+      );
+      expect(bfRes.ok, isTrue, reason: bfRes.message);
+      final snaps = await dao.getSnapshots();
+      final sellSnapIdx = snaps.indexWhere((s) => s.date == '2026-01-03');
+      expect(sellSnapIdx, greaterThan(0));
+      final sellDayTxns = txns
+          .where((t) => todayKey(t.occurredAt.toLocal()) == '2026-01-03')
+          .toList();
+      expect(
+        riskSnapshotValidationIssue(
+          snaps[sellSnapIdx - 1],
+          snaps[sellSnapIdx],
+          sellDayTxns,
+        ),
+        isNull,
+      );
+      final bd = earningsBreakdownOf(snaps, '2026-01-03', transactions: txns);
+      expect(bd.verified, isTrue, reason: bd.issue);
+      final cashRow = bd.rows.where((r) => r.holdingId == cashId).firstOrNull;
+      expect(cashRow?.profit ?? 0.0, closeTo(0.0, 1e-6));
+      final stockRow = bd.rows.singleWhere((r) => r.holdingId == stockId);
+      // On Jan 3 stock was priced at 12 on Jan 2 close too, sold 50 @ 12 - 10 fee -> -10 fee impact.
+      expect(stockRow.profit, closeTo(-10.0, 1e-6));
+    },
+  );
+
+  test(
+    'SmoothHistoryCalculator.amountHistory stays symmetric with amountPrincipal for legacy sells without costMovedAmount',
+    () {
+      const calc = SmoothHistoryCalculator();
+      final cash = HoldingRow(
+        id: 23,
+        accountId: 1,
+        name: '现金账户',
+        assetType: AssetType.cash.storageName,
+        marketSource: 'manual',
+        quantity: 18473.0,
+        costPrice: 12849.2,
+        costRecorded: true,
+        latestPrice: 1.0,
+        currency: 'CNY',
+        purchaseDate: DateTime(2026, 1, 1),
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        archived: false,
+      );
+      final legacySell = TransactionRow(
+        id: 14,
+        accountId: 1,
+        holdingId: 18,
+        cashTargetId: 23,
+        type: TransactionType.sell.storageName,
+        quantity: 18200,
+        price: 1.015,
+        amount: 18473.0,
+        currency: 'CNY',
+        occurredAt: DateTime(2026, 9, 2, 14),
+        costMoved: true,
+        costMovedAmount: null,
+        internalMove: false,
+        updatedAt: DateTime(2026, 9, 2, 14),
+      );
+      final soldPrincipalById = {14: 12849.2};
+      final values = calc.amountHistory(
+        cash,
+        [legacySell],
+        from: DateTime(2026, 1, 1),
+        to: DateTime(2026, 9, 5),
+        today: DateTime(2026, 9, 5),
+        soldPrincipalById: soldPrincipalById,
+      );
+      final principals = calc.amountPrincipal(
+        cash,
+        [legacySell],
+        from: DateTime(2026, 1, 1),
+        to: DateTime(2026, 9, 5),
+        today: DateTime(2026, 9, 5),
+        soldPrincipalById: soldPrincipalById,
+      );
+      // Before 2026-09-02, both balance and principal must be 0 (not -5623.80 cliff).
+      expect(values['2026-01-01'], closeTo(0.0, 1e-6));
+      expect(principals['2026-01-01'], closeTo(0.0, 1e-6));
+      expect(values['2026-09-01'], closeTo(0.0, 1e-6));
+      expect(principals['2026-09-01'], closeTo(0.0, 1e-6));
+      // On 2026-09-02, balance jumps by full proceeds 18473 while principal jumps by 12849.2.
+      expect(values['2026-09-02'], closeTo(18473.0, 1e-6));
+      expect(principals['2026-09-02'], closeTo(12849.2, 1e-6));
+    },
+  );
+
+  test(
+    'syncAmount, syncFeeFromAmount, and sellProfitText link qty, price, fee, and net amount bidirectionally',
+    () {
+      final qtyCtrl = TextEditingController(text: '1000');
+      final priceCtrl = TextEditingController(text: '10');
+      final feeCtrl = TextEditingController(text: '5');
+      final amountCtrl = TextEditingController();
+      addTearDown(() {
+        qtyCtrl.dispose();
+        priceCtrl.dispose();
+        feeCtrl.dispose();
+        amountCtrl.dispose();
+      });
+
+      // Buy: amount = gross + fee
+      syncAmount(qtyCtrl, priceCtrl, amountCtrl, feeCtrl: feeCtrl, isSell: false);
+      expect(amountCtrl.text, '10005.00');
+
+      // Buy: editing actual amount derives fee
+      amountCtrl.text = '10012.50';
+      syncFeeFromAmount(qtyCtrl, priceCtrl, amountCtrl, feeCtrl, isSell: false);
+      expect(feeCtrl.text, '12.50');
+
+      // Sell: amount = gross - fee
+      feeCtrl.text = '150';
+      syncAmount(qtyCtrl, priceCtrl, amountCtrl, feeCtrl: feeCtrl, isSell: true);
+      expect(amountCtrl.text, '9850.00');
+
+      // Sell: editing net proceeds derives fee and updates expected profit
+      amountCtrl.text = '9504.67';
+      syncFeeFromAmount(qtyCtrl, priceCtrl, amountCtrl, feeCtrl, isSell: true);
+      expect(feeCtrl.text, '495.33');
+
+      final holding = HoldingRow(
+        id: 1,
+        accountId: 1,
+        name: '测试基金',
+        assetType: AssetType.mutualFund.storageName,
+        marketSource: 'eastmoney',
+        quantity: 1000,
+        costPrice: 8.0,
+        costRecorded: true,
+        latestPrice: 10.0,
+        currency: 'CNY',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        archived: false,
+      );
+      // Net proceeds 9504.67 - cost 8000 = +1504.67
+      expect(
+        sellProfitText(qtyCtrl, priceCtrl, holding, amountCtrl: amountCtrl),
+        contains('+¥1,504.67'),
+      );
+    },
+  );
+
+  testWidgets(
+    'ProductEarningsCalendarPage hides pure cash by default while keeping bankDeposit and liquidWealth',
+    (tester) async {
+      final report = ProductEarningsReport([
+        const ProductEarnings(
+          name: '证券现金',
+          type: AssetType.cash,
+          closed: false,
+          holdingIds: [1],
+          daily: [
+            (date: '2026-01-01', value: 10000, cost: 10000),
+            (date: '2026-01-02', value: 9980, cost: 10000),
+          ],
+        ),
+        const ProductEarnings(
+          name: '余额宝',
+          type: AssetType.bankDeposit,
+          closed: false,
+          holdingIds: [2],
+          daily: [
+            (date: '2026-01-01', value: 10000, cost: 10000),
+            (date: '2026-01-02', value: 10050, cost: 10000),
+          ],
+        ),
+        const ProductEarnings(
+          name: '天天宝',
+          type: AssetType.liquidWealth,
+          closed: false,
+          holdingIds: [3],
+          daily: [
+            (date: '2026-01-01', value: 10000, cost: 10000),
+            (date: '2026-01-02', value: 10030, cost: 10000),
+          ],
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            productEarningsReportProvider(2026).overrideWith(
+              (ref) async => report,
+            ),
+            holdingsProvider.overrideWith((ref) => const Stream.empty()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: ProductEarningsCalendarPage(
+              initialMonth: DateTime(2026, 1, 15),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default: pure cash hidden, yield-bearing cash products kept!
+      expect(find.text('余额宝'), findsWidgets);
+      expect(find.text('天天宝'), findsWidgets);
+      expect(find.text('证券现金'), findsNothing);
+
+      // Tapping 含纯现金 reveals pure cash too.
+      await tester.tap(find.text('含纯现金'));
+      await tester.pumpAndSettle();
+      expect(find.text('证券现金'), findsWidgets);
     },
   );
 }

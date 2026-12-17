@@ -222,9 +222,11 @@ CashFlowAdjustmentResult cashFlowAdjustmentsBetween(
             : row.amount;
         hasOpeningBuy = true;
       } else {
-        principal = row.cashTargetId != null || row.internalMove
-            ? row.costMovedAmount ?? replayedPrincipal[row.id]
-            : row.externalSellPrincipal ?? replayedPrincipal[row.id];
+        principal = isRealizedSale(row)
+            ? (row.externalSellPrincipal ?? replayedPrincipal[row.id])
+            : (row.cashTargetId != null || row.internalMove
+                  ? row.costMovedAmount ?? replayedPrincipal[row.id]
+                  : row.externalSellPrincipal ?? replayedPrincipal[row.id]);
       }
       if (principal == null || !principal.isFinite || principal < 0) {
         return result(issue: '分红期间的买卖缺少已记录本金，无法核对实际成本下降。');

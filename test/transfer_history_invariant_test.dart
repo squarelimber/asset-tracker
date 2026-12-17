@@ -202,14 +202,16 @@ void main() {
   });
 
   group('卖出回款到现金 / 从现金买入（0.9.23 修复）', () {
-    test('卖出回款：现金本金只加被卖份额成本，三不变量保持', () async {
+    test('卖出回款：方案 A 现金按实收 1:1 记账，总收益（浮盈+已实现）守恒', () async {
       final acc = await addAccount('A');
       final fund = await addShareBased(acc,
           name: '基金', type: AssetType.mutualFund,
           quantity: 1000, costPrice: 1, latestPrice: 2);
       final cash = await addAmountBased(acc, name: '现金账户', balance: 0, invested: 0);
+      final v0 = await liveValue();
+      final p0 = await liveProfit();
 
-      final ids = await recordAndAssertInternal(
+      final r = await service.record(
         accountId: acc,
         holdingId: fund,
         type: TransactionType.sell,
@@ -218,11 +220,22 @@ void main() {
         amount: 1000,
         cashTargetId: cash,
       );
+      expect(r.ok, isTrue);
+      final summary = const PortfolioCalculator().compute(
+        await dao.getHoldings(),
+        sellTransactions: await dao.getTransactions(),
+      );
       expect((await holding(cash)).quantity, closeTo(1000, 1e-6));
-      expect((await holding(cash)).costPrice, closeTo(500, 1e-6));
-      expect((await service.remove(ids.single)).ok, isTrue);
+      expect((await holding(cash)).costPrice, closeTo(1000, 1e-6));
+      expect(summary.totalAssets, closeTo(v0, 1e-6));
+      expect(summary.realizedProfit, closeTo(500, 1e-6));
+      expect(summary.totalProfit, closeTo(p0, 1e-6));
+
+      final row = (await dao.getTransactions()).single;
+      expect((await service.remove(row.id)).ok, isTrue);
       expect((await holding(fund)).quantity, closeTo(1000, 1e-6));
       expect((await holding(cash)).quantity, closeTo(0, 1e-6));
+      expect((await holding(cash)).costPrice, closeTo(0, 1e-6));
     });
 
     test('从带浮盈的现金买入：目标成本=移动本金，三不变量保持', () async {

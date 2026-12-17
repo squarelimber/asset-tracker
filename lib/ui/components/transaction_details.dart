@@ -96,6 +96,18 @@ class _TransactionDetails extends ConsumerWidget {
     final note = transaction.note?.trim();
     final srcField = transfer?.sourceFieldLabel ?? '来源';
     final tgtField = transfer?.targetFieldLabel ?? '去向';
+    final inferredFee =
+        !isAmountBased &&
+            (type == TransactionType.buy || type == TransactionType.sell) &&
+            transaction.quantity != null &&
+            transaction.price != null &&
+            transaction.quantity! > 0 &&
+            transaction.price! > 0
+        ? (type == TransactionType.buy
+              ? transaction.amount - transaction.quantity! * transaction.price!
+              : transaction.quantity! * transaction.price! - transaction.amount)
+        : 0.0;
+    final hasFee = inferredFee.isFinite && inferredFee > 0.005;
     final rows = <(String, String)>[
       ('交易类型', transfer?.label ?? type.label),
       (
@@ -118,6 +130,11 @@ class _TransactionDetails extends ConsumerWidget {
           ('成交价', hide ? '****' : Formats.plainNum(price, decimals: 6)),
         if (transaction.quantity case final quantity?)
           ('数量', hide ? '****' : Formats.plainNum(quantity, decimals: 6)),
+        if (hasFee)
+          (
+            '手续费',
+            hide ? '****' : Formats.money(inferredFee, transaction.currency),
+          ),
       ],
       if (type == TransactionType.split)
         (
@@ -137,7 +154,9 @@ class _TransactionDetails extends ConsumerWidget {
           ('校准后余额', hide ? '****' : Formats.money(balance, transaction.currency)),
       ] else
         (
-          '金额',
+          hasFee
+              ? (type == TransactionType.sell ? '实收净额' : '实际扣款')
+              : '金额',
           hide
               ? '****'
               : Formats.money(transaction.amount, transaction.currency),
