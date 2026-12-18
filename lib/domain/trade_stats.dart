@@ -1,4 +1,5 @@
 import '../core/enums.dart';
+import '../core/symbols.dart';
 import '../data/database.dart';
 
 /// Aggregate trade statistics over all transactions.
@@ -72,8 +73,12 @@ class TradeStatsCalculator {
     final costByHolding = <int, double>{
       for (final h in holdings) h.id: h.costPrice,
     };
+    final holdingById = {for (final h in holdings) h.id: h};
     final typeByHolding = <int, AssetType>{
       for (final h in holdings) h.id: AssetType.fromStorage(h.assetType),
+    };
+    final fxLinkedByHolding = <int, bool>{
+      for (final h in holdings) h.id: isFxLinked(h),
     };
     var realized = 0.0;
 
@@ -130,16 +135,32 @@ class TradeStatsCalculator {
           // redemptions (proceeds fund another holding) never realize:
           // their cost basis travels with the units into the new position.
           if (t.internalMove) break;
+          if (t.cashTargetId != null &&
+              t.externalSellPrincipal == null &&
+              t.costMoved &&
+              t.costMovedAmount != null &&
+              (t.amount - t.costMovedAmount!).abs() > 1e-6) {
+            break;
+          }
           final holdingType =
               t.holdingId == null ? null : typeByHolding[t.holdingId];
           if (holdingType != null && !holdingType.isAmountBased) {
+            final holding = holdingById[t.holdingId]!;
             final unitCost = costByHolding[t.holdingId] ?? 0;
             final qty = t.quantity ?? 0;
             final price = t.price ?? 0;
             final principal = t.externalSellPrincipal;
-            realized += (principal == null
-                ? (price - unitCost) * qty
-                : t.amount - principal) * rateOf(t.currency);
+            final proceedsRate = (fxLinkedByHolding[holding.id] ?? false)
+                ? 1.0
+                : rateOf(t.currency);
+            if (principal == null) {
+              final legacyProceeds = t.amount > 0 ? t.amount : price * qty;
+              realized += (legacyProceeds - unitCost * qty) * proceedsRate;
+            } else {
+              final costRate =
+                  costRateOfOrNull(holding, cnyRates) ?? proceedsRate;
+              realized += t.amount * proceedsRate - principal * costRate;
+            }
           }
         case TransactionType.income:
           income += amount;
@@ -203,13 +224,21 @@ class TradeStatsCalculator {
       // Internal redemption rows (proceeds fund another holding) carry the
       // cost into the new position instead of realizing it.
       if (t.internalMove) continue;
+      if (t.cashTargetId != null &&
+          t.externalSellPrincipal == null &&
+          t.costMoved &&
+          t.costMovedAmount != null &&
+          (t.amount - t.costMovedAmount!).abs() > 1e-6) {
+        continue;
+      }
       if (amountBasedHoldingIds.contains(holdingId)) continue;
       final unitCost = costByHolding[holdingId] ?? 0;
       final qty = t.quantity ?? 0;
       final price = t.price ?? 0;
       final principal = t.externalSellPrincipal;
+      final legacyProceeds = t.amount > 0 ? t.amount : price * qty;
       final profit = principal == null
-          ? (price - unitCost) * qty
+          ? legacyProceeds - unitCost * qty
           : t.amount - principal;
       result[holdingId] = (result[holdingId] ?? 0) + profit * rateOf(t.currency);
     }

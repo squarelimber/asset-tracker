@@ -277,8 +277,12 @@ Set<int> _observedHoldings(
   for (final id in {...before.keys, ...after.keys})
     if ((before[id]?.value ?? 0) != 0 ||
         (before[id]?.cost ?? 0) != 0 ||
+        (before[id]?.realizedProfit ?? 0) != 0 ||
+        (before[id]?.profitAdjustment ?? 0) != 0 ||
         (after[id]?.value ?? 0) != 0 ||
-        (after[id]?.cost ?? 0) != 0)
+        (after[id]?.cost ?? 0) != 0 ||
+        (after[id]?.realizedProfit ?? 0) != 0 ||
+        (after[id]?.profitAdjustment ?? 0) != 0)
       id,
 };
 

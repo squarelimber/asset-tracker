@@ -75,6 +75,7 @@ class MergeOutcome {
     required this.conflicts,
     required this.changed,
     required this.dataChanged,
+    this.transactionsChanged = false,
     this.dedupeHoldingKeys = const {},
   });
 
@@ -95,6 +96,12 @@ class MergeOutcome {
   /// `createdAt` differences make it "change" on every merge even when the
   /// values are identical. Used to trigger a local history rebuild.
   final bool dataChanged;
+
+  /// Whether any transaction row changed locally as a result of remote changes
+  /// (e.g. a peer migrated/corrected historical flows). Triggers a full history
+  /// rebuild and prevents stale pre-migration local snapshots from overwriting
+  /// the remote's newer post-migration snapshots.
+  final bool transactionsChanged;
 
   /// Holding ids dropped by entity-level dedup (see [_dedupeHoldings]).
   /// Their transactions were re-pointed to the surviving holding in
@@ -177,13 +184,22 @@ class SyncMerger {
     var conflicts = 0;
     var changed = 0;
     var dataChanged = false;
+    var transactionsChanged = false;
+    var localTransactionsNewer = false;
 
     for (final table in SyncTables.all) {
+      final localRows = _rowsOf(local, table);
+      final remoteRows = _rowsOf(remote, table);
+      final preferRemoteSnapshots =
+          table == SyncTables.snapshots &&
+          transactionsChanged &&
+          !localTransactionsNewer;
       final merged = mergeTable(
         table: table,
-        localRows: _rowsOf(local, table),
-        remoteRows: _rowsOf(remote, table),
+        localRows: localRows,
+        remoteRows: remoteRows,
         tombstones: tombstoneMap.values.toList(),
+        preferRemote: preferRemoteSnapshots,
       );
       tables[table] = merged.rows;
       deletedKeys[table] = merged.deleteKeys;
@@ -191,6 +207,21 @@ class SyncMerger {
       changed += merged.changed;
       if (table != SyncTables.snapshots && merged.changed > 0) {
         dataChanged = true;
+      }
+      if (table == SyncTables.transactions && merged.changed > 0) {
+        transactionsChanged = true;
+        // Check if local also contributed newer/unique transactions not on remote.
+        final remoteByKey = {
+          for (final r in remoteRows) syncRowKey(table, r): r,
+        };
+        for (final row in merged.rows) {
+          final k = syncRowKey(table, row);
+          final remoteRow = remoteByKey[k];
+          if (remoteRow == null || !_same(row, remoteRow)) {
+            localTransactionsNewer = true;
+            break;
+          }
+        }
       }
     }
 
@@ -235,6 +266,7 @@ class SyncMerger {
       conflicts: conflicts,
       changed: changed,
       dataChanged: dataChanged,
+      transactionsChanged: transactionsChanged,
       dedupeHoldingKeys: deduped.removedKeys.toSet(),
     );
   }
@@ -244,6 +276,7 @@ class SyncMerger {
     required List<Map<String, dynamic>> localRows,
     required List<Map<String, dynamic>> remoteRows,
     required List<TombstoneEntry> tombstones,
+    bool preferRemote = false,
   }) {
     final byKey = <String, Map<String, dynamic>>{
       for (final r in localRows) syncRowKey(table, r): r,
@@ -306,7 +339,7 @@ class SyncMerger {
         continue;
       }
       conflicts++;
-      final winner = _newerOf(local, remote)!;
+      final winner = preferRemote ? remote : _newerOf(local, remote)!;
       merged[key] = winner;
       if (!_same(local, winner)) changed++;
     }

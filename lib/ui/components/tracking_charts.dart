@@ -598,14 +598,20 @@ class _MonthlyProfitBarChartState extends State<MonthlyProfitBarChart> {
     final palette = context.palette;
     final hasData = widget.bars.any((b) => b.days > 0);
     final yearProfit = widget.bars.fold(0.0, (s, b) => s + b.profit);
-    final minYear = widget.availableYears.isEmpty
-        ? widget.year
-        : widget.availableYears.first;
-    final maxYear = widget.availableYears.isEmpty
-        ? widget.year
-        : widget.availableYears.last;
-    final canPrev = widget.year > minYear;
-    final canNext = widget.year < maxYear;
+    final years = widget.availableYears;
+    final yearIndex = years.indexOf(widget.year);
+    final prevYear = yearIndex > 0
+        ? years[yearIndex - 1]
+        : (years.isNotEmpty && widget.year > years.first
+              ? years.lastWhere((y) => y < widget.year, orElse: () => years.first)
+              : null);
+    final nextYear = (yearIndex >= 0 && yearIndex < years.length - 1)
+        ? years[yearIndex + 1]
+        : (years.isNotEmpty && widget.year < years.last
+              ? years.firstWhere((y) => y > widget.year, orElse: () => years.last)
+              : null);
+    final canPrev = prevYear != null;
+    final canNext = nextYear != null;
     final active = _effectiveSelected();
 
     var maxAbs = 0.0;
@@ -627,9 +633,7 @@ class _MonthlyProfitBarChartState extends State<MonthlyProfitBarChart> {
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              onPressed: canPrev
-                  ? () => widget.onYearChanged(widget.year - 1)
-                  : null,
+              onPressed: canPrev ? () => widget.onYearChanged(prevYear) : null,
               icon: const Icon(Icons.chevron_left, size: 18),
             ),
             Text(
@@ -645,9 +649,7 @@ class _MonthlyProfitBarChartState extends State<MonthlyProfitBarChart> {
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              onPressed: canNext
-                  ? () => widget.onYearChanged(widget.year + 1)
-                  : null,
+              onPressed: canNext ? () => widget.onYearChanged(nextYear) : null,
               icon: const Icon(Icons.chevron_right, size: 18),
             ),
             const Spacer(),

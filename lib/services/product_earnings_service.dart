@@ -165,15 +165,29 @@ class ProductEarningsService {
     }
     await Future.wait(futures);
 
+    final fromDay = DateTime(from.year, from.month, from.day);
+    final fromKey = todayKey(fromDay);
+    final currentDay = DateTime(current.year, current.month, current.day);
     for (final h in holdings) {
       final type = AssetType.fromStorage(h.assetType);
       if (type == AssetType.liability || skippedFx.contains(h.id)) continue;
       if (!isSmoothedHolding(h) || !type.isAmountBased) continue;
       final flows = await _dao.getTransactionsForHolding(h.id);
+      final rawBuy = h.purchaseDate ?? h.createdAt;
+      var buyDay = DateTime(rawBuy.year, rawBuy.month, rawBuy.day);
+      for (final flow in flows) {
+        final local = flow.occurredAt.toLocal();
+        final flowDay = DateTime(local.year, local.month, local.day);
+        if (flowDay.isBefore(buyDay)) buyDay = flowDay;
+      }
+      if (buyDay.isAfter(currentDay)) continue;
+      // Smooth from the holding's own inception date (never compressing prior
+      // years' gains into [fromDay, current] when buyDay < fromDay, and never
+      // accumulating pre-inception gains when buyDay > fromDay).
       smoothValues[h.id] = smoothCalc.amountHistory(
         h,
         flows,
-        from: from,
+        from: buyDay,
         to: current,
         today: current,
         soldPrincipalById: soldPrincipalById,
@@ -181,7 +195,7 @@ class ProductEarningsService {
       smoothPrincipals[h.id] = smoothCalc.amountPrincipal(
         h,
         flows,
-        from: from,
+        from: buyDay,
         to: current,
         today: current,
         soldPrincipalById: soldPrincipalById,
@@ -203,7 +217,8 @@ class ProductEarningsService {
         if (type.isAmountBased) {
           final values = smoothValues[h.id] ?? const <String, double>{};
           final principals = smoothPrincipals[h.id] ?? const <String, double>{};
-          final dates = values.keys.toList()..sort();
+          final dates = values.keys.where((k) => k.compareTo(fromKey) >= 0).toList()
+            ..sort();
           for (final key in dates) {
             days.add(
               HoldingDay(
@@ -219,7 +234,7 @@ class ProductEarningsService {
           for (
             var day = DateTime(from.year, from.month, from.day);
             !day.isAfter(current);
-            day = day.add(const Duration(days: 1))
+            day = DateTime(day.year, day.month, day.day + 1)
           ) {
             final key = todayKey(day);
             final price = priceOn(day);
@@ -335,6 +350,7 @@ class ProductEarningsService {
     final marks = <String, double>{};
     for (final t in flows) {
       if (TransactionType.fromStorage(t.type) != TransactionType.sell) continue;
+      if (t.internalMove) continue;
       final q = t.quantity;
       if (q == null || q <= 0) continue;
       marks[todayKey(t.occurredAt)] = t.amount / q;

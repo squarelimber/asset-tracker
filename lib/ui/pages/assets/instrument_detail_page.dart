@@ -871,10 +871,21 @@ class _CompactTxnRow extends StatelessWidget {
         (transfer?.isNeutral ?? false) ||
         isSplit ||
         (isCalibration && calibrationDelta == 0);
+    final viewerIsCashSource =
+        viewerHoldingIds.contains(txn.cashSourceId) &&
+        !viewerHoldingIds.contains(txn.holdingId);
+    final viewerIsCashTarget =
+        type == TransactionType.sell &&
+        viewerHoldingIds.contains(txn.cashTargetId) &&
+        !viewerHoldingIds.contains(txn.holdingId);
     final isIn = transfer != null
         ? transfer.direction > 0
         : isCalibration
         ? calibrationDelta >= 0
+        : viewerIsCashSource
+        ? false
+        : viewerIsCashTarget
+        ? true
         : (type == TransactionType.buy ||
               type == TransactionType.income ||
               type == TransactionType.dividend ||

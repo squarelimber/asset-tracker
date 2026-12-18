@@ -145,6 +145,13 @@ Future<void> showHoldingTransactionDialog(
       if (fee == null || !fee.isFinite || fee < 0) {
         return '手续费须为有效的非负数字';
       }
+      if (t == TransactionType.sell) {
+        final q = double.tryParse(qtyCtrl.text.trim());
+        final p = double.tryParse(priceCtrl.text.trim());
+        if (q != null && p != null && q > 0 && p > 0 && fee >= q * p) {
+          return '手续费须小于成交总额';
+        }
+      }
     }
     if (t == TransactionType.buy) {
       final id = linkedCashId();
@@ -266,9 +273,16 @@ Future<void> showHoldingTransactionDialog(
                             ],
                             selected: {value},
                             onSelectionChanged: (s) => setState(() {
-                              if (txnType.value != s.first) {
+                              final prevType = txnType.value;
+                              if (prevType != s.first) {
                                 cashId.value = null;
                                 unbilledCtrl.clear();
+                                if (isShare &&
+                                    (s.first == TransactionType.split ||
+                                        s.first == TransactionType.dividend)) {
+                                  amountCtrl.clear();
+                                  feeCtrl.clear();
+                                }
                               }
                               txnType.value = s.first;
                               if (isShare &&
@@ -1181,7 +1195,12 @@ void syncFeeFromAmount(
 }) {
   final qty = double.tryParse(qtyCtrl.text.trim());
   final price = double.tryParse(priceCtrl.text.trim());
-  final actual = double.tryParse(amountCtrl.text.trim());
+  final rawAmount = amountCtrl.text.trim();
+  if (rawAmount.isEmpty) {
+    feeCtrl.clear();
+    return;
+  }
+  final actual = double.tryParse(rawAmount);
   if (qty == null ||
       price == null ||
       actual == null ||

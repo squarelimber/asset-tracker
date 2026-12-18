@@ -203,6 +203,8 @@ class HistoryBackfillService {
       'backfill_v15_cash_flow_profit_adjustments';
   static const _legacyCostBasisMarker =
       'backfill_v16_legacy_principal_and_cost_basis';
+  static const _amountHoldingStartMarker =
+      'backfill_v17_amount_holding_start';
 
   /// Date (yyyy-MM-dd) of the previous successful run. A light run re-derives
   /// every day from this date through today, because any of them may have
@@ -280,11 +282,27 @@ class HistoryBackfillService {
       );
     }
 
-    // Earliest purchase date across holdings defines the window start.
+    // Earliest inception date across holdings (also considering backdated
+    // transactions recorded earlier than purchaseDate/createdAt) defines the
+    // window start so no transaction falls outside the holding's observed span.
+    final flowsByHolding = <int, List<TransactionRow>>{};
+    for (final row in historyTransactions) {
+      for (final id in {?row.holdingId, ?row.cashSourceId, ?row.cashTargetId}) {
+        (flowsByHolding[id] ??= []).add(row);
+      }
+    }
+    final effectiveBuyDayById = <int, DateTime>{};
     DateTime? earliest;
     for (final h in holdings) {
-      final d = h.purchaseDate ?? h.createdAt;
-      if (earliest == null || d.isBefore(earliest)) earliest = d;
+      final rawBuy = h.purchaseDate ?? h.createdAt;
+      var startDay = DateTime(rawBuy.year, rawBuy.month, rawBuy.day);
+      for (final flow in flowsByHolding[h.id] ?? const <TransactionRow>[]) {
+        final local = flow.occurredAt.toLocal();
+        final flowDay = DateTime(local.year, local.month, local.day);
+        if (flowDay.isBefore(startDay)) startDay = flowDay;
+      }
+      effectiveBuyDayById[h.id] = startDay;
+      if (earliest == null || startDay.isBefore(earliest)) earliest = startDay;
     }
     if (earliest == null) {
       return const BackfillResult(ok: false, days: 0, holdings: 0);
@@ -333,12 +351,6 @@ class HistoryBackfillService {
     // source (bank wealth, cash management) get a smooth interpolated
     // history instead of a fetched price series.
     final smoothCalc = const SmoothHistoryCalculator();
-    final flowsByHolding = <int, List<TransactionRow>>{};
-    for (final row in historyTransactions) {
-      for (final id in {?row.holdingId, ?row.cashSourceId, ?row.cashTargetId}) {
-        (flowsByHolding[id] ??= []).add(row);
-      }
-    }
     final smoothSharePrices = <int, double Function(DateTime)>{
       for (final h in holdings)
         if (isSmoothedHolding(h) &&
@@ -461,15 +473,26 @@ class HistoryBackfillService {
     }
     await Future.wait(futures);
     // Phase 2: amount-based cash holdings — their principal must see the
-    // complete sell-principal map captured in phase 1.
+    // complete sell-principal map captured in phase 1, and each holding must
+    // start smoothing from its own inception date (never an earlier holding's
+    // purchaseDate, which would accumulate years of gain before buyDay and
+    // dump it as a single-day cliff on buyDay).
+    final windowDay = DateTime(
+      windowStart.year,
+      windowStart.month,
+      windowStart.day,
+    );
     for (final h in holdings) {
       if (!isSmoothedHolding(h)) continue;
       if (!AssetType.fromStorage(h.assetType).isAmountBased) continue;
+      final buyDay = effectiveBuyDayById[h.id]!;
+      if (buyDay.isAfter(todayDate)) continue;
+      final holdingStart = buyDay.isAfter(windowDay) ? buyDay : windowDay;
       final flows = flowsByHolding[h.id] ?? const [];
       smoothValues[h.id] = smoothCalc.amountHistory(
         h,
         flows,
-        from: windowStart,
+        from: holdingStart,
         to: current,
         today: current,
         soldPrincipalById: soldPrincipalById,
@@ -477,7 +500,7 @@ class HistoryBackfillService {
       smoothPrincipals[h.id] = smoothCalc.amountPrincipal(
         h,
         flows,
-        from: windowStart,
+        from: holdingStart,
         to: current,
         today: current,
         soldPrincipalById: soldPrincipalById,
@@ -512,7 +535,8 @@ class HistoryBackfillService {
         await _dao.getSetting(_transactionReplayMarker) == null ||
         await _dao.getSetting(_manualNavAndRealizedMarker) == null ||
         await _dao.getSetting(_cashFlowAdjustmentMarker) == null ||
-        await _dao.getSetting(_legacyCostBasisMarker) == null;
+        await _dao.getSetting(_legacyCostBasisMarker) == null ||
+        await _dao.getSetting(_amountHoldingStartMarker) == null;
     // A type switch that crossed the amount-based boundary changes the
     // *meaning* of the stored numbers (see holding_type_conversion.dart); the
     // days written under the old semantics must not survive a light run (a
@@ -586,8 +610,7 @@ class HistoryBackfillService {
       var hasPrice = false;
       final holdingValues = <DayHoldingValue>[];
       for (final h in holdings) {
-        final buy = h.purchaseDate ?? h.createdAt;
-        final buyDay = DateTime(buy.year, buy.month, buy.day);
+        final buyDay = effectiveBuyDayById[h.id]!;
         // The holding did not exist yet on this day.
         if (day.isBefore(buyDay)) continue;
         final type = AssetType.fromStorage(h.assetType);
@@ -796,6 +819,10 @@ class HistoryBackfillService {
           _legacyCostBasisMarker,
           '${current.millisecondsSinceEpoch}',
         );
+        await _dao.setSetting(
+          _amountHoldingStartMarker,
+          '${current.millisecondsSinceEpoch}',
+        );
       }
       // Clear the forced-full-rebuild marker only after the swap succeeded,
       // so a run aborted by a network failure retries the full rebuild next
@@ -967,14 +994,35 @@ class HistoryBackfillService {
     }
     await Future.wait(futures);
 
+    final breakdownWindowDay = DateTime(
+      windowStart.year,
+      windowStart.month,
+      windowStart.day,
+    );
+    final breakdownCurrentDay = DateTime(
+      current.year,
+      current.month,
+      current.day,
+    );
     for (final h in holdings) {
       if (!isSmoothedHolding(h)) continue;
       if (!AssetType.fromStorage(h.assetType).isAmountBased) continue;
       final flows = await _dao.getTransactionsForHolding(h.id);
+      final rawBuy = h.purchaseDate ?? h.createdAt;
+      var buyDay = DateTime(rawBuy.year, rawBuy.month, rawBuy.day);
+      for (final flow in flows) {
+        final local = flow.occurredAt.toLocal();
+        final flowDay = DateTime(local.year, local.month, local.day);
+        if (flowDay.isBefore(buyDay)) buyDay = flowDay;
+      }
+      if (buyDay.isAfter(breakdownCurrentDay)) continue;
+      final holdingStart = buyDay.isAfter(breakdownWindowDay)
+          ? buyDay
+          : breakdownWindowDay;
       smoothValues[h.id] = smoothCalc.amountHistory(
         h,
         flows,
-        from: windowStart,
+        from: holdingStart,
         to: current,
         today: current,
         soldPrincipalById: soldPrincipalById,
@@ -982,7 +1030,7 @@ class HistoryBackfillService {
       smoothPrincipals[h.id] = smoothCalc.amountPrincipal(
         h,
         flows,
-        from: windowStart,
+        from: holdingStart,
         to: current,
         today: current,
         soldPrincipalById: soldPrincipalById,

@@ -1104,6 +1104,8 @@ class AssetDao {
   Future<void> upsertInstrument(InstrumentsCompanion entry) =>
       _db.into(_db.instruments).insertOnConflictUpdate(entry);
 
+  Future<void> deleteAllInstruments() => _db.delete(_db.instruments).go();
+
   /// Finds or creates the canonical [InstrumentRow] matching [holding] and
   /// links `holding.instrumentUuid` if not yet populated.
   Future<String> ensureInstrumentForHolding(HoldingRow holding) async {
@@ -1117,10 +1119,20 @@ class AssetDao {
       currency: holding.currency,
       fallbackUuid: fallbackUuid,
     );
+    final existingHoldingInstUuid =
+        (holding.instrumentUuid != null && holding.instrumentUuid!.isNotEmpty)
+        ? holding.instrumentUuid!
+        : null;
     var instrument = await getInstrumentByKey(key);
     final now = DateTime.now();
     if (instrument == null) {
-      final uuid = UuidV7.generate();
+      // Reuse any synced/restored holding.instrumentUuid (when not already
+      // bound to another canonical key) so multi-device sync and backup
+      // restores converge instead of ping-ponging fresh random UUIDs.
+      final canReuseUuid =
+          existingHoldingInstUuid != null &&
+          await getInstrumentByUuid(existingHoldingInstUuid) == null;
+      final uuid = canReuseUuid ? existingHoldingInstUuid : UuidV7.generate();
       final pricing = PricingMode.ofAssetType(type);
       await _db.into(_db.instruments).insert(
         InstrumentsCompanion.insert(

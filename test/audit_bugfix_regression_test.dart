@@ -13,8 +13,11 @@ import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/cash_flow_adjustments.dart';
 import 'package:asset_tracker/domain/credit_card_cycle.dart';
 import 'package:asset_tracker/domain/earnings_breakdown.dart';
+import 'package:asset_tracker/domain/external_sale_gains.dart';
 import 'package:asset_tracker/domain/holding_valuation.dart';
 import 'package:asset_tracker/domain/instrument_registry.dart';
+import 'package:asset_tracker/domain/legacy_cash_sale_migration.dart';
+import 'package:asset_tracker/domain/legacy_transfer_principal.dart';
 import 'package:asset_tracker/domain/nice_ticks.dart';
 import 'package:asset_tracker/domain/performance_metrics.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
@@ -39,6 +42,8 @@ import 'package:asset_tracker/services/market/tencent_quote_source.dart';
 import 'package:asset_tracker/services/portfolio_analysis_service.dart';
 import 'package:asset_tracker/sync/event_sync_service.dart';
 import 'package:asset_tracker/sync/sync_api.dart';
+import 'package:asset_tracker/sync/sync_format.dart';
+import 'package:asset_tracker/sync/sync_merge.dart';
 import 'package:asset_tracker/sync/sync_service.dart';
 import 'package:asset_tracker/ui/components/day_earnings_panel.dart';
 import 'package:asset_tracker/ui/pages/assets/balance_calibration_sheet.dart';
@@ -2262,6 +2267,996 @@ void main() {
       await tester.tap(find.text('含纯现金'));
       await tester.pumpAndSettle();
       expect(find.text('证券现金'), findsWidgets);
+    },
+  );
+
+  test(
+    'HistoryBackfillService clamps amount-based smoothing start to each holding purchaseDate (no day-1 cliff)',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      final acc = await dao.createAccount(
+        AccountsCompanion.insert(name: '综合', type: 'general'),
+      );
+      // Earlier holding opens 2024-01-01 (shifts portfolio windowStart back 2 years).
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '余额宝',
+          assetType: AssetType.bankDeposit.storageName,
+          marketSource: const Value('manual'),
+          quantity: const Value(51000),
+          costPrice: const Value(50000),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2024, 1, 1)),
+        ),
+      );
+      // Later cash-like holding opens 2026-01-01 with +1000 accrued interest.
+      final ttbId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '天天宝',
+          assetType: AssetType.liquidWealth.storageName,
+          marketSource: const Value('manual'),
+          quantity: const Value(101000),
+          costPrice: const Value(100000),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+
+      final bf = HistoryBackfillService(dao);
+      final res = await bf.backfill(
+        forceRebuild: true,
+        now: DateTime(2026, 3, 1, 12),
+      );
+      expect(res.ok, isTrue, reason: res.message);
+
+      final snaps = await dao.getSnapshots();
+      final day1 = snaps.singleWhere((s) => s.date == '2026-01-01');
+      final vals1 = snapshotHoldingValues(day1)!;
+      final ttbDay1 = vals1.singleWhere((v) => v.holdingId == ttbId);
+      // On 2026-01-01 (its own purchaseDate), value must equal principal (no
+      // 2024..2025 pre-inception gain dumped onto day 1!).
+      expect(ttbDay1.value, closeTo(100000.0, 1e-6));
+      expect(ttbDay1.cost, closeTo(100000.0, 1e-6));
+
+      final last = snaps.singleWhere((s) => s.date == '2026-03-01');
+      final ttbLast = snapshotHoldingValues(last)!
+          .singleWhere((v) => v.holdingId == ttbId);
+      expect(ttbLast.value, closeTo(101000.0, 1e-6));
+      expect(ttbLast.cost, closeTo(100000.0, 1e-6));
+    },
+  );
+
+  test(
+    'LegacyCashSaleMigration eliminates phantom broker-cash losses, restores sold realized profit, reconciles downstream buys, and is idempotent',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      final acc = await dao.createAccount(
+        AccountsCompanion.insert(name: '兴业证券', type: 'broker'),
+      );
+      // 余额宝 opened earlier (2025-01-01) with real interest.
+      final yebId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '余额宝',
+          assetType: AssetType.bankDeposit.storageName,
+          marketSource: const Value('manual'),
+          quantity: const Value(88893.64),
+          costPrice: const Value(87926.28),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2025, 1, 1)),
+          updatedAt: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      // Pure broker cash opened 2026-01-01; user previously aligned cost == quantity.
+      final cashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '现金账户',
+          assetType: AssetType.cash.storageName,
+          marketSource: const Value('manual'),
+          quantity: const Value(83531.09),
+          costPrice: const Value(83531.09),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+          updatedAt: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      // 半导体ETF: sold partially on 2026-02-05 (legacy null costMovedAmount, +5623.80 gain).
+      final semiId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '半导体ETF',
+          assetType: AssetType.etf.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh512480'),
+          quantity: const Value(10000),
+          costPrice: const Value(0.706), // 18200 * 0.706 = 12849.20
+          latestPrice: const Value(1.015),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+          updatedAt: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      // 兴业银行: sold out on 2026-03-03 (legacy internalMove=true, costMovedAmount=64195, +8695 gain).
+      final bankId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '兴业银行',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh601166'),
+          quantity: const Value(0),
+          costPrice: const Value(17.35), // 3700 * 17.35 = 64195
+          latestPrice: const Value(19.70),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+          updatedAt: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      // 纳指ETF: bought on 2026-03-03 from cash with artificially reduced costMovedAmount (7220.05 vs 8060.00).
+      final ndxId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '纳指ETF',
+          assetType: AssetType.etf.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh513100'),
+          quantity: const Value(5000),
+          costPrice: const Value(7220.05 / 5000),
+          latestPrice: const Value(1.65),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+          updatedAt: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      // 广发多因子: sold into 余额宝 at a -2809.40 loss (legacy carried-cost).
+      final gfId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '广发多因子',
+          assetType: AssetType.mutualFund.storageName,
+          marketSource: const Value('eastmoney'),
+          symbol: const Value('002943'),
+          quantity: const Value(0),
+          costPrice: const Value(95594.40 / 22000),
+          latestPrice: const Value(92785.0 / 22000),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+          updatedAt: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+
+      // Legacy transactions mimicking pre-v0.14.6 carried-cost ledger:
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(semiId),
+          cashTargetId: Value(cashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(18200),
+          price: const Value(1.015),
+          amount: 18473.0,
+          occurredAt: DateTime(2026, 2, 5, 14),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(null),
+          internalMove: const Value(false),
+          updatedAt: Value(DateTime(2026, 2, 5, 14)),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          cashSourceId: Value(yebId),
+          cashTargetId: Value(cashId),
+          type: TransactionType.transferOut.storageName,
+          amount: 9287.20,
+          occurredAt: DateTime(2026, 2, 20, 14),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(9133.73),
+          internalMove: const Value(false),
+          updatedAt: Value(DateTime(2026, 2, 20, 14)),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(bankId),
+          cashTargetId: Value(cashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(3700),
+          price: const Value(19.70),
+          amount: 72890.0,
+          occurredAt: DateTime(2026, 3, 3, 14),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(64195.0),
+          internalMove: const Value(true),
+          updatedAt: Value(DateTime(2026, 3, 3, 14)),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(ndxId),
+          cashSourceId: Value(cashId),
+          type: TransactionType.buy.storageName,
+          quantity: const Value(5000),
+          price: const Value(1.612),
+          amount: 8060.0,
+          occurredAt: DateTime(2026, 3, 3, 15),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(7220.05),
+          internalMove: const Value(false),
+          updatedAt: Value(DateTime(2026, 3, 3, 15)),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(gfId),
+          cashTargetId: Value(yebId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(22000),
+          price: const Value(92785.0 / 22000),
+          amount: 92785.0,
+          occurredAt: DateTime(2026, 3, 10, 14),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(95594.40),
+          internalMove: const Value(true),
+          updatedAt: Value(DateTime(2026, 3, 10, 14)),
+        ),
+      );
+
+      final migration = LegacyCashSaleMigration(dao);
+      final applied = await migration.apply(now: DateTime(2026, 4, 1, 9));
+      expect(applied.hasChanges, isTrue);
+      expect(applied.migratedSellCount, 3);
+      expect(applied.normalizedBuyCount, 1);
+      expect(applied.normalizedOutflowCount, 0);
+
+      // Idempotent: second plan must report zero changes.
+      final secondPlan = await migration.plan();
+      expect(secondPlan.hasChanges, isFalse);
+
+      // Check reconciled holdings:
+      final cashAfter = (await dao.getHolding(cashId))!;
+      expect(cashAfter.quantity, closeTo(83531.09, 1e-6));
+      // Preserves the un-migrated +153.47 proportional transfer gain from 余额宝
+      // so SmoothHistoryCalculator computes exact 0.00 monthly P&L while
+      // staying 100% compatible with TransactionCorrection.
+      expect(cashAfter.costPrice, closeTo(83531.09 - 153.47, 1e-2));
+
+      final ndxAfter = (await dao.getHolding(ndxId))!;
+      // Restored from 7220.05 to full 8060.00 purchase cost.
+      expect(ndxAfter.quantity * ndxAfter.costPrice, closeTo(8060.0, 1e-4));
+
+      final yebAfter = (await dao.getHolding(yebId))!;
+      // Sheds -2809.40 carried fund loss: 87926.28 - 2809.40 = 85116.88.
+      expect(yebAfter.costPrice, closeTo(85116.88, 1e-2));
+
+      // Rebuild snapshots and verify cash account monthly P&L is 0.00 in EVERY month!
+      final bf = HistoryBackfillService(
+        dao,
+        sources: {
+          MarketSource.sina: _FlatHistory(1.5),
+          MarketSource.eastmoney: _FlatHistory(4.2),
+        },
+      );
+      final bfRes = await bf.backfill(
+        forceRebuild: true,
+        now: DateTime(2026, 4, 1, 10),
+      );
+      expect(bfRes.ok, isTrue, reason: bfRes.message);
+
+      final snaps = await dao.getSnapshots();
+      final txns = await dao.getTransactions();
+      final cashSeries = buildHoldingSetTrackingSeries(
+        snapshots: snaps,
+        holdingIds: {cashId},
+        transactions: txns,
+      );
+      final cashBars = buildMonthlyProfitBars(cashSeries, 2026);
+      for (final bar in cashBars) {
+        expect(
+          bar.profit,
+          closeTo(0.0, 1e-4),
+          reason: '2026-${bar.month} cash monthly profit must be 0 after migration',
+        );
+      }
+
+      // Realized profits returned to sold holdings with zero attribution issues.
+      final issues = <EarningsAttributionIssue>[];
+      productsFromSnapshots(snaps, transactions: txns, onIssue: issues.add);
+      expect(issues, isEmpty);
+
+      final holdingsAfter = await dao.getHoldings();
+      final summary = const PortfolioCalculator().compute(
+        holdingsAfter,
+        sellTransactions: txns,
+      );
+      // 5623.80 (半导体ETF) + 8695.00 (兴业银行) - 2809.40 (广发多因子) = 11509.40.
+      expect(summary.realizedProfit, closeTo(5623.80 + 8695.00 - 2809.40, 1e-2));
+    },
+  );
+
+  test(
+    'LegacyCashSaleMigration conserves total profit when pure cash was NOT manually aligned',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      final acc = await dao.createAccount(
+        AccountsCompanion.insert(name: '券商', type: 'broker'),
+      );
+      // Pure cash still carries +2000 profit from a legacy sell (qty 12000, cost 10000).
+      final cashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '券商现金',
+          assetType: AssetType.cash.storageName,
+          marketSource: const Value('manual'),
+          quantity: const Value(12000),
+          costPrice: const Value(10000),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      final stockId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '测试股票',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh600000'),
+          quantity: const Value(0),
+          costPrice: const Value(10),
+          latestPrice: const Value(12),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(stockId),
+          cashTargetId: Value(cashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(1000),
+          price: const Value(12),
+          amount: 12000,
+          occurredAt: DateTime(2026, 2, 1, 14),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(10000),
+          internalMove: const Value(true),
+        ),
+      );
+
+      final beforeSummary = const PortfolioCalculator().compute(
+        await dao.getHoldings(),
+        sellTransactions: await dao.getTransactions(),
+      );
+      expect(beforeSummary.totalProfit, closeTo(2000.0, 1e-6));
+
+      await LegacyCashSaleMigration(dao).apply(now: DateTime(2026, 2, 2, 10));
+
+      final cashAfter = (await dao.getHolding(cashId))!;
+      expect(cashAfter.costPrice, closeTo(12000.0, 1e-6));
+
+      final afterSummary = const PortfolioCalculator().compute(
+        await dao.getHoldings(),
+        sellTransactions: await dao.getTransactions(),
+      );
+      expect(afterSummary.unrealizedProfit, closeTo(0.0, 1e-6));
+      expect(afterSummary.realizedProfit, closeTo(2000.0, 1e-6));
+      expect(afterSummary.totalProfit, closeTo(beforeSummary.totalProfit, 1e-6));
+    },
+  );
+
+  test(
+    'LegacyCashSaleMigration handles splits (ev.amount), closed holding costPrice, internal redemption cascade, pure-cash outflows, and whole-second timestamps',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      final acc = await dao.createAccount(
+        AccountsCompanion.insert(name: '券商', type: 'broker'),
+      );
+      final cashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '现金',
+          assetType: AssetType.cash.storageName,
+          marketSource: const Value('manual'),
+          quantity: const Value(0),
+          costPrice: const Value(0),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      final stockX = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: 'StockX',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh600001'),
+          quantity: const Value(0),
+          costPrice: const Value(8),
+          latestPrice: const Value(10),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      final stockA = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: 'StockA',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh600002'),
+          quantity: const Value(0),
+          costPrice: const Value(4), // 100 @ 8 -> 2:1 split -> 200 @ 4
+          latestPrice: const Value(5),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+      final fundB = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: 'FundB',
+          assetType: AssetType.mutualFund.storageName,
+          marketSource: const Value('eastmoney'),
+          symbol: const Value('000001'),
+          quantity: const Value(1000),
+          costPrice: const Value(0.8),
+          latestPrice: const Value(1.0),
+          purchaseDate: Value(DateTime(2026, 1, 1)),
+        ),
+      );
+
+      final tSameSec = DateTime(2026, 3, 1, 12, 0, 5);
+      // 1. Legacy sell StockX (+200 gain -> cash 1000/800).
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(stockX),
+          cashTargetId: Value(cashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(10),
+          amount: 1000,
+          occurredAt: DateTime(2026, 1, 10, 10),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(800),
+          internalMove: const Value(true),
+          updatedAt: Value(tSameSec),
+        ),
+      );
+      // 2. Buy StockA 100 shares from cash (amount=1000, old costMovedAmount=800 -> diff +200).
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(stockA),
+          cashSourceId: Value(cashId),
+          type: TransactionType.buy.storageName,
+          quantity: const Value(100),
+          price: const Value(10),
+          amount: 1000,
+          occurredAt: DateTime(2026, 1, 15, 10),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(800),
+          internalMove: const Value(false),
+          updatedAt: Value(tSameSec),
+        ),
+      );
+      // 3. 2:1 split on StockA (ratio stored in `amount`, `quantity` is null!).
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(stockA),
+          type: TransactionType.split.storageName,
+          amount: 2.0,
+          occurredAt: DateTime(2026, 1, 20, 10),
+          costMoved: const Value(false),
+          internalMove: const Value(false),
+          updatedAt: Value(tSameSec),
+        ),
+      );
+      // 4. Internal redemption of all 200 shares of StockA -> 1000 shares of FundB.
+      final redeemSellId = await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(stockA),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(200),
+          price: const Value(5),
+          amount: 1000,
+          occurredAt: DateTime(2026, 2, 1, 10),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(800),
+          internalMove: const Value(true),
+          redemptionGroup: const Value('grp-1'),
+          updatedAt: Value(tSameSec),
+        ),
+      );
+      final redeemBuyId = await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: acc,
+          holdingId: Value(fundB),
+          type: TransactionType.buy.storageName,
+          quantity: const Value(1000),
+          price: const Value(1),
+          amount: 1000,
+          occurredAt: DateTime(2026, 2, 1, 10),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(800),
+          internalMove: const Value(true),
+          redemptionGroup: const Value('grp-1'),
+          updatedAt: Value(tSameSec),
+        ),
+      );
+
+      final applied = await LegacyCashSaleMigration(dao).apply(now: tSameSec);
+      // Timestamp must advance strictly past existing whole-second updatedAt.
+      expect(applied.appliedAt!.isAfter(tSameSec), isTrue);
+
+      // StockA's closed unit cost updated from 4.0 to 5.0 (1000 / 200 post-split).
+      final stockAAfter = (await dao.getHolding(stockA))!;
+      expect(stockAAfter.costPrice, closeTo(5.0, 1e-6));
+
+      // Redemption pair updated from 800 -> 1000, and FundB's costPrice updated from 0.8 -> 1.0.
+      expect((await dao.getTransaction(redeemSellId))!.costMovedAmount, closeTo(1000.0, 1e-6));
+      expect((await dao.getTransaction(redeemBuyId))!.costMovedAmount, closeTo(1000.0, 1e-6));
+      final fundBAfter = (await dao.getHolding(fundB))!;
+      expect(fundBAfter.costPrice, closeTo(1.0, 1e-6));
+
+      // Total portfolio profit conserved at +200 (zero double-counting!).
+      final summary = const PortfolioCalculator().compute(
+        await dao.getHoldings(),
+        sellTransactions: await dao.getTransactions(),
+      );
+      expect(summary.realizedProfit, closeTo(200.0, 1e-6));
+      expect(summary.unrealizedProfit, closeTo(0.0, 1e-6));
+      expect(summary.totalProfit, closeTo(200.0, 1e-6));
+    },
+  );
+
+  test(
+    'resolveLegacyTransferPrincipal succeeds on days containing a Scheme-A sell plus a legacy unknown-cost flow',
+    () {
+      final d1 = SnapshotRow(
+        date: '2026-05-01',
+        currency: 'CNY',
+        totalValue: 2000,
+        totalCost: 1800,
+        liabilities: 0,
+        realizedProfit: 0,
+        holdingValues: encodeHoldingValues(const [
+          DayHoldingValue(
+            holdingId: 1,
+            name: 'StockA',
+            type: AssetType.stock,
+            value: 1000,
+            cost: 800,
+            liability: false,
+          ),
+          DayHoldingValue(
+            holdingId: 2,
+            name: 'Cash',
+            type: AssetType.cash,
+            value: 1000,
+            cost: 1000,
+            liability: false,
+          ),
+          DayHoldingValue(
+            holdingId: 3,
+            name: 'Cash2',
+            type: AssetType.cash,
+            value: 0,
+            cost: 0,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 5, 1, 20),
+      );
+      // Day 2: Scheme-A sell StockA (amount=1000, externalSellPrincipal=800,
+      // cashTarget=2 gets +1000 cost) AND legacy transfer 2->3 with unknown costMovedAmount (500).
+      final d2 = SnapshotRow(
+        date: '2026-05-02',
+        currency: 'CNY',
+        totalValue: 2000,
+        totalCost: 2000,
+        liabilities: 0,
+        realizedProfit: 200,
+        holdingValues: encodeHoldingValues(const [
+          DayHoldingValue(
+            holdingId: 1,
+            name: 'StockA',
+            type: AssetType.stock,
+            value: 0,
+            cost: 0,
+            liability: false,
+            realizedProfit: 200,
+          ),
+          DayHoldingValue(
+            holdingId: 2,
+            name: 'Cash',
+            type: AssetType.cash,
+            value: 1500,
+            cost: 1500,
+            liability: false,
+          ),
+          DayHoldingValue(
+            holdingId: 3,
+            name: 'Cash2',
+            type: AssetType.cash,
+            value: 500,
+            cost: 500,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 5, 2, 20),
+      );
+      final schemeASell = TransactionRow(
+        id: 10,
+        accountId: 1,
+        holdingId: 1,
+        cashTargetId: 2,
+        type: TransactionType.sell.storageName,
+        quantity: 100,
+        price: 10,
+        amount: 1000,
+        currency: 'CNY',
+        occurredAt: DateTime(2026, 5, 2, 10),
+        costMoved: true,
+        costMovedAmount: 1000,
+        externalSellPrincipal: 800,
+        internalMove: false,
+        updatedAt: DateTime(2026, 5, 2, 10),
+      );
+      final legacyTransfer = TransactionRow(
+        id: 11,
+        accountId: 1,
+        cashSourceId: 2,
+        cashTargetId: 3,
+        type: TransactionType.transferOut.storageName,
+        amount: 500,
+        currency: 'CNY',
+        occurredAt: DateTime(2026, 5, 2, 11),
+        costMoved: true,
+        costMovedAmount: null,
+        internalMove: false,
+        updatedAt: DateTime(2026, 5, 2, 11),
+      );
+
+      final resolved = resolveLegacyTransferPrincipal(
+        [d1, d2],
+        [schemeASell, legacyTransfer],
+      );
+      final recovered = resolved.singleWhere((t) => t.id == 11);
+      expect(recovered.costMovedAmount, closeTo(500.0, 1e-6));
+    },
+  );
+
+  test(
+    'ensureInstrumentForHolding reuses synced instrumentUuid without overwriting it',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      final acc = await dao.createAccount(
+        AccountsCompanion.insert(name: 'A', type: 'general'),
+      );
+      const syncedInstUuid = '01950000-0000-7000-8000-000000000042';
+      final hId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: acc,
+          name: '沪深300ETF',
+          assetType: AssetType.etf.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh510300'),
+          instrumentUuid: const Value(syncedInstUuid),
+        ),
+      );
+      final h = (await dao.getHolding(hId))!;
+      final resolvedUuid = await dao.ensureInstrumentForHolding(h);
+      expect(resolvedUuid, syncedInstUuid);
+      expect((await dao.getHolding(hId))!.instrumentUuid, syncedInstUuid);
+    },
+  );
+
+  test(
+    'SyncMerger prefers remote post-migration snapshots over stale local snapshots and sets transactionsChanged',
+    () {
+      final t1 = DateTime(2026, 6, 1, 10, 0, 0).toIso8601String();
+      final t2 = DateTime(2026, 6, 1, 11, 0, 0).toIso8601String();
+      final local = {
+        SyncTables.accounts: const <Map<String, dynamic>>[],
+        SyncTables.holdings: const <Map<String, dynamic>>[],
+        SyncTables.transactions: [
+          {
+            'id': 1,
+            'accountId': 1,
+            'holdingId': 1,
+            'cashTargetId': 2,
+            'type': 'sell',
+            'amount': 1200.0,
+            'currency': 'CNY',
+            'occurredAt': t1,
+            'costMoved': true,
+            'costMovedAmount': 1000.0,
+            'internalMove': true,
+            'updatedAt': t1,
+          },
+        ],
+        SyncTables.snapshots: [
+          {
+            'date': '2026-06-01',
+            'currency': 'CNY',
+            'totalValue': 1200.0,
+            'totalCost': 1000.0,
+            'liabilities': 0.0,
+            'createdAt': t2, // Newer local wall clock, but computed pre-migration!
+            'updatedAt': t2,
+          },
+        ],
+        SyncTables.alertRules: const <Map<String, dynamic>>[],
+      };
+      final remote = {
+        SyncTables.accounts: const <Map<String, dynamic>>[],
+        SyncTables.holdings: const <Map<String, dynamic>>[],
+        SyncTables.transactions: [
+          {
+            'id': 1,
+            'accountId': 1,
+            'holdingId': 1,
+            'cashTargetId': 2,
+            'type': 'sell',
+            'amount': 1200.0,
+            'currency': 'CNY',
+            'occurredAt': t1,
+            'costMoved': true,
+            'costMovedAmount': 1200.0,
+            'externalSellPrincipal': 1000.0,
+            'internalMove': false,
+            'updatedAt': t2,
+          },
+        ],
+        SyncTables.snapshots: [
+          {
+            'date': '2026-06-01',
+            'currency': 'CNY',
+            'totalValue': 1200.0,
+            'totalCost': 1200.0,
+            'liabilities': 0.0,
+            'realizedProfit': 200.0,
+            'createdAt': t1,
+            'updatedAt': t1,
+          },
+        ],
+        SyncTables.alertRules: const <Map<String, dynamic>>[],
+      };
+
+      final outcome = const SyncMerger().merge(
+        local: local,
+        remote: remote,
+        remoteTombstones: const [],
+        localTombstones: const [],
+      );
+      expect(outcome.transactionsChanged, isTrue);
+      final snap = outcome.tables[SyncTables.snapshots]!.single;
+      // Remote post-migration snapshot (totalCost=1200, realizedProfit=200) must win!
+      expect(snap['totalCost'], 1200.0);
+      expect(snap['realizedProfit'], 200.0);
+    },
+  );
+
+  test(
+    'ExternalSaleGains._fillSnapshot appends zero-balance realized-only rows so snapshotHoldingValues reconciles',
+    () {
+      final soldHolding = HoldingRow(
+        id: 5,
+        accountId: 1,
+        name: 'SoldStock',
+        assetType: AssetType.stock.storageName,
+        marketSource: 'sina',
+        quantity: 0,
+        costPrice: 10,
+        costRecorded: true,
+        latestPrice: 12,
+        currency: 'CNY',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        archived: false,
+      );
+      final sale = TransactionRow(
+        id: 1,
+        accountId: 1,
+        holdingId: 5,
+        type: TransactionType.sell.storageName,
+        quantity: 100,
+        price: 12,
+        amount: 1200,
+        currency: 'CNY',
+        occurredAt: DateTime(2026, 2, 1, 14),
+        costMoved: true,
+        externalSellPrincipal: 1000,
+        internalMove: false,
+        updatedAt: DateTime(2026, 2, 1, 14),
+      );
+      final legacySnap = SnapshotRow(
+        date: '2026-02-05',
+        currency: 'CNY',
+        totalValue: 5000,
+        totalCost: 5000,
+        liabilities: 0,
+        realizedProfit: null,
+        holdingValues: encodeHoldingValues(const [
+          DayHoldingValue(
+            holdingId: 2,
+            name: 'Cash',
+            type: AssetType.cash,
+            value: 5000,
+            cost: 5000,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 2, 5, 20),
+      );
+      final filled = ExternalSaleGains([soldHolding], [sale], const {})
+          .fillLegacy([legacySnap])
+          .single;
+      expect(filled.realizedProfit, closeTo(200.0, 1e-6));
+      final decoded = snapshotHoldingValues(filled);
+      expect(decoded, isNotNull);
+      expect(
+        decoded!.singleWhere((v) => v.holdingId == 5).realizedProfit,
+        closeTo(200.0, 1e-6),
+      );
+    },
+  );
+
+  test(
+    'buildHoldingSetTrackingSeries skips post-exit zero rows, sliceTrackingSeries(all) keeps day-1 profit, and syncFeeFromAmount clears ghost fees',
+    () {
+      final s1 = SnapshotRow(
+        date: '2026-01-01',
+        currency: 'CNY',
+        totalValue: 1000,
+        totalCost: 1000,
+        liabilities: 0,
+        holdingValues: encodeHoldingValues(const [
+          DayHoldingValue(
+            holdingId: 1,
+            name: 'Cash',
+            type: AssetType.cash,
+            value: 1000,
+            cost: 1000,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 1, 1, 20),
+      );
+      final s2 = SnapshotRow(
+        date: '2026-01-02',
+        currency: 'CNY',
+        totalValue: 2100,
+        totalCost: 2000,
+        liabilities: 0,
+        holdingValues: encodeHoldingValues(const [
+          DayHoldingValue(
+            holdingId: 1,
+            name: 'Cash',
+            type: AssetType.cash,
+            value: 1000,
+            cost: 1000,
+            liability: false,
+          ),
+          DayHoldingValue(
+            holdingId: 2,
+            name: 'StockA',
+            type: AssetType.stock,
+            value: 1100,
+            cost: 1000,
+            liability: false,
+          ),
+        ]),
+        createdAt: DateTime(2026, 1, 2, 20),
+      );
+      final s3 = SnapshotRow(
+        date: '2026-01-03',
+        currency: 'CNY',
+        totalValue: 1000,
+        totalCost: 1000,
+        liabilities: 0,
+        realizedProfit: 100,
+        holdingValues: encodeHoldingValues(const [
+          DayHoldingValue(
+            holdingId: 1,
+            name: 'Cash',
+            type: AssetType.cash,
+            value: 1000,
+            cost: 1000,
+            liability: false,
+          ),
+          DayHoldingValue(
+            holdingId: 2,
+            name: 'StockA',
+            type: AssetType.stock,
+            value: 0,
+            cost: 0,
+            liability: false,
+            realizedProfit: 100,
+          ),
+        ]),
+        createdAt: DateTime(2026, 1, 3, 20),
+      );
+      final s4 = SnapshotRow(
+        date: '2026-02-01',
+        currency: 'CNY',
+        totalValue: 1000,
+        totalCost: 1000,
+        liabilities: 0,
+        realizedProfit: 100,
+        holdingValues: encodeHoldingValues(const [
+          DayHoldingValue(
+            holdingId: 1,
+            name: 'Cash',
+            type: AssetType.cash,
+            value: 1000,
+            cost: 1000,
+            liability: false,
+          ),
+          DayHoldingValue(
+            holdingId: 2,
+            name: 'StockA',
+            type: AssetType.stock,
+            value: 0,
+            cost: 0,
+            liability: false,
+            realizedProfit: 100,
+          ),
+        ]),
+        createdAt: DateTime(2026, 2, 1, 20),
+      );
+
+      final full = buildHoldingSetTrackingSeries(
+        snapshots: [s1, s2, s3, s4],
+        holdingIds: const {2},
+      );
+      // 2026-02-01 (post-exit 0/0 row) must not be emitted.
+      expect(full.map((p) => p.date), ['2026-01-02', '2026-01-03']);
+      final allSliced = sliceTrackingSeries(full, TrackingRange.all);
+      // Opening-day +100 profit must survive TrackingRange.all.
+      expect(allSliced.first.cumulativeProfit, closeTo(100.0, 1e-6));
+      expect(allSliced.last.cumulativeProfit, closeTo(100.0, 1e-6));
+
+      // Clearing amountCtrl must also clear ghost fee.
+      final qtyCtrl = TextEditingController(text: '100');
+      final priceCtrl = TextEditingController(text: '10');
+      final amountCtrl = TextEditingController(text: '995');
+      final feeCtrl = TextEditingController();
+      addTearDown(() {
+        qtyCtrl.dispose();
+        priceCtrl.dispose();
+        amountCtrl.dispose();
+        feeCtrl.dispose();
+      });
+      syncFeeFromAmount(qtyCtrl, priceCtrl, amountCtrl, feeCtrl, isSell: true);
+      expect(feeCtrl.text, '5.00');
+      amountCtrl.clear();
+      syncFeeFromAmount(qtyCtrl, priceCtrl, amountCtrl, feeCtrl, isSell: true);
+      expect(feeCtrl.text, isEmpty);
     },
   );
 }

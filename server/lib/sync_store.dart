@@ -208,7 +208,17 @@ class SyncStore {
     final archived = readRevision(targetRev);
     if (archived == null) return null;
     final current = read();
-    final nowIso = DateTime.now().toUtc().toIso8601String();
+    // Truncate to whole seconds matching Drift's SQLite DateTime storage so
+    // clients don't hit a sub-second LWW conflict loop after force-pull.
+    final nowUtc = DateTime.now().toUtc();
+    final nowIso = DateTime.utc(
+      nowUtc.year,
+      nowUtc.month,
+      nowUtc.day,
+      nowUtc.hour,
+      nowUtc.minute,
+      nowUtc.second,
+    ).toIso8601String();
 
     String rowKey(String table, Map<String, dynamic> row) {
       if (table == 'snapshots') {

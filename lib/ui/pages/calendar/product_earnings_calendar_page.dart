@@ -62,7 +62,13 @@ class _ProductEarningsCalendarPageState
         : _RankPeriod.year;
   }
 
-  void _shiftYear(int delta) => setState(() => _year += delta);
+  void _shiftYear(int delta) => setState(() {
+    final now = DateTime.now();
+    _year += delta;
+    if (_year == now.year && _month > now.month) {
+      _month = now.month;
+    }
+  });
 
   void _shiftMonth(int delta) {
     setState(() {
@@ -250,7 +256,11 @@ class _LeaderboardBody extends StatelessWidget {
                 (p.dailyProfitAdjustments[cur.date] ?? 0) == 0) {
               continue;
             }
-            base ??= (prev != null && prev.value > 0) ? prev.value : cur.value;
+            if (base == null || base <= 0) {
+              final candidate =
+                  (prev != null && prev.value > 0) ? prev.value : cur.value;
+              if (candidate > 0) base = candidate;
+            }
             final delta = prev == null
                 ? 0.0
                 : (cur.value - cur.cost) -

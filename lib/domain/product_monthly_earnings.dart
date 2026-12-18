@@ -199,7 +199,10 @@ class ProductEarningsCalculator {
       if (!cur.date.startsWith(prefix) || !_hasObservation(p, i)) continue;
       final prev = i > 0 ? p.daily[i - 1] : null;
       final openingValue = prev?.value ?? 0;
-      base ??= openingValue > 0 ? openingValue : cur.value;
+      if (base == null || base <= 0) {
+        final candidate = openingValue > 0 ? openingValue : cur.value;
+        if (candidate > 0) base = candidate;
+      }
       lastIndex = i;
       dailyProfits.add(
         prev == null

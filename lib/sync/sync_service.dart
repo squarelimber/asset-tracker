@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../core/history_sync.dart';
@@ -163,7 +165,9 @@ class SyncService {
           if (outcome.dataChanged || reconciled > 0) {
             await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
           }
-          if (reconciled > 0) await _dao.setSetting(historyFullRebuildKey, '1');
+          if (reconciled > 0 || outcome.transactionsChanged) {
+            await _dao.setSetting(historyFullRebuildKey, '1');
+          }
           return (outcome: outcome, repaired: repaired, reconciled: reconciled);
         });
         final merged = outcome.outcome;
@@ -238,11 +242,14 @@ class SyncService {
         // older restored rows on the next normal LWW sync.
         await _dao.deleteAllTransactions();
         await _dao.deleteAllHoldings();
+        await _dao.deleteAllInstruments();
         await _dao.deleteAllAccounts();
         await _dao.deleteAllSnapshots();
         await _dao.deleteAllAlertEvents();
         await _dao.deleteAllAlertRules();
         await _dao.deleteAllTombstones();
+        await _dao.deleteAllLedgerEvents();
+        await _dao.deleteSetting(SyncSettingsKeys.lastEventSeq);
         for (final table in SyncTables.all) {
           final rows =
               (remote.snapshot[table] as List?)
@@ -503,9 +510,29 @@ class SyncService {
   ) {
     final currentKey = legacyTransactionSyncKey(_rowToTransaction(row));
     final otherKey = legacyTransactionSyncKey(_rowToTransaction(other));
-    // Legacy peers can return an already corrected row without the new key.
-    return currentKey == otherKey ||
-        originalKey == (row['legacySyncKey'] == null ? currentKey : otherKey);
+    // Legacy peers can return an already corrected row without the new key,
+    // and Native vs Web JSON-encode integer-valued doubles differently
+    // ("100.0" vs "100"), so compare decoded arrays numerically when needed.
+    return _legacyKeysEqual(currentKey, otherKey) ||
+        _legacyKeysEqual(
+          originalKey,
+          row['legacySyncKey'] == null ? currentKey : otherKey,
+        );
+  }
+
+  static bool _legacyKeysEqual(String a, String b) {
+    if (a == b) return true;
+    try {
+      final da = jsonDecode(a);
+      final db = jsonDecode(b);
+      if (da is! List || db is! List || da.length != db.length) return false;
+      for (var i = 0; i < da.length; i++) {
+        if (da[i] != db[i]) return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _apply(MergeOutcome outcome) async {

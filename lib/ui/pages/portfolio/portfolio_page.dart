@@ -62,8 +62,9 @@ final summaryProvider = FutureProvider<PortfolioSummary>((ref) async {
   };
   // Convert non-CNY holdings into CNY using the shared FX rates.
   final cnyRates = await ref.watch(cnyRatesProvider.future);
-  // Realized gains from sell transactions.
-  final sells = (await dao.getTransactions())
+  // Realized gains from sell transactions (watch transactionsProvider so
+  // ledger migrations/corrections refresh realizedProfit immediately).
+  final sells = (await ref.watch(transactionsProvider.future))
       .where((t) => t.type == TransactionType.sell.storageName)
       .toList();
   return const PortfolioCalculator().compute(

@@ -255,17 +255,21 @@ class PortfolioCalculator {
       if (TransactionType.fromStorage(t.type) != TransactionType.sell) continue;
       final holdingId = t.holdingId;
       if (holdingId == null) continue;
-      // An internal redemption (proceeds fund another holding) carries the
-      // cost basis into the new position and never leaves the portfolio:
-      // it is not a realization, and counting it here would double-count
-      // the same gain (once as the new holding's carried profit, once as
-      // this "realized" entry).
+      // Skip internal redemptions and legacy carried-cost cash sells whose
+      // gain/loss was already folded into the receiving cash holding's
+      // unrealized profit, so the same gain is never double-counted.
       if (t.internalMove) continue;
-      // Realized profit (price - unit cost) x quantity is only valid for
-      // share-based holdings, where costPrice is a unit cost. Amount-based
-      // holdings store the cumulative invested amount in costPrice (unit
-      // price and unit cost are both 1.0), so their realized profit is
-      // exactly 0 by construction.
+      if (t.cashTargetId != null &&
+          t.externalSellPrincipal == null &&
+          t.costMoved &&
+          t.costMovedAmount != null &&
+          (t.amount - t.costMovedAmount!).abs() > 1e-6) {
+        continue;
+      }
+      // Realized profit is only valid for share-based holdings, where
+      // costPrice is a unit cost. Amount-based holdings store the cumulative
+      // invested amount in costPrice (unit price and unit cost are both 1.0),
+      // so their realized profit is exactly 0 by construction.
       final holdingType = typeByHolding[holdingId];
       if (holdingType == null || holdingType.isAmountBased) continue;
       final unitCost = costByHolding[holdingId] ?? 0;
@@ -275,7 +279,8 @@ class PortfolioCalculator {
           ? 1.0
           : cnyRateOf(t.currency, cnyRates);
       final principal = t.externalSellPrincipal;
-      final legacyProfit = (price - unitCost) * qty;
+      final legacyProceeds = t.amount > 0 ? t.amount : price * qty;
+      final legacyProfit = legacyProceeds - unitCost * qty;
       if (principal == null && legacyProfit == 0) continue;
       if (rate == null) {
         missingCurrencies.add(t.currency.toUpperCase());

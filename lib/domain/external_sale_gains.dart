@@ -17,6 +17,12 @@ class ExternalSaleGains {
     Map<String, double> rates, {
     Map<int, double> replayedPrincipal = const {},
   }) {
+    for (final h in holdings) {
+      _holdingMeta[h.id] = (
+        name: h.name,
+        type: AssetType.fromStorage(h.assetType),
+      );
+    }
     final byId = {for (final h in holdings) h.id: h};
     final sales = transactions.where(isRealizedSale).toList();
     final missing = {
@@ -80,6 +86,7 @@ class ExternalSaleGains {
     _events.sort((a, b) => a.date.compareTo(b.date));
   }
 
+  final _holdingMeta = <int, ({String name, AssetType type})>{};
   final _events = <({String date, int id, double gain})>[];
   final _gains = <int, double>{};
   var _index = 0;
@@ -112,15 +119,41 @@ class ExternalSaleGains {
       return snapshot;
     }
     final values = snapshotHoldingValues(snapshot);
+    final List<DayHoldingValue>? updatedValues;
+    if (values == null) {
+      updatedValues = null;
+    } else {
+      final seen = <int>{};
+      final list = <DayHoldingValue>[];
+      for (final value in values) {
+        seen.add(value.holdingId);
+        list.add(value.withRealizedProfit(forHolding(value.holdingId)));
+      }
+      // Preserve zero-balance realized-only rows when a legacy snapshot
+      // omitted sold-out holdings so sum(realizedProfit) matches snapshot.
+      for (final entry in _gains.entries) {
+        if (!seen.contains(entry.key) && entry.value != 0) {
+          list.add(
+            DayHoldingValue(
+              holdingId: entry.key,
+              name: _holdingMeta[entry.key]?.name ?? '#${entry.key}',
+              type: _holdingMeta[entry.key]?.type ?? AssetType.stock,
+              value: 0,
+              cost: 0,
+              liability: false,
+              realizedProfit: entry.value,
+            ),
+          );
+        }
+      }
+      updatedValues = list;
+    }
     return snapshot.copyWith(
       realizedProfit: Value(total),
       holdingValues: Value(
-        values == null
+        updatedValues == null
             ? snapshot.holdingValues
-            : encodeHoldingValues([
-                for (final value in values)
-                  value.withRealizedProfit(forHolding(value.holdingId)),
-              ]),
+            : encodeHoldingValues(updatedValues),
       ),
     );
   }

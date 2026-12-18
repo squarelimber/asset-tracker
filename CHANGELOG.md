@@ -2,6 +2,27 @@
 
 All notable changes to Asset Tracker. Entries are condensed from the commit history; dates follow the release tags.
 
+## [0.14.7] - 2026-12-18
+
+### Added
+
+- 重建历史快照弹窗新增「旧版卖出结转流水一键迁移至新口径」默认可选项（`LegacyCashSaleMigration`）：自动检测 `v0.14.6` 之前的卖出回款结转流水，将已实现盈亏归还至原卖出标的、同步级联还原受影响的纯现金买入/赎回/拆股/支出成本，并严格幂等更新整秒时间戳以兼容多端同步，彻底消除券商现金账户的历史假亏损（如 1 月集中假亏）与余额宝等货币基金背负的旧股票/基金盈亏。
+
+### Changed
+
+- 重建历史快照弹窗在执行迁移后明确展示已迁移笔数与重建结果（联网失败时亦明确提示流水已迁移），并在任何退出路径均刷新汇率与行情缓存；总览页 `summaryProvider` 改为监听 `transactionsProvider`，流水迁移或同步后实时刷新已实现收益与总收益。
+- 同步更新 `README.md` 版本链接与功能说明至 `v0.14.7`。
+
+### Fixed
+
+- 修复现金类持仓平滑历史起点未按各自建仓日截断的 BUG（`HistoryBackfillService` 与 `ProductEarningsService`，新增 `backfill_v17_amount_holding_start` 一次性重建标记），同时覆盖早于建仓日补录流水与单日明细，消除晚建仓现金/货币基金（现金账户、朝朝宝、天天宝）把多年虚拟收益砸到建仓首日的断崖跳变。
+- 修复 `AssetDao.ensureInstrumentForHolding` 每次启动/导入备份覆盖 `holding.instrumentUuid` 导致多端同步无限冲突乒乓的问题，并在备份恢复与强制拉取前清理旧 `instruments` 表。
+- 修复多端同步中未迁移旧快照凭较新 `createdAt` 反覆盖迁移后新快照的问题，补齐 `flowContentDiffers` 对 `externalSellPrincipal` 的比对与 `legacyTransactionSyncKey` 跨 Native/Web 浮点序列化兼容；修复服务端 `SyncStore.rollbackTo` 写入亚秒级时间戳导致客户端永久冲突循环的问题，并补齐 `EventSyncService` 字段与排序保护。
+- 修复 `PortfolioCalculator._realizedProfit`、`TradeStatsCalculator` 重复统计旧版已结转入现金的卖出收益及忽略手续费/汇率的问题；修复 `resolveLegacyTransferPrincipal` 在含方案 A 卖出日构造矛盾方程导致旧本金推算失败的缺陷。
+- 修复当日全买全卖（做 T 清仓）在 `_observedHoldings` 中漏收导致的归因误报，以及 `ExternalSaleGains._fillSnapshot` 在旧快照缺失已清仓标的时破坏明细校验的问题。
+- 修复标的跟踪曲线（`buildHoldingSetTrackingSeries`）把清仓后 `0/0` 快照持续记为有效持仓日、`TrackingRange.all` 抹掉建仓首日盈亏，以及首日做 T 锁死月度/累计收益率基数为 `0` 的问题。
+- 修复现金详情页关联股票交易正负号与红绿配色反转、月度柱状图断档年份切换卡死、红黑榜跨年跳进未来月份，以及交易弹窗清空实收金额残留手续费、卖出手续费超额未拦截、切换拆股/分红残留金额等交互细节。
+
 ## [0.14.6] - 2026-12-17
 
 ### Added

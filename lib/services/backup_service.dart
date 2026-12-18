@@ -187,6 +187,7 @@ class BackupService {
         for (final table in [
           _dao.deleteAllTransactions,
           _dao.deleteAllHoldings,
+          _dao.deleteAllInstruments,
           _dao.deleteAllAccounts,
           _dao.deleteAllSnapshots,
           _dao.deleteAllAlertRules,

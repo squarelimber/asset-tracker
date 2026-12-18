@@ -135,9 +135,10 @@ List<TrackingPoint> buildHoldingSetTrackingSeries({
       }
     }
 
-    final hadPrevAsset = prevAssets != null && prevAssets.isNotEmpty;
+    final hadPrevAsset = prevAssets != null &&
+        prevAssets.values.any((v) => v.value.abs() > 1e-9 || v.cost.abs() > 1e-9);
     final hasCurPosition =
-        assets != 0 || cost != 0 || liabilities != 0 || curAssets.isNotEmpty;
+        assets.abs() > 1e-9 || cost.abs() > 1e-9 || liabilities.abs() > 1e-9;
     // Skip leading empty snapshots before any holding in the set existed.
     if (points.isEmpty && !hasCurPosition && !hasAnyRow) {
       prevAssets = curAssets;
@@ -216,8 +217,10 @@ List<TrackingPoint> sliceTrackingSeries(
   TrackingRange range,
 ) {
   if (series.isEmpty) return const [];
+  // Full-history view keeps the true cumulative profit (including any
+  // opening-day profit/loss on the holding's purchase date).
   if (range.days == null || series.length <= 1) {
-    return _rebaseCumulative(series);
+    return series;
   }
   final lastDate = DateTime.tryParse('${series.last.date}T00:00:00Z');
   if (lastDate == null) return _rebaseCumulative(series);
@@ -257,9 +260,10 @@ List<MonthlyBarPoint> buildMonthlyProfitBars(
     for (var i = 0; i < series.length; i++) {
       final p = series[i];
       if (!p.date.startsWith(prefix)) continue;
-      if (base == null) {
+      if (base == null || base <= 0) {
         final prevValue = i > 0 ? series[i - 1].marketValue : 0.0;
-        base = prevValue > 0 ? prevValue : p.marketValue;
+        final candidate = prevValue > 0 ? prevValue : p.marketValue;
+        if (candidate > 0) base = candidate;
       }
       profit += p.dailyProfit;
       days++;

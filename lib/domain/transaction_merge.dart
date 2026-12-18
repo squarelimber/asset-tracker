@@ -32,6 +32,7 @@ extension ConcurrentLedgerMerge on TransactionService {
         a.occurredAt != b.occurredAt ||
         a.costMoved != b.costMoved ||
         a.costMovedAmount != b.costMovedAmount ||
+        a.externalSellPrincipal != b.externalSellPrincipal ||
         a.internalMove != b.internalMove;
     for (final id in allIds) {
       final local = localTransactions[id];

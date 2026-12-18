@@ -243,7 +243,12 @@ Map<int, TransactionRow> _recover(
       continue;
     }
     final sales = flows
-        .where((f) => f.row.holdingId == id && f.row.type == 'sell')
+        .where(
+          (f) =>
+              f.row.holdingId == id &&
+              f.row.type == 'sell' &&
+              f.effects.containsKey(id),
+        )
         .toList();
     if (sales.length < 2 ||
         sales.any(

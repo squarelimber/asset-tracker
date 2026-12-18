@@ -269,11 +269,20 @@ class EventSyncService {
     var highestFetchedSeq = cursor;
     var lastPageHasMore = false;
 
-    int tableOrder(String t) => switch (t) {
-      EventEntityTypes.account || 'accounts' => 0,
-      EventEntityTypes.holding || 'holdings' => 1,
-      EventEntityTypes.transaction || 'transactions' => 2,
-      EventEntityTypes.alertRule || 'alert_rules' => 3,
+    String canonicalEntityType(String t) => switch (t) {
+      EventEntityTypes.account || 'accounts' => EventEntityTypes.account,
+      EventEntityTypes.holding || 'holdings' => EventEntityTypes.holding,
+      EventEntityTypes.transaction ||
+      'transactions' => EventEntityTypes.transaction,
+      EventEntityTypes.alertRule || 'alert_rules' => EventEntityTypes.alertRule,
+      _ => t,
+    };
+
+    int tableOrder(String t) => switch (canonicalEntityType(t)) {
+      EventEntityTypes.account => 0,
+      EventEntityTypes.holding => 1,
+      EventEntityTypes.transaction => 2,
+      EventEntityTypes.alertRule => 3,
       _ => 4,
     };
 
@@ -282,8 +291,14 @@ class EventSyncService {
     ) async {
       final unresolved = <RemoteLedgerEvent>[];
       await _dao.transaction(() async {
+        // Apply upserts in parent->child order before deletes so a child event
+        // referencing an account/holding deleted in the same batch doesn't
+        // deadlock the pull cursor forever.
         final ordered = [...batch]
           ..sort((a, b) {
+            final opA = a.op == 'delete' ? 1 : 0;
+            final opB = b.op == 'delete' ? 1 : 0;
+            if (opA != opB) return opA.compareTo(opB);
             final c = tableOrder(a.entityType).compareTo(
               tableOrder(b.entityType),
             );
@@ -296,11 +311,12 @@ class EventSyncService {
               ev.entityType.isEmpty) {
             continue;
           }
+          final canonicalType = canonicalEntityType(ev.entityType);
           hlc.receive(ev.hlc, _clockFn?.call());
           if (await _dao.hasLedgerEvent(ev.eventId)) continue;
 
           final latestLocalHlc = await _dao.getLatestLedgerEventHlc(
-            ev.entityType,
+            canonicalType,
             ev.entityUuid,
           );
           final wins =
@@ -323,7 +339,7 @@ class EventSyncService {
             eventId: ev.eventId,
             hlc: ev.hlc,
             deviceId: ev.deviceId,
-            entityTable: ev.entityType,
+            entityTable: canonicalType,
             entityUuid: ev.entityUuid,
             op: ev.op,
             payloadJson: jsonEncode(ev.payload),
@@ -608,10 +624,12 @@ class EventSyncService {
           externalSellPrincipal: Value(
             (p['externalSellPrincipal'] as num?)?.toDouble(),
           ),
+          ledgerUpdatedAt: Value(parseIso(p['ledgerUpdatedAt'])),
           internalMove: p['internalMove'] == true,
           redemptionGroup: Value(p['redemptionGroup'] as String?),
           opensHolding: Value(p['opensHolding'] as bool?),
           recordedAtMicros: Value((p['recordedAtMicros'] as num?)?.toInt()),
+          legacySyncKey: Value(p['legacySyncKey'] as String?),
         ),
         now: updatedAt,
       );
@@ -652,10 +670,12 @@ class EventSyncService {
         externalSellPrincipal: Value(
           (p['externalSellPrincipal'] as num?)?.toDouble(),
         ),
+        ledgerUpdatedAt: Value(parseIso(p['ledgerUpdatedAt'])),
         internalMove: Value(p['internalMove'] == true),
         redemptionGroup: Value(p['redemptionGroup'] as String?),
         opensHolding: Value(p['opensHolding'] as bool?),
         recordedAtMicros: Value((p['recordedAtMicros'] as num?)?.toInt()),
+        legacySyncKey: Value(p['legacySyncKey'] as String?),
         updatedAt: Value(updatedAt),
       ),
     );
@@ -755,10 +775,13 @@ class EventSyncService {
     'costMovedAmount': t.costMovedAmount,
     if (t.externalSellPrincipal != null)
       'externalSellPrincipal': t.externalSellPrincipal,
+    if (t.ledgerUpdatedAt != null)
+      'ledgerUpdatedAt': t.ledgerUpdatedAt!.toIso8601String(),
     'internalMove': t.internalMove,
     if (t.redemptionGroup != null) 'redemptionGroup': t.redemptionGroup,
     if (t.opensHolding != null) 'opensHolding': t.opensHolding,
     if (t.recordedAtMicros != null) 'recordedAtMicros': t.recordedAtMicros,
+    if (t.legacySyncKey != null) 'legacySyncKey': t.legacySyncKey,
     'updatedAt': t.updatedAt.toIso8601String(),
   };
 
