@@ -86,11 +86,20 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR/init.d"
+          cp .github/gradle/maven-mirror.init.gradle.kts "$GRADLE_HOME_DIR/init.d/"
+
       - name: Install dependencies
         run: flutter pub get
 
       - name: Build android (debug apk)
-        run: flutter build apk --debug
+        run: bash .github/scripts/flutter_build_apk.sh --debug
 
       - name: Upload artifact
         uses: actions/upload-artifact@v5

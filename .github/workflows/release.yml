@@ -51,6 +51,15 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR/init.d"
+          cp .github/gradle/maven-mirror.init.gradle.kts "$GRADLE_HOME_DIR/init.d/"
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -81,10 +90,10 @@ jobs:
           EOF
 
       - name: Build release APKs (split per ABI)
-        run: flutter build apk --release --split-per-abi
+        run: bash .github/scripts/flutter_build_apk.sh --release --split-per-abi
 
       - name: Build universal release APK
-        run: flutter build apk --release
+        run: bash .github/scripts/flutter_build_apk.sh --release
 
       # Gradle signs every APK with the legacy key. Re-signing adds the v3 block
       # that names the current key and carries the signing certificate lineage,
