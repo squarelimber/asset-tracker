@@ -26,6 +26,17 @@ class DayHoldingValue {
   final double realizedProfit;
   final double profitAdjustment;
 
+  DayHoldingValue withValue(double nextValue) => DayHoldingValue(
+    holdingId: holdingId,
+    name: name,
+    type: type,
+    value: nextValue,
+    cost: cost,
+    liability: liability,
+    realizedProfit: realizedProfit,
+    profitAdjustment: profitAdjustment,
+  );
+
   DayHoldingValue withRealizedProfit(double profit) => DayHoldingValue(
     holdingId: holdingId,
     name: name,

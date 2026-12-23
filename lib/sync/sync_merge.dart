@@ -186,14 +186,19 @@ class SyncMerger {
     var dataChanged = false;
     var transactionsChanged = false;
     var localTransactionsNewer = false;
+    DateTime? maxRemoteLedgerAt;
 
     for (final table in SyncTables.all) {
       final localRows = _rowsOf(local, table);
       final remoteRows = _rowsOf(remote, table);
+      final remoteSnapshotsRebuiltAfterLedger =
+          maxRemoteLedgerAt != null &&
+          remoteRows.any((r) => !_updatedAt(r).isBefore(maxRemoteLedgerAt!));
       final preferRemoteSnapshots =
           table == SyncTables.snapshots &&
           transactionsChanged &&
-          !localTransactionsNewer;
+          !localTransactionsNewer &&
+          remoteSnapshotsRebuiltAfterLedger;
       final merged = mergeTable(
         table: table,
         localRows: localRows,
@@ -210,16 +215,43 @@ class SyncMerger {
       }
       if (table == SyncTables.transactions && merged.changed > 0) {
         transactionsChanged = true;
-        // Check if local also contributed newer/unique transactions not on remote.
+        final localByKey = {
+          for (final r in localRows) syncRowKey(table, r): r,
+        };
         final remoteByKey = {
           for (final r in remoteRows) syncRowKey(table, r): r,
         };
+        if (merged.rows.length != remoteRows.length) {
+          localTransactionsNewer = true;
+        }
         for (final row in merged.rows) {
           final k = syncRowKey(table, row);
           final remoteRow = remoteByKey[k];
           if (remoteRow == null || !_same(row, remoteRow)) {
             localTransactionsNewer = true;
             break;
+          }
+          final localRow = localByKey[k];
+          if (localRow == null || !_same(localRow, remoteRow)) {
+            final ledgerTs =
+                parseIso(remoteRow['ledgerUpdatedAt']) ?? _updatedAt(remoteRow);
+            if (maxRemoteLedgerAt == null ||
+                ledgerTs.isAfter(maxRemoteLedgerAt)) {
+              maxRemoteLedgerAt = ledgerTs;
+            }
+          }
+        }
+        // Remote-only transaction deletions (via remote tombstones) also
+        // advance the remote ledger watermark so rebuilt cloud snapshots win
+        // over stale local pre-deletion snapshots.
+        if (!localTransactionsNewer) {
+          for (final delKey in merged.deleteKeys) {
+            final tomb = tombstoneMap['$table:$delKey'];
+            if (tomb == null) continue;
+            if (maxRemoteLedgerAt == null ||
+                tomb.deletedAt.isAfter(maxRemoteLedgerAt)) {
+              maxRemoteLedgerAt = tomb.deletedAt;
+            }
           }
         }
       }

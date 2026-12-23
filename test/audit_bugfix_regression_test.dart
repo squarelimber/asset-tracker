@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:asset_tracker/app/category_earnings_provider.dart';
@@ -12,6 +13,7 @@ import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/cash_flow_adjustments.dart';
 import 'package:asset_tracker/domain/credit_card_cycle.dart';
+import 'package:asset_tracker/domain/daily_earnings.dart';
 import 'package:asset_tracker/domain/earnings_breakdown.dart';
 import 'package:asset_tracker/domain/external_sale_gains.dart';
 import 'package:asset_tracker/domain/holding_valuation.dart';
@@ -32,14 +34,19 @@ import 'package:asset_tracker/domain/transaction_service.dart';
 import 'package:asset_tracker/services/backup_service.dart';
 import 'package:asset_tracker/services/csv_export.dart';
 import 'package:asset_tracker/services/history_backfill_service.dart';
+import 'package:asset_tracker/services/market/caching_history_source.dart';
+import 'package:asset_tracker/services/market/eastmoney_fund_quote_source.dart';
+import 'package:asset_tracker/services/market/eastmoney_source.dart';
 import 'package:asset_tracker/services/market/history_source.dart';
 import 'package:asset_tracker/services/market/kline_source.dart';
 import 'package:asset_tracker/services/market/market_data_source.dart';
 import 'package:asset_tracker/services/market/market_service.dart';
 import 'package:asset_tracker/services/market/server_market_proxy.dart';
 import 'package:asset_tracker/services/market/sina_source.dart';
+import 'package:asset_tracker/services/market/tencent_history_source.dart';
 import 'package:asset_tracker/services/market/tencent_quote_source.dart';
 import 'package:asset_tracker/services/portfolio_analysis_service.dart';
+import 'package:asset_tracker/services/snapshot_service.dart';
 import 'package:asset_tracker/sync/event_sync_service.dart';
 import 'package:asset_tracker/sync/sync_api.dart';
 import 'package:asset_tracker/sync/sync_format.dart';
@@ -1943,12 +1950,13 @@ void main() {
         sources: {MarketSource.sina: sinaStub, MarketSource.forex: fxStub},
       );
       final res = await service.refreshAll();
-      expect(res.failed, 0);
       expect(sinaStub.calls, 0);
-      // Only the active non-isFxLinked HKD holding triggers an FX fetch (uppercased);
-      // archived USD stock and isFxLinked USD bank wealth are skipped.
-      expect(fxStub.calls, 1);
-      expect(fxStub.fetchedSymbols, ['HKD']);
+      // Active isFxLinked USD bank wealth refreshes its latestPrice via forex
+      // ('USD'), while loadCnyRates only fetches 'HKD' for 港币活期 (skipping
+      // archived USD stock and not double-fetching USD for isFxLinked wealth).
+      expect(fxStub.calls, 2);
+      expect(fxStub.fetchedSymbols, ['USD', 'HKD']);
+      expect(res.failed, 1);
 
       // SinaSource rejects Infinity prices.
       final infClient = MockClient(
@@ -2980,6 +2988,7 @@ void main() {
     () {
       final t1 = DateTime(2026, 6, 1, 10, 0, 0).toIso8601String();
       final t2 = DateTime(2026, 6, 1, 11, 0, 0).toIso8601String();
+      final t3 = DateTime(2026, 6, 1, 12, 0, 0).toIso8601String();
       final local = {
         SyncTables.accounts: const <Map<String, dynamic>>[],
         SyncTables.holdings: const <Map<String, dynamic>>[],
@@ -3006,8 +3015,8 @@ void main() {
             'totalValue': 1200.0,
             'totalCost': 1000.0,
             'liabilities': 0.0,
-            'createdAt': t2, // Newer local wall clock, but computed pre-migration!
-            'updatedAt': t2,
+            'createdAt': t3, // Newer local wall clock, but computed pre-migration!
+            'updatedAt': t3,
           },
         ],
         SyncTables.alertRules: const <Map<String, dynamic>>[],
@@ -3040,8 +3049,8 @@ void main() {
             'totalCost': 1200.0,
             'liabilities': 0.0,
             'realizedProfit': 200.0,
-            'createdAt': t1,
-            'updatedAt': t1,
+            'createdAt': t2, // Rebuilt at/after remote migration at t2!
+            'updatedAt': t2,
           },
         ],
         SyncTables.alertRules: const <Map<String, dynamic>>[],
@@ -3259,4 +3268,1773 @@ void main() {
       expect(feeCtrl.text, isEmpty);
     },
   );
+
+  test(
+    'LegacyCashSaleMigration guards drained yield cash, budget-caps mixed pure-cash outflows, and keeps final-cycle costPrice',
+    () async {
+      // Scenario A: pure cash receives +300 gain from incoming 余额宝 transfer
+      // AND +200 gain from legacy stock sell, then spends 5000 (outflow carries
+      // 4500 cost, rawDiff = +500 > totalSellGain = +200). Normalization must
+      // cap outflow cost adjustment to +200 so incoming 余额宝 gain is preserved.
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '综合', type: 'general'),
+      );
+      final yuebaoId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '余额宝',
+          assetType: AssetType.liquidWealth.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(0),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      final pureCashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '券商资金',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(2000),
+          costPrice: const Value(1700), // carries +300 remaining gain
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      final stockId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '股票A',
+          assetType: AssetType.stock.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(10),
+          costRecorded: const Value(true),
+          latestPrice: const Value(12),
+          currency: const Value('CNY'),
+        ),
+      );
+      final bondId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '债基B',
+          assetType: AssetType.mutualFund.storageName,
+          quantity: const Value(5000),
+          costPrice: const Value(4500 / 5000), // received 4500 carried cost
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+
+      // Earlier transfer from 余额宝 (carries +300 gain) into pure cash.
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(pureCashId),
+          cashSourceId: Value(yuebaoId),
+          cashTargetId: Value(pureCashId),
+          type: TransactionType.transferIn.storageName,
+          amount: 5000,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 5, 10),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(4700),
+          internalMove: const Value(true),
+        ),
+      );
+      // Pre-sell outflow from pure cash must NOT be touched by migration.
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(pureCashId),
+          cashSourceId: Value(pureCashId),
+          type: TransactionType.transferOut.storageName,
+          amount: 1000,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 6, 10),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(900),
+        ),
+      );
+      // Legacy carried-cost sell of stock into pure cash (+200 gain).
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(stockId),
+          cashTargetId: Value(pureCashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(12),
+          amount: 1200,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 10, 14),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+      // Subsequent buy of bond from pure cash carrying 4500 cost (rawDiff = +500).
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(bondId),
+          cashSourceId: Value(pureCashId),
+          type: TransactionType.buy.storageName,
+          quantity: const Value(5000),
+          price: const Value(1),
+          amount: 5000,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 12, 14),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(4500),
+          internalMove: const Value(true),
+        ),
+      );
+
+      final res = await LegacyCashSaleMigration(dao).apply(
+        now: DateTime(2026, 2, 1),
+      );
+      expect(res.migratedSellCount, 1);
+
+      final txns = await dao.getTransactions();
+      final preWithdraw = txns.firstWhere(
+        (t) => t.type == TransactionType.transferOut.storageName,
+      );
+      // Outflow before firstSellAt must remain untouched.
+      expect(preWithdraw.costMovedAmount, closeTo(900.0, 1e-6));
+
+      final bondBuy = txns.firstWhere(
+        (t) => t.type == TransactionType.buy.storageName,
+      );
+      // Only +200 (the migrated sell gain) is absorbed into bondBuy costMovedAmount
+      // (4500 + 200 = 4700), keeping 余额宝's +300 gain intact.
+      expect(bondBuy.costMovedAmount, closeTo(4700.0, 1e-6));
+
+      final updatedBond = await dao.getHolding(bondId);
+      expect(updatedBond!.quantity * updatedBond.costPrice, closeTo(4700.0, 1e-6));
+
+      final updatedCash = await dao.getHolding(pureCashId);
+      // Pure cash still holds the +300 gain from 余额宝 (costPrice = 1700, quantity = 2000).
+      expect(updatedCash!.costPrice, closeTo(1700.0, 1e-6));
+    },
+  );
+
+  test(
+    'LegacyCashSaleMigration skips drained yield-bearing cash and keeps final-cycle costPrice on multi-cycle closed stock',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '账户', type: 'general'),
+      );
+      // Yield-bearing cash (liquidWealth) that is now drained (quantity = 0).
+      final drainedYieldCashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '天天宝',
+          assetType: AssetType.liquidWealth.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(0),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(drainedYieldCashId),
+          type: TransactionType.calibration.storageName,
+          amount: 10,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 2),
+        ),
+      );
+      // Pure cash for multi-cycle closed stock test.
+      final pureCashId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '资金池',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(5000),
+          costPrice: const Value(4600),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      final stockIntoYieldId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '卖出到天天宝',
+          assetType: AssetType.stock.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(10),
+          costRecorded: const Value(true),
+          latestPrice: const Value(8),
+          currency: const Value('CNY'),
+        ),
+      );
+      // Loss sell into drained yield-bearing cash must be SKIPPED (not double-counted).
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(stockIntoYieldId),
+          cashTargetId: Value(drainedYieldCashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(8),
+          amount: 800,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 5),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+
+      // Multi-cycle closed stock:
+      // Cycle 1: buy 100 @ 10 -> sell 100 @ 12 (gain +200 into pureCash)
+      // Cycle 2: buy 100 @ 20 (funded from pureCash carrying 1800 cost) -> sell 100 @ 22
+      final multiCycleStockId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '多轮清仓股',
+          assetType: AssetType.stock.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(18), // old carried unit cost from cycle 2
+          costRecorded: const Value(true),
+          latestPrice: const Value(22),
+          currency: const Value('CNY'),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(multiCycleStockId),
+          cashSourceId: Value(pureCashId),
+          type: TransactionType.buy.storageName,
+          quantity: const Value(100),
+          price: const Value(10),
+          amount: 1000,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 10),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(multiCycleStockId),
+          cashTargetId: Value(pureCashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(12),
+          amount: 1200,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 15),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+      // Cycle 2 buy funded from pureCash carrying 1800 cost (200 gain from cycle 1).
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(multiCycleStockId),
+          cashSourceId: Value(pureCashId),
+          type: TransactionType.buy.storageName,
+          quantity: const Value(100),
+          price: const Value(20),
+          amount: 2000,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 20),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1800),
+          internalMove: const Value(true),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(multiCycleStockId),
+          cashTargetId: Value(pureCashId),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(22),
+          amount: 2200,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 25),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1800),
+          internalMove: const Value(true),
+        ),
+      );
+
+      final res = await LegacyCashSaleMigration(dao).apply(
+        now: DateTime(2026, 2, 1),
+      );
+      // Drained yield-bearing cash sale skipped; only the 2 pureCash sales migrated.
+      expect(res.migratedSellCount, 2);
+
+      final closedStock = await dao.getHolding(multiCycleStockId);
+      // Must preserve cycle 2's final sold unit cost (20), not cycle 1's (10).
+      expect(closedStock!.costPrice, closeTo(20.0, 1e-6));
+    },
+  );
+
+  test(
+    'SyncMerger guards against stale un-rebuilt remote snapshots and flags local transaction deletions',
+    () {
+      final t1 = DateTime(2026, 6, 1, 10, 0, 0).toIso8601String();
+      final t2 = DateTime(2026, 6, 1, 11, 0, 0).toIso8601String();
+      final t3 = DateTime(2026, 6, 1, 12, 0, 0).toIso8601String();
+
+      // Case 1: Remote has a newer transaction (t2) but an OLDER un-rebuilt
+      // snapshot (t1 < t2). Newer local snapshot (t3) must NOT be clobbered.
+      final outcome1 = const SyncMerger().merge(
+        local: {
+          SyncTables.accounts: const <Map<String, dynamic>>[],
+          SyncTables.holdings: const <Map<String, dynamic>>[],
+          SyncTables.transactions: [
+            {
+              'id': 1,
+              'accountId': 1,
+              'holdingId': 1,
+              'type': 'buy',
+              'amount': 1000.0,
+              'currency': 'CNY',
+              'occurredAt': t1,
+              'updatedAt': t1,
+            },
+          ],
+          SyncTables.snapshots: [
+            {
+              'date': '2026-06-01',
+              'currency': 'CNY',
+              'totalValue': 1050.0,
+              'totalCost': 1000.0,
+              'liabilities': 0.0,
+              'createdAt': t3,
+              'updatedAt': t3,
+            },
+          ],
+          SyncTables.alertRules: const <Map<String, dynamic>>[],
+        },
+        remote: {
+          SyncTables.accounts: const <Map<String, dynamic>>[],
+          SyncTables.holdings: const <Map<String, dynamic>>[],
+          SyncTables.transactions: [
+            {
+              'id': 1,
+              'accountId': 1,
+              'holdingId': 1,
+              'type': 'buy',
+              'amount': 1000.0,
+              'currency': 'CNY',
+              'occurredAt': t1,
+              'updatedAt': t2,
+            },
+          ],
+          SyncTables.snapshots: [
+            {
+              'date': '2026-06-01',
+              'currency': 'CNY',
+              'totalValue': 1000.0,
+              'totalCost': 1000.0,
+              'liabilities': 0.0,
+              'createdAt': t1,
+              'updatedAt': t1,
+            },
+          ],
+          SyncTables.alertRules: const <Map<String, dynamic>>[],
+        },
+        remoteTombstones: const [],
+        localTombstones: const [],
+      );
+      expect(outcome1.transactionsChanged, isTrue);
+      expect(outcome1.tables[SyncTables.snapshots]!.single['totalValue'], 1050.0);
+
+      // Case 2: Remote updates txn 1 (with rebuilt snapshot at t2), while local
+      // deleted txn 9 (tombstoned, absent from merged) and has a snapshot at t3.
+      // Because merged.length (1) != remote.length (2), localTransactionsNewer
+      // must be true so remote's snapshot (which still includes deleted txn 9)
+      // does NOT overwrite local's snapshot!
+      final outcome2 = const SyncMerger().merge(
+        local: {
+          SyncTables.accounts: const <Map<String, dynamic>>[],
+          SyncTables.holdings: const <Map<String, dynamic>>[],
+          SyncTables.transactions: [
+            {
+              'id': 1,
+              'accountId': 1,
+              'holdingId': 1,
+              'type': 'buy',
+              'amount': 1000.0,
+              'currency': 'CNY',
+              'occurredAt': t1,
+              'updatedAt': t1,
+            },
+          ],
+          SyncTables.snapshots: [
+            {
+              'date': '2026-06-01',
+              'currency': 'CNY',
+              'totalValue': 1000.0,
+              'totalCost': 1000.0,
+              'liabilities': 0.0,
+              'createdAt': t3,
+              'updatedAt': t3,
+            },
+          ],
+          SyncTables.alertRules: const <Map<String, dynamic>>[],
+        },
+        remote: {
+          SyncTables.accounts: const <Map<String, dynamic>>[],
+          SyncTables.holdings: const <Map<String, dynamic>>[],
+          SyncTables.transactions: [
+            {
+              'id': 1,
+              'accountId': 1,
+              'holdingId': 1,
+              'type': 'buy',
+              'amount': 1000.0,
+              'currency': 'CNY',
+              'occurredAt': t1,
+              'updatedAt': t2,
+            },
+            {
+              'id': 9,
+              'accountId': 1,
+              'holdingId': 1,
+              'type': 'buy',
+              'amount': 500.0,
+              'currency': 'CNY',
+              'occurredAt': t1,
+              'updatedAt': t1,
+            },
+          ],
+          SyncTables.snapshots: [
+            {
+              'date': '2026-06-01',
+              'currency': 'CNY',
+              'totalValue': 1500.0,
+              'totalCost': 1500.0,
+              'liabilities': 0.0,
+              'createdAt': t2,
+              'updatedAt': t2,
+            },
+          ],
+          SyncTables.alertRules: const <Map<String, dynamic>>[],
+        },
+        remoteTombstones: const [],
+        localTombstones: [
+          TombstoneEntry(
+            table: SyncTables.transactions,
+            rowKey: '9',
+            deletedAt: DateTime(2026, 6, 1, 11, 0, 0),
+          ),
+        ],
+      );
+      expect(outcome2.tables[SyncTables.transactions]!.map((r) => r['id']), [1]);
+      expect(outcome2.transactionsChanged, isTrue);
+      expect(outcome2.tables[SyncTables.snapshots]!.single['totalValue'], 1000.0);
+    },
+  );
+
+  test(
+    'CachingHistoryDataSource does not poison disjoint gap coverage or persist inverted today window',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      final calls = <String>[];
+      final upstream = _RecordingHistorySource((symbol, from, to) async {
+        calls.add('${todayKey(from)}..${todayKey(to)}');
+        final map = <String, double>{};
+        for (
+          var d = DateTime(from.year, from.month, from.day);
+          !d.isAfter(to);
+          d = DateTime(d.year, d.month, d.day + 1)
+        ) {
+          // Simulate unsettled today: omit 2026-06-10.
+          final k = todayKey(d);
+          if (k != '2026-06-10') map[k] = 10.0;
+        }
+        return map;
+      });
+
+      final cache = CachingHistoryDataSource(
+        dao: dao,
+        upstream: upstream,
+        clock: () => DateTime(2026, 6, 10, 10, 0),
+      );
+
+      // Fetch unsettled today only -> must NOT persist inverted coverage (from > to).
+      final todayRes = await cache.fetch(
+        '000001',
+        DateTime(2026, 6, 10),
+        DateTime(2026, 6, 10),
+      );
+      expect(todayRes, isEmpty);
+      expect(
+        await dao.getSetting('price_hist_cov:eastmoney:000001'),
+        isNull,
+      );
+
+      // Fetch recent range [2025-06-01, 2025-06-05], then disjoint older range
+      // [2025-01-01, 2025-01-05]. The unfetched gap [2025-03-01, 2025-03-05]
+      // must still hit upstream instead of being falsely treated as cached.
+      calls.clear();
+      await cache.fetch('000001', DateTime(2025, 6, 1), DateTime(2025, 6, 5));
+      await cache.fetch('000001', DateTime(2025, 1, 1), DateTime(2025, 1, 5));
+      expect(calls, ['2025-06-01..2025-06-05', '2025-01-01..2025-01-05']);
+
+      final gapRes = await cache.fetch(
+        '000001',
+        DateTime(2025, 3, 1),
+        DateTime(2025, 3, 5),
+      );
+      expect(gapRes.length, 5);
+      expect(calls.length, 3);
+    },
+  );
+
+  test(
+    'Eastmoney sources preserve 0.00% flat-day prevClose, TencentHistorySource handles uppercase US symbols, and sliceTrackingSeries preserves day-1 profit on short 1M range',
+    () async {
+      // 1. EastmoneySource 0.00% flat day
+      final emClient = MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'Data': {
+              'LSJZList': [
+                {'FSRQ': '2026-06-01', 'DWJZ': '1.2345', 'JZZZL': '0.00'},
+              ],
+            },
+          }),
+          200,
+        ),
+      );
+      final emQuote = (await EastmoneySource(client: emClient).fetch(['000001'])).single;
+      expect(emQuote.isSuccess, isTrue);
+      expect(emQuote.prevClose, closeTo(1.2345, 1e-6));
+      expect(emQuote.change, closeTo(0.0, 1e-6));
+
+      // 2. EastmoneyFundQuoteSource 0.00% flat day
+      final emMobClient = MockClient(
+        (_) async => http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'Datas': [
+                {
+                  'FCODE': '000001',
+                  'SHORTNAME': '平盘债基',
+                  'PDATE': '2026-06-01',
+                  'NAV': '1.2345',
+                  'NAVCHGRT': '0.00',
+                },
+              ],
+            }),
+          ),
+          200,
+        ),
+      );
+      final emMobQuote =
+          (await EastmoneyFundQuoteSource(client: emMobClient).fetch(['000001']))
+              .single;
+      expect(emMobQuote.isSuccess, isTrue);
+      expect(emMobQuote.prevClose, closeTo(1.2345, 1e-6));
+      expect(emMobQuote.change, closeTo(0.0, 1e-6));
+
+      // 3. TencentHistorySource uppercase US symbol (USAAPL)
+      final txClient = MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('qt.gtimg.cn/q=usAAPL')) {
+          return http.Response('v_usAAPL="200~Apple~AAPL.OQ~230.0";', 200);
+        }
+        if (u.contains('usAAPL.OQ')) {
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'usAAPL.OQ': {
+                  'qfqday': [
+                    ['2026-06-01', '228.0', '231.0', '232.0', '227.0', '100'],
+                  ],
+                },
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('', 404);
+      });
+      final hist = await TencentHistorySource(client: txClient).fetch(
+        'USAAPL',
+        DateTime(2026, 6, 1),
+        DateTime(2026, 6, 1),
+      );
+      expect(hist['2026-06-01'], closeTo(231.0, 1e-6));
+
+      // 4. sliceTrackingSeries with TrackingRange.m1 when startIdx == 0
+      final shortSeries = [
+        TrackingPoint(
+          date: '2026-06-01',
+          marketValue: 1100,
+          costBasis: 1000,
+          liabilities: 0,
+          cumulativeProfit: 100,
+          dailyProfit: 100,
+        ),
+        TrackingPoint(
+          date: '2026-06-05',
+          marketValue: 1150,
+          costBasis: 1000,
+          liabilities: 0,
+          cumulativeProfit: 150,
+          dailyProfit: 50,
+        ),
+      ];
+      final slicedM1 = sliceTrackingSeries(shortSeries, TrackingRange.m1);
+      expect(slicedM1.first.cumulativeProfit, closeTo(100.0, 1e-6));
+      expect(slicedM1.last.cumulativeProfit, closeTo(150.0, 1e-6));
+    },
+  );
+
+  test(
+    'MarketService concurrent refreshAll waits for in-flight refreshLive and still refreshes mutual funds',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '场外基金',
+          assetType: AssetType.mutualFund.storageName,
+          marketSource: const Value('eastmoney'),
+          symbol: const Value('000001'),
+          quantity: const Value(100),
+          costPrice: const Value(1.0),
+          latestPrice: const Value(1.0),
+          currency: const Value('CNY'),
+        ),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: 'BTC',
+          assetType: AssetType.crypto.storageName,
+          marketSource: const Value('coingecko'),
+          symbol: const Value('bitcoin'),
+          quantity: const Value(1),
+          costPrice: const Value(500000),
+          latestPrice: const Value(500000),
+          currency: const Value('CNY'),
+        ),
+      );
+
+      final gate = Completer<void>();
+      final cgSource = _DelayedQuoteSource(
+        MarketSource.coingecko,
+        gate: gate.future,
+        price: 510000,
+      );
+      final emSource = _DelayedQuoteSource(
+        MarketSource.eastmoney,
+        price: 1.25,
+      );
+      final service = MarketService(
+        dao,
+        sources: {
+          MarketSource.coingecko: cgSource,
+          MarketSource.eastmoney: emSource,
+        },
+      );
+
+      final liveFuture = service.refreshLive();
+      // Start full refresh while liveOnly is still in flight.
+      final fullFuture = service.refreshAll();
+      gate.complete();
+      await Future.wait([liveFuture, fullFuture]);
+
+      // Mutual fund must have been refreshed by refreshAll even though
+      // refreshLive skipped it!
+      expect(emSource.calls, 1);
+      final holdings = await dao.getHoldings();
+      final fund = holdings.firstWhere((h) => h.symbol == '000001');
+      expect(fund.latestPrice, closeTo(1.25, 1e-6));
+    },
+  );
+
+  test(
+    'SnapshotService settles yesterday mutual-fund NAV on quoteDate instead of leaking onto T+1, and settles pre-close A-share snapshots',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      final fundId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '场外债基',
+          assetType: AssetType.mutualFund.storageName,
+          marketSource: const Value('eastmoney'),
+          symbol: const Value('000001'),
+          quantity: const Value(1000),
+          costPrice: const Value(1.0),
+          latestPrice: const Value(1.0),
+          currency: const Value('CNY'),
+          purchaseDate: Value(DateTime(2026, 12, 1)),
+        ),
+      );
+      final stockId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '测试股票',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh600519'),
+          quantity: const Value(100),
+          costPrice: const Value(10.0),
+          latestPrice: const Value(10.0),
+          currency: const Value('CNY'),
+          purchaseDate: Value(DateTime(2026, 12, 1)),
+        ),
+      );
+
+      // Day T-2 (2026-12-21): baseline snapshot @ fund=1.00, stock=10.00.
+      await SnapshotService(
+        dao,
+        clock: () => DateTime.utc(2026, 12, 21, 14, 0), // 22:00 CST
+      ).ensureTodaySnapshot(force: true);
+
+      // Day T-1 (2026-12-22 14:00 CST = 06:00 UTC): opened app before A-share
+      // close (15:00) and before fund NAV release (21:00), so snapshot froze
+      // on stale fund=1.00 and midday stock=10.00.
+      await SnapshotService(
+        dao,
+        clock: () => DateTime.utc(2026, 12, 22, 6, 0), // 14:00 CST
+      ).ensureTodaySnapshot(force: true);
+
+      // Day T (2026-12-23 10:00 CST = 02:00 UTC):
+      // - Mutual fund publishes official 2026-12-22 NAV = 1.02 (+20 CNY).
+      // - A-share opens on 2026-12-23 with prevClose = 10.50 (+50 on 12-22)
+      //   and live price = 10.60 (+10 on 12-23).
+      final market = MarketService(
+        dao,
+        sources: {
+          MarketSource.eastmoney: _DatedQuoteSource(
+            MarketSource.eastmoney,
+            price: 1.02,
+            quoteDate: '2026-12-22',
+            prevClose: 1.00,
+          ),
+          MarketSource.sina: _DatedQuoteSource(
+            MarketSource.sina,
+            price: 10.60,
+            quoteDate: '2026-12-23',
+            prevClose: 10.50,
+          ),
+        },
+      );
+      final refresh = await market.refreshAll();
+      expect(refresh.failed, 0);
+
+      // MarketService must also persist the immutable dated fund NAV to PriceHistory.
+      final persistedHist = await dao.getPriceHistory(
+        MarketSource.eastmoney.storageName,
+        '000001',
+      );
+      expect(persistedHist['2026-12-22'], closeTo(1.02, 1e-6));
+
+      // Also simulate a same-day buy of +500 fund shares on 2026-12-23:
+      // 2026-12-22 must still settle using 1000 replayed shares, NOT 1500!
+      await TransactionService(dao).record(
+        accountId: accId,
+        holdingId: fundId,
+        type: TransactionType.buy,
+        quantity: 500,
+        price: 1.02,
+        amount: 510,
+        occurredAt: DateTime(2026, 12, 23, 9, 30),
+      );
+
+      await SnapshotService(
+        dao,
+        clock: () => DateTime.utc(2026, 12, 23, 2, 0), // 10:00 CST
+      ).ensureTodaySnapshot(force: true);
+
+      final snaps = await dao.getSnapshots();
+      final byDate = {for (final s in snaps) s.date: s};
+      final daily = const DailyEarningsCalculator().compute(snaps);
+      final dailyByDate = {for (final d in daily) d.date: d};
+
+      // 2026-12-21 baseline untouched (1000 + 1000 = 2000).
+      expect(byDate['2026-12-21']!.totalValue, closeTo(2000.0, 1e-6));
+      // 2026-12-22 settled: fund 1000*1.02=1020 (+20) + stock 100*10.50=1050 (+50) = 2070.
+      expect(byDate['2026-12-22']!.totalValue, closeTo(2070.0, 1e-6));
+      expect(dailyByDate['2026-12-22']!.profit, closeTo(70.0, 1e-6));
+      // 2026-12-23: fund gain is 0 (already attributed to 12-22!), stock gain is +10.
+      expect(dailyByDate['2026-12-23']!.profit, closeTo(10.0, 1e-6));
+
+      // Per-holding breakdown confirms fund=0 on 12-23 and +20 on 12-22.
+      final bd22 = earningsBreakdownOf(
+        snaps,
+        '2026-12-22',
+        transactions: await dao.getTransactions(),
+      );
+      final bd23 = earningsBreakdownOf(
+        snaps,
+        '2026-12-23',
+        transactions: await dao.getTransactions(),
+      );
+      expect(
+        bd22.rows.firstWhere((r) => r.holdingId == fundId).profit,
+        closeTo(20.0, 1e-6),
+      );
+      expect(
+        bd23.rows.firstWhere((r) => r.holdingId == fundId).profit,
+        closeTo(0.0, 1e-6),
+      );
+      expect(
+        bd22.rows.firstWhere((r) => r.holdingId == stockId).profit,
+        closeTo(50.0, 1e-6),
+      );
+      expect(
+        bd23.rows.firstWhere((r) => r.holdingId == stockId).profit,
+        closeTo(10.0, 1e-6),
+      );
+    },
+  );
+
+  test(
+    'SnapshotService does NOT overwrite post-close A-share snapshot with next-day ex-dividend prevClose, and Eastmoney CachingHistoryDataSource does not cache unpublished yesterday',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '除息股',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh600000'),
+          quantity: const Value(100),
+          costPrice: const Value(10.0),
+          latestPrice: const Value(10.0),
+          currency: const Value('CNY'),
+          purchaseDate: Value(DateTime(2026, 12, 1)),
+        ),
+      );
+
+      // Yesterday snapshot written AFTER 15:05 CST (16:00 CST = 08:00 UTC):
+      // already has official close 10.00.
+      await SnapshotService(
+        dao,
+        clock: () => DateTime.utc(2026, 12, 22, 8, 0),
+      ).ensureTodaySnapshot(force: true);
+
+      // Next morning ex-dividend: Sina reports adjusted prevClose = 9.50.
+      await MarketService(
+        dao,
+        sources: {
+          MarketSource.sina: _DatedQuoteSource(
+            MarketSource.sina,
+            price: 9.60,
+            quoteDate: '2026-12-23',
+            prevClose: 9.50,
+          ),
+        },
+      ).refreshAll();
+      await SnapshotService(
+        dao,
+        clock: () => DateTime.utc(2026, 12, 23, 2, 0),
+      ).ensureTodaySnapshot(force: true);
+
+      final snap22 = await dao.getSnapshot('2026-12-22', 'CNY');
+      // Must remain untouched at 1000.0 (not overwritten to 950.0).
+      expect(snap22!.totalValue, closeTo(1000.0, 1e-6));
+
+      // Multi-day trading gap guard: Wednesday 2026-12-16 frozen pre-close,
+      // Thursday 2026-12-17 skipped, Friday 2026-12-18 opens with prevClose = 11.0.
+      // Wednesday must NOT be overwritten with Thursday's close!
+      final gapDb = AppDatabase(NativeDatabase.memory());
+      addTearDown(gapDb.close);
+      final gapDao = AssetDao(gapDb);
+      final gapAcc = await gapDao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      final yuebaoId = await gapDao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: gapAcc,
+          name: '余额宝',
+          assetType: AssetType.liquidWealth.storageName,
+          quantity: const Value(1000),
+          costPrice: const Value(900), // carries +100 profit
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+          purchaseDate: Value(DateTime(2026, 12, 1)),
+        ),
+      );
+      final gapFundId = await gapDao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: gapAcc,
+          name: '场外基金',
+          assetType: AssetType.mutualFund.storageName,
+          marketSource: const Value('eastmoney'),
+          symbol: const Value('000003'),
+          quantity: const Value(1000),
+          costPrice: const Value(1.0),
+          latestPrice: const Value(1.0),
+          currency: const Value('CNY'),
+          purchaseDate: Value(DateTime(2026, 12, 1)),
+        ),
+      );
+      await gapDao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: gapAcc,
+          name: '跨日股票',
+          assetType: AssetType.stock.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh600001'),
+          quantity: const Value(100),
+          costPrice: const Value(10.0),
+          latestPrice: const Value(10.0),
+          currency: const Value('CNY'),
+          purchaseDate: Value(DateTime(2026, 12, 1)),
+        ),
+      );
+      // Record snapshot on 2026-12-15, then spend from 余额宝 on 2026-12-16 so
+      // 2026-12-16 carries non-zero cumulative profitAdjustment (+10)!
+      await SnapshotService(
+        gapDao,
+        clock: () => DateTime.utc(2026, 12, 15, 14, 0),
+      ).ensureTodaySnapshot(force: true);
+      await TransactionService(gapDao).record(
+        accountId: gapAcc,
+        cashTargetId: yuebaoId,
+        type: TransactionType.expense,
+        amount: 100,
+        occurredAt: DateTime.utc(2026, 12, 16, 4, 0),
+      );
+      // Align transaction updatedAt with simulated clock on 2026-12-16.
+      final expTxn = (await gapDao.getTransactions()).single;
+      await gapDao.updateTransaction(
+        expTxn,
+        now: DateTime.utc(2026, 12, 16, 4, 0),
+      );
+      // Clear dirty flag (same-day expense doesn't invalidate history).
+      await gapDao.setSetting(historySyncDirtyKey, historyDirtyClear);
+      // Wednesday 2026-12-16 14:00 CST (pre-close, non-zero profitAdjustment).
+      await SnapshotService(
+        gapDao,
+        clock: () => DateTime.utc(2026, 12, 16, 6, 0),
+      ).ensureTodaySnapshot(force: true);
+      expect(
+        (await gapDao.getSnapshot('2026-12-16', 'CNY'))!.profitAdjustment,
+        closeTo(10.0, 1e-6),
+      );
+
+      // Friday 2026-12-18 10:00 CST: fund publishes 2026-12-16 NAV = 1.05
+      // (must settle 12-16 EVEN WITH non-zero profitAdjustment!), while stock
+      // opens Friday with Thursday's prevClose = 11.0 (must NOT overwrite 12-16!).
+      await MarketService(
+        gapDao,
+        sources: {
+          MarketSource.eastmoney: _DatedQuoteSource(
+            MarketSource.eastmoney,
+            price: 1.05,
+            quoteDate: '2026-12-16',
+          ),
+          MarketSource.sina: _DatedQuoteSource(
+            MarketSource.sina,
+            price: 11.2,
+            quoteDate: '2026-12-18',
+            prevClose: 11.0,
+          ),
+        },
+      ).refreshAll();
+      await SnapshotService(
+        gapDao,
+        clock: () => DateTime.utc(2026, 12, 18, 2, 0),
+      ).ensureTodaySnapshot(force: true);
+
+      final snap16 = (await gapDao.getSnapshot('2026-12-16', 'CNY'))!;
+      final vals16 = snapshotHoldingValues(snap16)!;
+      // Fund settled to 1050.0 despite non-zero profitAdjustment (+10)!
+      expect(
+        vals16.firstWhere((v) => v.holdingId == gapFundId).value,
+        closeTo(1050.0, 1e-6),
+      );
+      // Stock stayed at 1000.0 (Thursday's prevClose 11.0 did NOT overwrite Wed!).
+      expect(
+        vals16.firstWhere((v) => v.name == '跨日股票').value,
+        closeTo(1000.0, 1e-6),
+      );
+      expect(snap16.profitAdjustment, closeTo(10.0, 1e-6));
+
+      // Eastmoney CachingHistoryDataSource: when fetching on 2026-12-23 while
+      // upstream only has up to 2026-12-21 (QDII / delayed CDN), coverage must
+      // NOT advance to 2026-12-22 so a later call picks up 2026-12-22.
+      var published22 = false;
+      var fetchCount = 0;
+      final cache = CachingHistoryDataSource(
+        dao: dao,
+        clock: () => DateTime(2026, 12, 23, 9, 0),
+        upstream: _RecordingHistorySource((symbol, from, to) async {
+          fetchCount++;
+          return {
+            '2026-12-21': 1.00,
+            if (published22) '2026-12-22': 1.03,
+          };
+        }),
+      );
+      final first = await cache.fetch(
+        '000002',
+        DateTime(2026, 12, 21),
+        DateTime(2026, 12, 22),
+      );
+      expect(first, {'2026-12-21': 1.00});
+      expect(fetchCount, 1);
+
+      published22 = true;
+      final second = await cache.fetch(
+        '000002',
+        DateTime(2026, 12, 21),
+        DateTime(2026, 12, 22),
+      );
+      expect(second, {'2026-12-21': 1.00, '2026-12-22': 1.03});
+      expect(fetchCount, 2);
+    },
+  );
+
+  test(
+    'CachingHistoryDataSource fails on empty historical tail, never freezes intraday today bar, and heals qfq scale drift',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+
+      var mode = 'initial';
+      var calls = 0;
+      final upstream = _SinaRecordingHistorySource((symbol, from, to) async {
+        calls++;
+        if (mode == 'initial') {
+          return {
+            '2026-06-01': 10.0,
+            '2026-06-02': 10.2,
+            '2026-06-03': 10.5, // intraday bar on today
+          };
+        }
+        if (mode == 'post_close') {
+          return {
+            '2026-06-01': 10.0,
+            '2026-06-02': 10.2,
+            '2026-06-03': 10.8, // closing bar on today
+          };
+        }
+        if (mode == 'waf_empty') {
+          return const {};
+        }
+        // qfq rescaled after dividend/split (-5% across history)
+        return {
+          for (
+            var d = DateTime(from.year, from.month, from.day);
+            !d.isAfter(to);
+            d = DateTime(d.year, d.month, d.day + 1)
+          )
+            todayKey(d): 9.5,
+        };
+      });
+
+      var now = DateTime(2026, 6, 3, 10, 30);
+      final cache = CachingHistoryDataSource(
+        dao: dao,
+        upstream: upstream,
+        clock: () => now,
+      );
+
+      // 1. Midday fetch on 06-03 must NOT freeze today (06-03) in coverage.
+      final midday = await cache.fetch(
+        'sh518880',
+        DateTime(2026, 6, 1),
+        DateTime(2026, 6, 3),
+      );
+      expect(midday['2026-06-03'], closeTo(10.5, 1e-6));
+      expect(
+        await dao.getSetting('price_hist_cov:quote:sina:sh518880'),
+        '2026-06-01|2026-06-02',
+      );
+
+      // Post-close fetch on same day must hit upstream and get 10.8.
+      mode = 'post_close';
+      now = DateTime(2026, 6, 3, 16, 0);
+      final postClose = await cache.fetch(
+        'sh518880',
+        DateTime(2026, 6, 1),
+        DateTime(2026, 6, 3),
+      );
+      expect(postClose['2026-06-03'], closeTo(10.8, 1e-6));
+      expect(calls, 2);
+
+      // 2. Multi-day gap (now = 06-08, cov.to = 06-02 < yesterday 06-07):
+      // empty upstream response (WAF 501) must throw instead of silently
+      // serving stale cache.
+      mode = 'waf_empty';
+      now = DateTime(2026, 6, 8, 10, 0);
+      await expectLater(
+        () => cache.fetch(
+          'sh518880',
+          DateTime(2026, 6, 1),
+          DateTime(2026, 6, 8),
+        ),
+        throwsStateError,
+      );
+
+      // 3. qfq scale drift on overlapping bar triggers full-window refresh
+      // so old (10.0) and new (9.5) scales are never stitched together.
+      mode = 'rescaled';
+      final healed = await cache.fetch(
+        'sh518880',
+        DateTime(2026, 6, 1),
+        DateTime(2026, 6, 8),
+      );
+      expect(healed['2026-06-01'], closeTo(9.5, 1e-6));
+      expect(healed['2026-06-08'], closeTo(9.5, 1e-6));
+    },
+  );
+
+  test(
+    'HistoryBackfillService aligns Tencent qfq history with recorded splits so pre-split value is not divided by ratio^2',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '证券', type: 'general'),
+      );
+      final hId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '拆股ETF',
+          assetType: AssetType.etf.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh510300'),
+          quantity: const Value(200), // post-split 200 shares
+          costPrice: const Value(10.0), // post-split unit cost 10
+          costRecorded: const Value(true),
+          latestPrice: const Value(10.0),
+          currency: const Value('CNY'),
+          purchaseDate: Value(DateTime(2026, 5, 30)),
+        ),
+      );
+      // Recorded 2-for-1 split on 2026-06-01.
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(hId),
+          type: TransactionType.split.storageName,
+          amount: 2.0,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 6, 1, 9, 0),
+        ),
+      );
+
+      final backfill = HistoryBackfillService(
+        dao,
+        enableLocalCache: false,
+        sources: {
+          // Tencent qfq history already has 10.0 both before & after split.
+          MarketSource.sina: _SinaRecordingHistorySource((s, from, to) async => {
+            '2026-05-30': 10.0,
+            '2026-05-31': 10.0,
+            '2026-06-01': 10.0,
+            '2026-06-02': 10.0,
+          }),
+        },
+      );
+      final res = await backfill.backfill(
+        now: DateTime(2026, 6, 2, 16, 0),
+        forceRebuild: true,
+      );
+      expect(res.ok, isTrue);
+
+      final snaps = {
+        for (final s in await dao.getSnapshots()) s.date: s,
+      };
+      // Pre-split (100 shares * (10.0 qfq * 2.0) = 2000) == post-split (200 * 10.0 = 2000).
+      expect(snaps['2026-05-31']!.totalValue, closeTo(2000.0, 1e-6));
+      expect(snaps['2026-06-01']!.totalValue, closeTo(2000.0, 1e-6));
+      expect(snaps['2026-06-02']!.totalValue, closeTo(2000.0, 1e-6));
+    },
+  );
+
+  test(
+    'LegacyCashSaleMigration guards drained transfer-target cash B and unmigrated drained-yield downstream sells',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      // Case 1: Pure Cash A -> transfer to Cash B -> Cash B drained (qty=0).
+      final cashA = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '现金A',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(0),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      final cashB = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '现金B',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(0),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      final stockX = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '股票X',
+          assetType: AssetType.stock.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(10),
+          costRecorded: const Value(true),
+          latestPrice: const Value(12),
+          currency: const Value('CNY'),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(stockX),
+          cashTargetId: Value(cashA),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(12),
+          amount: 1200,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 5),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(cashA),
+          cashSourceId: Value(cashA),
+          cashTargetId: Value(cashB),
+          type: TransactionType.transferOut.storageName,
+          amount: 1200,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 1, 6),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+
+      // Case 2: Pure Cash C (active) -> buy Stock B -> legacy sell Stock B into
+      // drained 余额宝 Y. Must skip normalizing buyB so +200 is not double-counted.
+      final cashC = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '现金C',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(2000),
+          costPrice: const Value(2000),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      final yuebaoY = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '余额宝Y',
+          assetType: AssetType.liquidWealth.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(0),
+          costRecorded: const Value(true),
+          latestPrice: const Value(1),
+          currency: const Value('CNY'),
+        ),
+      );
+      final stockC1 = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '股票C1',
+          assetType: AssetType.stock.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(10),
+          costRecorded: const Value(true),
+          latestPrice: const Value(12),
+          currency: const Value('CNY'),
+        ),
+      );
+      final stockB = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '股票B',
+          assetType: AssetType.stock.storageName,
+          quantity: const Value(0),
+          costPrice: const Value(10),
+          costRecorded: const Value(true),
+          latestPrice: const Value(13),
+          currency: const Value('CNY'),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(stockC1),
+          cashTargetId: Value(cashC),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(12),
+          amount: 1200,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 2, 1),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+      final buyBId = await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(stockB),
+          cashSourceId: Value(cashC),
+          type: TransactionType.buy.storageName,
+          quantity: const Value(100),
+          price: const Value(12),
+          amount: 1200,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 2, 2),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+      await dao.createTransaction(
+        TransactionsCompanion.insert(
+          accountId: accId,
+          holdingId: Value(stockB),
+          cashTargetId: Value(yuebaoY),
+          type: TransactionType.sell.storageName,
+          quantity: const Value(100),
+          price: const Value(13),
+          amount: 1300,
+          currency: const Value('CNY'),
+          occurredAt: DateTime(2026, 2, 3),
+          costMoved: const Value(true),
+          costMovedAmount: const Value(1000),
+          internalMove: const Value(true),
+        ),
+      );
+
+      await LegacyCashSaleMigration(dao).apply(now: DateTime(2026, 3, 1));
+
+      // Drained Cash B must keep costPrice == 0 (never +200 phantom loss).
+      expect((await dao.getHolding(cashB))!.costPrice, closeTo(0.0, 1e-6));
+      // buyB must NOT be normalized (kept at 1000) because sellB into drained
+      // 余额宝Y cannot absorb the propagated +200 delta.
+      final buyBRow = (await dao.getTransactions()).firstWhere(
+        (t) => t.id == buyBId,
+      );
+      expect(buyBRow.costMovedAmount, closeTo(1000.0, 1e-6));
+    },
+  );
+
+  test(
+    'SyncMerger prefers remote rebuilt snapshots on remote-only transaction deletions, and createHolding/importJson keep dirty flags accurate',
+    () async {
+      final t1 = DateTime(2026, 6, 1, 10, 0, 0).toIso8601String();
+      final t2 = DateTime(2026, 6, 1, 11, 0, 0).toIso8601String();
+      final t3 = DateTime(2026, 6, 1, 12, 0, 0).toIso8601String();
+      final outcome = const SyncMerger().merge(
+        local: {
+          SyncTables.accounts: const <Map<String, dynamic>>[],
+          SyncTables.holdings: const <Map<String, dynamic>>[],
+          SyncTables.transactions: [
+            {
+              'id': 1,
+              'accountId': 1,
+              'holdingId': 1,
+              'type': 'buy',
+              'amount': 1000.0,
+              'currency': 'CNY',
+              'occurredAt': t1,
+              'updatedAt': t1,
+            },
+          ],
+          SyncTables.snapshots: [
+            {
+              'date': '2026-06-01',
+              'currency': 'CNY',
+              'totalValue': 1000.0,
+              'totalCost': 1000.0,
+              'liabilities': 0.0,
+              'createdAt': t3, // Stale local pre-deletion snapshot
+              'updatedAt': t3,
+            },
+          ],
+          SyncTables.alertRules: const <Map<String, dynamic>>[],
+        },
+        remote: {
+          SyncTables.accounts: const <Map<String, dynamic>>[],
+          SyncTables.holdings: const <Map<String, dynamic>>[],
+          SyncTables.transactions: const <Map<String, dynamic>>[],
+          SyncTables.snapshots: [
+            {
+              'date': '2026-06-01',
+              'currency': 'CNY',
+              'totalValue': 0.0,
+              'totalCost': 0.0,
+              'liabilities': 0.0,
+              'createdAt': t2, // Rebuilt after remote deletion at t2
+              'updatedAt': t2,
+            },
+          ],
+          SyncTables.alertRules: const <Map<String, dynamic>>[],
+        },
+        remoteTombstones: [
+          TombstoneEntry(
+            table: SyncTables.transactions,
+            rowKey: '1',
+            deletedAt: DateTime(2026, 6, 1, 11, 0, 0),
+          ),
+        ],
+        localTombstones: const [],
+      );
+      expect(outcome.tables[SyncTables.transactions], isEmpty);
+      expect(outcome.tables[SyncTables.snapshots]!.single['totalValue'], 0.0);
+
+      // Same-day createHolding must NOT dirty history; backdated one MUST.
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      final txSvc = TransactionService(dao);
+      await txSvc.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '今日新建',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(500),
+          costPrice: const Value(500),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime.now()),
+        ),
+      );
+      expect(await dao.getSetting(historySyncDirtyKey), isNull);
+
+      await txSvc.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: '补录旧持仓',
+          assetType: AssetType.cash.storageName,
+          quantity: const Value(500),
+          costPrice: const Value(500),
+          latestPrice: const Value(1),
+          purchaseDate: Value(DateTime.now().subtract(const Duration(days: 5))),
+        ),
+      );
+      expect(await dao.getSetting(historySyncDirtyKey), historyDirtySet);
+
+      // Restoring a backup with snapshots clears stale historySyncDirtyKey.
+      await SnapshotService(dao).ensureTodaySnapshot(force: true);
+      final json = await BackupService(dao).exportJson();
+      await dao.setSetting(historySyncDirtyKey, historyDirtySet);
+      final imported = await BackupService(dao).importJson(json);
+      expect(imported.ok, isTrue);
+      expect(await dao.getSetting(historySyncDirtyKey), historyDirtyClear);
+    },
+  );
+
+  test(
+    'HK/US quoteObservationIsToday & slash dates, FX force-refresh, CoinGecko USD conversion, and InstrumentDetailPage archived filter',
+    () async {
+      // 1. Slash HK date parsing
+      expect(parseMarketQuoteDate('2026/10/13 16:08:06'), '2026-10-13');
+
+      // 2. US afternoon live session on China National Day (2026-10-02 02:00 CST
+      //    == 2026-10-01 14:00 EDT) must count as today for US stocks.
+      final usSessionNow = DateTime.utc(2026, 10, 1, 18, 0);
+      expect(
+        quoteObservationIsToday(
+          usSessionNow,
+          fetchedAt: usSessionNow,
+          quoteDate: '2026-10-01',
+          source: MarketSource.sina,
+          symbol: 'sina:usAAPL',
+          currency: 'USD',
+        ),
+        isTrue,
+      );
+      // China-only holiday (2026-10-02 11:00 CST): HK market is open -> true.
+      final cnHolidayHkOpen = DateTime.utc(2026, 10, 2, 3, 0);
+      expect(
+        quoteObservationIsToday(
+          cnHolidayHkOpen,
+          fetchedAt: cnHolidayHkOpen,
+          quoteDate: '2026-10-02',
+          source: MarketSource.sina,
+          symbol: 'sina:hk00700',
+          currency: 'HKD',
+        ),
+        isTrue,
+      );
+      // HK-only holiday (2026-07-01 11:00 CST): HK market closed -> false.
+      final hkHoliday = DateTime.utc(2026, 7, 1, 3, 0);
+      expect(
+        quoteObservationIsToday(
+          hkHoliday,
+          fetchedAt: hkHoliday,
+          quoteDate: '2026-07-01',
+          source: MarketSource.sina,
+          symbol: 'sina:hk00700',
+          currency: 'HKD',
+        ),
+        isFalse,
+      );
+
+      // 3. CoinGecko CNY quote converted into USD for USD crypto holding, AND
+      //    MarketService.refreshAll() force-refreshes FX rates even within 24h TTL.
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accId = await dao.createAccount(
+        AccountsCompanion.insert(name: '默认', type: 'general'),
+      );
+      final btcId = await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accId,
+          name: 'Bitcoin',
+          assetType: AssetType.crypto.storageName,
+          marketSource: const Value('coingecko'),
+          symbol: const Value('bitcoin'),
+          quantity: const Value(1),
+          costPrice: const Value(90000),
+          latestPrice: const Value(95000),
+          currency: const Value('USD'),
+        ),
+      );
+      // Seed recent (within 24h TTL) cached USD FX = 7.00.
+      await dao.upsertPriceCache(
+        PriceCacheCompanion(
+          symbol: const Value('forex:USD'),
+          source: const Value('forex'),
+          name: const Value('USD'),
+          price: const Value(7.00),
+          currency: const Value('CNY'),
+          fetchedAt: Value(DateTime.now().subtract(const Duration(hours: 2))),
+        ),
+      );
+      final fxSource = _DatedQuoteSource(
+        MarketSource.forex,
+        price: 7.20,
+        quoteDate: todayKey(),
+      );
+      final cgSource = _DatedQuoteSource(
+        MarketSource.coingecko,
+        price: 720000.0, // CNY
+        quoteDate: todayKey(),
+      );
+      final mkt = MarketService(
+        dao,
+        sources: {
+          MarketSource.forex: fxSource,
+          MarketSource.coingecko: cgSource,
+        },
+      );
+      final res = await mkt.refreshAll();
+      expect(res.failed, 0);
+      // USD FX must have been force-refreshed from 7.00 -> 7.20!
+      final rates = await mkt.loadCnyRates(['USD']);
+      expect(rates['USD'], closeTo(7.20, 1e-6));
+      // BTC USD holding must store 720,000 / 7.20 = 100,000 USD (NOT 720,000!).
+      final btc = (await dao.getHolding(btcId))!;
+      expect(btc.latestPrice, closeTo(100000.0, 1e-4));
+    },
+  );
+
+  testWidgets(
+    'InstrumentDetailPage excludes archived holdings from merged totals when active holdings exist',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final dao = AssetDao(db);
+      final accA = await dao.createAccount(
+        AccountsCompanion.insert(name: '证券A', type: 'general'),
+      );
+      final accB = await dao.createAccount(
+        AccountsCompanion.insert(name: '证券B', type: 'general'),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accA,
+          name: '黄金ETF',
+          assetType: AssetType.etf.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh518880'),
+          quantity: const Value(1000),
+          costPrice: const Value(5.0),
+          latestPrice: const Value(6.0),
+          currency: const Value('CNY'),
+          archived: const Value(false),
+        ),
+      );
+      await dao.createHolding(
+        HoldingsCompanion.insert(
+          accountId: accB,
+          name: '黄金ETF',
+          assetType: AssetType.etf.storageName,
+          marketSource: const Value('sina'),
+          symbol: const Value('sh518880'),
+          quantity: const Value(500),
+          costPrice: const Value(5.0),
+          latestPrice: const Value(6.0),
+          currency: const Value('CNY'),
+          archived: const Value(true),
+        ),
+      );
+      final key = instrumentKeyForHolding(
+        (await dao.getHoldings()).first,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          hideAmountsProvider.overrideWith((ref) => false),
+          cnyRatesProvider.overrideWith((ref) async => const {}),
+          priceCacheProvider.overrideWith((ref) async => const {}),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: InstrumentDetailPage(instrumentKey: key),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Active value is 1000 * 6.0 = 6,000.00 (NOT 1500 * 6.0 = 9,000.00!).
+      expect(find.textContaining('6,000.00'), findsWidgets);
+      expect(find.textContaining('9,000.00'), findsNothing);
+    },
+  );
+}
+
+class _SinaRecordingHistorySource extends HistoryDataSource {
+  _SinaRecordingHistorySource(this._fn) : super(MarketSource.sina);
+  final Future<DailyPriceHistory> Function(String, DateTime, DateTime) _fn;
+
+  @override
+  Future<DailyPriceHistory> fetch(String symbol, DateTime from, DateTime to) =>
+      _fn(symbol, from, to);
+}
+
+class _DatedQuoteSource extends MarketDataSource {
+  _DatedQuoteSource(
+    super.source, {
+    required this.price,
+    required this.quoteDate,
+    this.prevClose,
+  });
+
+  final double price;
+  final String quoteDate;
+  final double? prevClose;
+
+  @override
+  Future<List<MarketQuote>> fetch(List<String> symbols) async => [
+    for (final s in symbols)
+      MarketQuote(
+        symbol: s,
+        source: source,
+        name: s,
+        price: price,
+        currency: 'CNY',
+        prevClose: prevClose,
+        change: prevClose == null ? null : price - prevClose!,
+        changePct: prevClose == null ? null : (price - prevClose!) / prevClose!,
+        quoteDate: quoteDate,
+        fetchedAt: DateTime.now(),
+      ),
+  ];
+}
+
+class _RecordingHistorySource extends HistoryDataSource {
+  _RecordingHistorySource(this._fn) : super(MarketSource.eastmoney);
+  final Future<DailyPriceHistory> Function(String, DateTime, DateTime) _fn;
+
+  @override
+  Future<DailyPriceHistory> fetch(String symbol, DateTime from, DateTime to) =>
+      _fn(symbol, from, to);
+}
+
+class _DelayedQuoteSource extends MarketDataSource {
+  _DelayedQuoteSource(super.source, {this.gate, required this.price});
+  final Future<void>? gate;
+  final double price;
+  int calls = 0;
+
+  @override
+  Future<List<MarketQuote>> fetch(List<String> symbols) async {
+    calls++;
+    if (gate != null) await gate;
+    return [
+      for (final s in symbols)
+        MarketQuote(
+          symbol: s,
+          source: source,
+          name: s,
+          price: price,
+          currency: 'CNY',
+          fetchedAt: DateTime.now(),
+        ),
+    ];
+  }
 }

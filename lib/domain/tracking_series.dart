@@ -231,7 +231,9 @@ List<TrackingPoint> sliceTrackingSeries(
       '${cutoffDate.day.toString().padLeft(2, '0')}';
 
   final startIdx = series.indexWhere((p) => p.date.compareTo(cutoffKey) >= 0);
-  if (startIdx <= 0) return _rebaseCumulative(series);
+  // When the entire holding history fits inside the selected window, preserve
+  // its opening-day cumulative profit just like TrackingRange.all.
+  if (startIdx <= 0) return series;
   // Keep one anchor point immediately before the cutoff when available so the
   // window starts smoothly from the prior baseline.
   final sliced = series.sublist(startIdx);

@@ -26,6 +26,8 @@ double? todayProfitOf(
     fetchedAt: row.fetchedAt,
     quoteDate: row.quoteDate,
     source: source,
+    symbol: row.symbol,
+    currency: row.currency,
   )) {
     return null;
   }
@@ -100,6 +102,8 @@ double? todayChangePctOf(
     fetchedAt: row.fetchedAt,
     quoteDate: row.quoteDate,
     source: source,
+    symbol: row.symbol,
+    currency: row.currency,
   )) {
     return null;
   }

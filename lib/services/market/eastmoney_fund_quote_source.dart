@@ -91,7 +91,6 @@ class EastmoneyFundQuoteSource extends MarketDataSource {
     final changePct = double.tryParse(row['NAVCHGRT']?.toString() ?? '');
     final prev = (changePct == null ||
             !changePct.isFinite ||
-            changePct == 0 ||
             changePct <= -100)
         ? null
         : nav / (1 + changePct / 100);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/formats.dart';
 import '../../domain/legacy_cash_sale_migration.dart';
 import '../../services/history_backfill_service.dart';
 import '../tokens.dart';
@@ -118,8 +119,12 @@ Future<void> showRebuildHistoryDialog(
     // daily return.
     await marketService.refreshAll();
     final now = DateTime.now();
+    // Only bump `backfillNow` past `migrationStamp` when it stays on today's
+    // calendar date; never generate future-dated snapshots if a peer had clock skew.
     final backfillNow =
-        migrationStamp != null && migrationStamp.isAfter(now)
+        migrationStamp != null &&
+            migrationStamp.isAfter(now) &&
+            todayKey(migrationStamp) == todayKey(now)
         ? migrationStamp
         : now;
     result =

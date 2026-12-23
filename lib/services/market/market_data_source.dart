@@ -51,7 +51,7 @@ class MarketQuote {
 
 String? parseMarketQuoteDate(Object? raw) {
   final match = RegExp(
-    r'^(\d{4})-?(\d{2})-?(\d{2})',
+    r'^(\d{4})[-/]?(\d{2})[-/]?(\d{2})',
   ).firstMatch(raw?.toString().trim() ?? '');
   if (match == null) return null;
   final key = '${match[1]}-${match[2]}-${match[3]}';

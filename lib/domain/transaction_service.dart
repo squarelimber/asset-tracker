@@ -274,7 +274,11 @@ class TransactionService {
       );
       if (!result.ok) throw ArgumentError(result.message);
     }
-    await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
+    // Only mark history dirty when the new holding's purchase date predates
+    // today; a same-day new holding does not invalidate earlier snapshots.
+    if (todayKey(when.toLocal()).compareTo(todayKey()) < 0) {
+      await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
+    }
     return id;
   });
 

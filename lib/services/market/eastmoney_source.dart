@@ -64,7 +64,6 @@ class EastmoneySource extends MarketDataSource {
       }
       final prev = (changePct == null ||
               !changePct.isFinite ||
-              changePct == 0 ||
               changePct <= -100)
           ? null
           : nav / (1 + changePct / 100);

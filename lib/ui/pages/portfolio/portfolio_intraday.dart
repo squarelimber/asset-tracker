@@ -105,7 +105,14 @@ Future<void> recordPortfolioSample(
 ) async {
   final marketTime = chinaMarketTime(now);
   final day = todayKey(marketTime);
-  final previous = todayKey(marketTime.subtract(const Duration(days: 1)));
+  // Snapshots are keyed by device-local date, so the prior-day baseline must
+  // be strictly before today's local snapshot date (prevents UTC-5 devices
+  // from loading today's live snapshot as yesterday's baseline during CST
+  // trading hours).
+  final localDay = DateTime(now.year, now.month, now.day);
+  final previous = todayKey(
+    DateTime(localDay.year, localDay.month, localDay.day - 1),
+  );
   final (baseline, holdings, transactions, restoreRevision) = await dao
       .transaction(
         () async => (

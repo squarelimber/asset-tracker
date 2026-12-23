@@ -34,7 +34,10 @@ class _PausedRates extends MarketService {
   final response = Completer<Map<String, double>>();
 
   @override
-  Future<Map<String, double>> loadCnyRates(List<String> currencies) {
+  Future<Map<String, double>> loadCnyRates(
+    List<String> currencies, {
+    bool force = false,
+  }) {
     requested.complete();
     return response.future;
   }

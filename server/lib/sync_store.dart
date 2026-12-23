@@ -208,16 +208,38 @@ class SyncStore {
     final archived = readRevision(targetRev);
     if (archived == null) return null;
     final current = read();
-    // Truncate to whole seconds matching Drift's SQLite DateTime storage so
-    // clients don't hit a sub-second LWW conflict loop after force-pull.
-    final nowUtc = DateTime.now().toUtc();
-    final nowIso = DateTime.utc(
-      nowUtc.year,
-      nowUtc.month,
-      nowUtc.day,
-      nowUtc.hour,
-      nowUtc.minute,
-      nowUtc.second,
+    // Truncate to whole seconds matching Drift's SQLite DateTime storage and
+    // advance strictly past any existing HEAD timestamp so LWW clients converge
+    // even when rollback happens within the same wall-clock second.
+    var maxCurrentSec = 0;
+    void trackIso(Object? raw) {
+      if (raw is! String) return;
+      final parsed = DateTime.tryParse(raw);
+      if (parsed == null) return;
+      final sec = parsed.toUtc().millisecondsSinceEpoch ~/ 1000;
+      if (sec > maxCurrentSec) maxCurrentSec = sec;
+    }
+
+    if (current != null) {
+      for (final val in current.snapshot.values) {
+        if (val is List) {
+          for (final item in val) {
+            if (item is Map) {
+              trackIso(item['updatedAt']);
+              trackIso(item['createdAt']);
+            }
+          }
+        }
+      }
+      for (final t in current.tombstones) {
+        if (t is Map) trackIso(t['deletedAt']);
+      }
+    }
+    final nowSec = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    final stampSec = nowSec > maxCurrentSec ? nowSec : maxCurrentSec + 1;
+    final nowIso = DateTime.fromMillisecondsSinceEpoch(
+      stampSec * 1000,
+      isUtc: true,
     ).toIso8601String();
 
     String rowKey(String table, Map<String, dynamic> row) {

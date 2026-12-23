@@ -269,7 +269,18 @@ class SyncService {
             deletedAt: t.deletedAt,
           );
         }
-        await _dao.setSetting(historySyncDirtyKey, historyDirtySet);
+        await _dao.backfillInstrumentsForAllHoldings();
+        final restoredSnapshots =
+            (remote.snapshot[SyncTables.snapshots] as List?) ?? const [];
+        final restoredHoldings =
+            (remote.snapshot[SyncTables.holdings] as List?) ?? const [];
+        await _dao.setSetting(
+          historySyncDirtyKey,
+          restoredSnapshots.isNotEmpty || restoredHoldings.isEmpty
+              ? historyDirtyClear
+              : historyDirtySet,
+        );
+        await _dao.setSetting(historyFullRebuildKey, '0');
         await _dao.setSetting(SyncSettingsKeys.lastRev, '${remote.rev}');
         await _dao.setSetting(
           SyncSettingsKeys.lastSyncAt,
@@ -439,7 +450,7 @@ class SyncService {
           final otherKey = other['legacySyncKey'] as String?;
           final incompatible = switch ((order, otherOrder, originalKey, otherKey)) {
             (final int a, final int b, _, _) => a != b,
-            (_, _, final String a, final String b) => a != b,
+            (_, _, final String a, final String b) => !_legacyKeysEqual(a, b),
             (_, _, final String key, null) || (_, _, null, final String key) =>
               !_matchesLegacyEdit(row, other, key),
             _ =>

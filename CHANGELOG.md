@@ -2,6 +2,28 @@
 
 All notable changes to Asset Tracker. Entries are condensed from the commit history; dates follow the release tags.
 
+## [0.14.8] - 2026-12-23
+
+### Added
+
+- 日常刷新自动局部结算最近历史快照（`SnapshotService._settleRecentPriorSnapshots`）：无需全量历史回填，即可将隔夜公布的场外基金（`eastmoney`）官方净值精准归位至其实际 `quoteDate`（昨天），并将昨日盘中（15:05 前）冻结的 A 股/ETF 快照用今日 `prevClose` 自动校准为昨日收盘价，彻底消除场外基金净值变动与尾盘涨跌错位计入 T+1 收益日历的问题。
+
+### Changed
+
+- 行情全量刷新（`MarketService.refreshAll`）新增强制刷新汇率开关（不再被 24 小时缓存 TTL 阻断），同时将已公布的东财官方基金净值自动写入本地 `PriceHistory` 并在回填时与 `PriceCache` 合并，缩短历史接口 CDN 同步窗口期。
+- 精确收敛历史脏标记（`historySyncDirtyKey`）触发范围：新建当日持仓、仅编辑持仓名称/备注/风险等级/信用卡账单日、JSON 备份恢复及云端历史版本回滚不再误置脏标记，确保首页实时今日收益与昨日自动结算稳定生效。
+- 同步更新 `README.md` 版本下载链接至 `v0.14.8`。
+
+### Fixed
+
+- 修复总览页 15:00–15:05 收盘自动刷新错误走 `refreshLive`（盘后已休市）并跳过 `ensureTodaySnapshot(force: true)` 导致全部 A 股/ETF 收盘价与当日收盘快照漏更新的问题；同步修复非东八区设备跨午夜刷新与分时采样基线日期错位。
+- 修复 `CachingHistoryDataSource` 与服务端 `MarketProxyService` 的 5 类历史缓存缺陷：非连续区间查询污染中间空洞、当日未收盘/盘中 K 线被永久缓存、场外基金近 3 日延迟净值过早标为已覆盖、尾部拉取失败/WAF 501 被静默吞掉导致多日断档拉平，以及服务端分页/分段中途失败永久污染覆盖区间。
+- 修复股票/ETF 份额折算（拆股）在腾讯前复权（`qfq`）历史回填中被 `HoldingReplay` 双重复权导致折算前市值缩小 `ratio²` 的问题，并在本地缓存检测到除权除息引发的前复权比例漂移时自动全段重拉自愈。
+- 修复 `LegacyCashSaleMigration` 多处边界缺陷：跳过已清零/已转出的生息现金与下游转账目标空现金（避免写入空账户正成本）、按被迁移卖出总收益预算缩放纯现金下游流出（保留并存的余额宝转入收益）、跳过无法传递成本增量的下游清仓路径、多轮清仓股保留最后一轮 `costPrice`，并对齐 `_remainingMovedGain` 的快照本金来源。
+- 修复多端同步与服务端回滚边界：`SyncMerger` 仅在远端存在重建后快照且无本地删单时才优先采用远端快照，并支持远端仅删单场景正确覆盖本地旧快照；修复 `_repairLegacyIdCollisions` 跨 Native/Web 数字字符串误判、`forcePullFromRemote` 恢复后自动回填标的注册表，以及服务端 `SyncStore.rollbackTo` 整秒时间戳严格递增。
+- 修复港美股与多币种行情缺陷：`parseMarketQuoteDate` 与服务端同步支持港股 `YYYY/MM/DD` 日期、`quoteObservationIsToday` 按港股/美股各自交易日历与盘口时段判定（不再被 A 股节假日或跨日午夜误拦截）、`CoinGecko` 人民币报价写入美元计价加密货币时自动按汇率折算（消除 7.2 倍虚高）、平盘 `0.00%` 基金保留 `prevClose`/`change = 0.0`、美股历史查询兼容大小写代码、并发 `refreshAll` 不再跳过场外基金、外汇挂钩银行理财纳入自动刷新。
+- 修复服务端 `fetchCalendar` 无法解析东财单字段 `fields2=f51` 交易日历、搜索缓存缺少容量上限、`HistoryBackfillService` 新持仓宽限期与单日明细统一使用 `effectiveBuyDayById`、`sliceTrackingSeries` 有限短区间抹掉首日收益、`RebuildHistoryDialog` 防时钟超前生成未来快照、标的详情页合并统计未过滤已归档持仓、新建持仓资金来源未过滤已归档/零余额账户、编辑持仓「份额 ↔ 负债」切换未折算余额与触发重建，以及云端回滚成功提示被旧同步报错遮挡的问题。
+
 ## [0.14.7] - 2026-12-18
 
 ### Added

@@ -546,5 +546,250 @@ void main() {
       final usHist = await customProxy.fetchHistory('sina', 'usAAPL', '2026-12-10', '2026-12-10');
       expect(usHist['2026-12-10'], closeTo(231.5, 1e-6));
     });
+
+    test('market proxy parses single-field calendar dates, preserves 0.00% flat-day fund quotes, and avoids caching unsettled today', () async {
+      var now = DateTime.utc(2026, 12, 10, 6, 0); // 14:00 Beijing time on 2026-12-10
+      var historyCalls = 0;
+      final customProxy = MarketProxyService(
+        store.database,
+        clock: () => now,
+        httpGet: (uri, {headers}) async {
+          final url = Uri.decodeFull(uri.toString());
+          if (url.contains('push2his.eastmoney.com') && url.contains('fields2=f51')) {
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({
+                'data': {
+                  'klines': ['2027-01-04', '2027-01-05'],
+                },
+              })),
+            );
+          }
+          if (url.contains('fundmobapi.eastmoney.com')) {
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({
+                'Datas': [
+                  {
+                    'FCODE': '000001',
+                    'SHORTNAME': '稳健债基',
+                    'PDATE': '2026-12-10',
+                    'NAV': '1.5000',
+                    'NAVCHGRT': '0.00',
+                  },
+                ],
+              })),
+            );
+          }
+          if (url.contains('newfqkline')) {
+            historyCalls++;
+            final rows = <List<String>>[
+              ['2026-12-09', '6.00', '6.05', '6.10', '5.98', '100'],
+              if (now.day >= 11)
+                ['2026-12-10', '6.05', '6.18', '6.20', '6.02', '100'],
+            ];
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({
+                'data': {
+                  'sh518880': {'qfqday': rows},
+                },
+              })),
+            );
+          }
+          return (statusCode: 404, bodyBytes: <int>[]);
+        },
+      );
+
+      // 1. Single-field f51 calendar payload (no commas) must parse all dates.
+      final cal = await customProxy.fetchCalendar(2027);
+      expect(cal, ['2027-01-04', '2027-01-05']);
+
+      // 2. Flat 0.00% Eastmoney fund quote must still expose prevClose & change = 0.0.
+      final quotes = await customProxy.fetchQuotes('eastmoney', ['000001']);
+      expect(quotes.single['ok'], isTrue);
+      expect(quotes.single['prevClose'], closeTo(1.5, 1e-6));
+      expect(quotes.single['change'], closeTo(0.0, 1e-6));
+
+      // 3. Unsettled today (2026-12-10) must NOT be permanently cached as empty
+      // once the clock rolls past midnight to 2026-12-11.
+      final day1 = await customProxy.fetchHistory(
+        'sina',
+        'sh518880',
+        '2026-12-09',
+        '2026-12-10',
+      );
+      expect(day1, {'2026-12-09': 6.05});
+      expect(historyCalls, 1);
+
+      now = DateTime.utc(2026, 12, 11, 2, 0);
+      final day2 = await customProxy.fetchHistory(
+        'sina',
+        'sh518880',
+        '2026-12-09',
+        '2026-12-10',
+      );
+      expect(day2, {'2026-12-09': 6.05, '2026-12-10': 6.18});
+      expect(historyCalls, 2);
+    });
+
+    test('rollbackTo strictly advances whole-second timestamp past a same-second HEAD write', () async {
+      final nowSec = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+      final sameSecFuture = DateTime.fromMillisecondsSinceEpoch(
+        (nowSec + 2) * 1000,
+        isUtc: true,
+      ).toIso8601String();
+      store.write(
+        {
+          'holdings': [
+            {'id': 1, 'name': 'V1', 'updatedAt': '2026-12-01T00:00:00.000Z'},
+          ],
+        },
+        [],
+        deviceId: 'phone',
+      );
+      store.write(
+        {
+          'holdings': [
+            {'id': 1, 'name': 'V2', 'updatedAt': sameSecFuture},
+          ],
+        },
+        [],
+        baseRev: 1,
+        deviceId: 'desktop',
+      );
+
+      final rolled = store.rollbackTo(1, deviceId: 'phone');
+      expect(rolled, isNotNull);
+      final restoredTs =
+          ((store.read()!.snapshot['holdings'] as List).single as Map)['updatedAt']
+              as String;
+      expect(restoredTs.endsWith('.000Z'), isTrue);
+      expect(restoredTs.compareTo(sameSecFuture) > 0, isTrue);
+    });
+
+    test('market proxy does not prematurely mark delayed Eastmoney yesterday NAV as covered', () async {
+      var published10 = false;
+      var fundCalls = 0;
+      final customProxy = MarketProxyService(
+        store.database,
+        clock: () => DateTime.utc(2026, 12, 11, 2, 0), // 10:00 CST on 12-11
+        httpGet: (uri, {headers}) async {
+          final url = uri.toString();
+          if (url.contains('api.fund.eastmoney.com/f10/lsjz')) {
+            fundCalls++;
+            final items = <Map<String, dynamic>>[
+              {'FSRQ': '2026-12-09', 'DWJZ': '1.00'},
+              if (published10) {'FSRQ': '2026-12-10', 'DWJZ': '1.04'},
+            ];
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(
+                jsonEncode({
+                  'Data': {'LSJZList': items},
+                }),
+              ),
+            );
+          }
+          return (statusCode: 404, bodyBytes: <int>[]);
+        },
+      );
+
+      final first = await customProxy.fetchHistory(
+        'eastmoney',
+        '000001',
+        '2026-12-09',
+        '2026-12-10',
+      );
+      expect(first, {'2026-12-09': 1.00});
+      expect(fundCalls, 1);
+
+      published10 = true;
+      final second = await customProxy.fetchHistory(
+        'eastmoney',
+        '000001',
+        '2026-12-09',
+        '2026-12-10',
+      );
+      expect(second, {'2026-12-09': 1.00, '2026-12-10': 1.04});
+      expect(fundCalls, 2);
+    });
+
+    test('market proxy parses HK slash quoteDate and does not poison history coverage on partial pagination failure', () async {
+      var failPage2 = true;
+      var page2Calls = 0;
+      final customProxy = MarketProxyService(
+        store.database,
+        clock: () => DateTime.utc(2026, 12, 15, 2, 0),
+        httpGet: (uri, {headers}) async {
+          final url = uri.toString();
+          if (url.contains('qt.gtimg.cn/q=hk00700')) {
+            final f = List.filled(34, '0');
+            f[3] = '410.0';
+            f[4] = '405.0';
+            f[30] = '2026/10/13 16:08:06';
+            return (statusCode: 200, bodyBytes: utf8.encode('v_hk00700="${f.join('~')}";'));
+          }
+          if (url.contains('api.fund.eastmoney.com/f10/lsjz')) {
+            final page = int.tryParse(uri.queryParameters['pageIndex'] ?? '1') ?? 1;
+            if (page == 1) {
+              // Return a full 50-row page so proxy requests page 2.
+              final rows = [
+                for (var i = 0; i < 50; i++)
+                  {
+                    'FSRQ': DateTime.utc(2026, 12, 10)
+                        .subtract(Duration(days: i))
+                        .toIso8601String()
+                        .substring(0, 10),
+                    'DWJZ': '1.20',
+                  },
+              ];
+              return (
+                statusCode: 200,
+                bodyBytes: utf8.encode(jsonEncode({'Data': {'LSJZList': rows}})),
+              );
+            }
+            page2Calls++;
+            if (failPage2) return (statusCode: 502, bodyBytes: <int>[]);
+            return (
+              statusCode: 200,
+              bodyBytes: utf8.encode(jsonEncode({
+                'Data': {
+                  'LSJZList': [
+                    {'FSRQ': '2026-09-01', 'DWJZ': '1.05'},
+                  ],
+                },
+              })),
+            );
+          }
+          return (statusCode: 404, bodyBytes: <int>[]);
+        },
+      );
+
+      // 1. HK slash quoteDate parses cleanly to yyyy-MM-dd.
+      final hk = (await customProxy.fetchQuotes('sina', ['hk00700'])).single;
+      expect(hk['quoteDate'], '2026-10-13');
+
+      // 2. Partial page-2 failure must NOT poison coverage over 2026-09-01..2026-12-10.
+      final partial = await customProxy.fetchHistory(
+        'eastmoney',
+        '000999',
+        '2026-09-01',
+        '2026-12-10',
+      );
+      expect(partial.containsKey('2026-12-10'), isTrue);
+      expect(partial.containsKey('2026-09-01'), isFalse);
+      expect(page2Calls, 1);
+
+      failPage2 = false;
+      final complete = await customProxy.fetchHistory(
+        'eastmoney',
+        '000999',
+        '2026-09-01',
+        '2026-12-10',
+      );
+      expect(complete['2026-09-01'], closeTo(1.05, 1e-6));
+      expect(page2Calls, 2);
+    });
   });
 }

@@ -50,6 +50,28 @@ class LegacyCashMigrationPlan {
       );
 }
 
+enum _OutflowKind { fundedBuy, redemptionBuy, expense, withdrawal, transferOut }
+
+class _CandidateOutflow {
+  const _CandidateOutflow({
+    required this.kind,
+    required this.sourceCashId,
+    required this.txn,
+    required this.oldMoved,
+    required this.rawDiff,
+    this.partnerBuyLeg,
+    this.targetHoldingId,
+  });
+
+  final _OutflowKind kind;
+  final int sourceCashId;
+  final TransactionRow txn;
+  final double oldMoved;
+  final double rawDiff;
+  final TransactionRow? partnerBuyLeg;
+  final int? targetHoldingId;
+}
+
 /// Migrates pre-v0.14.6 carried-cost cash-credited sells (and downstream
 /// pure-cash outflows) to Scheme A:
 ///
@@ -57,15 +79,16 @@ class LegacyCashMigrationPlan {
 ///    `externalSellPrincipal == null` are converted to Scheme A
 ///    (`externalSellPrincipal = soldPrincipal`, `costMovedAmount = amount`,
 ///    `internalMove = false`), returning realized gain/loss to the sold
-///    holding while keeping cash credits 1:1.
+///    holding while keeping cash credits 1:1. Yield-bearing cash holdings that
+///    were drained or already propagated carried gain into later proportional
+///    outflows are skipped safely to avoid double-counting.
 /// 2. Downstream outflows from pure cash (`AssetType.cash`) holdings that
-///    received a migrated legacy sell — funded buys, redemption-funded buys,
-///    expenses, cash withdrawals, and outgoing transfers — whose
-///    `costMovedAmount != amount` are normalized to `costMovedAmount = amount`.
+///    received a migrated legacy sell — occurring on/after the first migrated
+///    sell — are normalized up to the carried sell-gain budget (preserving any
+///    co-existing non-sell carried gains such as incoming 余额宝 transfers).
 ///    For funded / redemption buys, the cost delta is propagated forward
-///    through the bought share holding's splits, remaining shares, closed-out
-///    unit cost, realized sells, and transitive internal redemptions so no
-///    profit is double-counted.
+///    through the bought share holding's splits, remaining shares, final
+///    closed-out unit cost, realized sells, and transitive internal redemptions.
 /// 3. Transfers FROM yield-bearing cash (`bankDeposit`/`liquidWealth`) INTO
 ///    pure cash are intentionally left proportional so they stay 100%
 ///    consistent with [TransactionService._applyTransfer] and
@@ -154,26 +177,11 @@ class LegacyCashSaleMigration {
     }
 
     final sorted = [...transactions]..sort(_compareChronological);
-    final updatedTxns = <int, TransactionRow>{};
-    final affectedCashIds = <int>{};
-    final migratedPureCashIds = <int>{};
+    final resolvedSorted = [...resolvedTxns]..sort(_compareChronological);
+    double? effectiveOldMoved(TransactionRow t) =>
+        resolvedById[t.id]?.costMovedAmount ?? t.costMovedAmount;
 
-    // Per-cash-holding cost adjustments needed to reflect the migrated rows.
-    final sellGainIntoCash = <int, double>{};
-    final outflowDiffOutOfCash = <int, double>{};
-    final transferDiffIntoCash = <int, double>{};
-
-    // Per-share-holding buy cost deltas to propagate forward.
-    final buyExtraByTxnId = <int, double>{};
-    final touchedShareHoldings = <int>{};
-
-    var migratedSellCount = 0;
-    var normalizedBuyCount = 0;
-    var normalizedOutflowCount = 0;
-
-    // 1. Legacy carried-cost cash-credited sells.
-    // Pre-check net sell gain for drained non-pure-cash holdings so we never
-    // invent positive cost on an already-emptied yield-bearing cash holding.
+    // 1. Collect candidate legacy carried-cost cash-credited sells per cash holding.
     final candidateSellsByCash = <int, List<(TransactionRow, double)>>{};
     for (final t in sorted) {
       if (t.type != TransactionType.sell.storageName) continue;
@@ -194,21 +202,330 @@ class LegacyCashSaleMigration {
       (candidateSellsByCash[t.cashTargetId!] ??= []).add((t, oldPrincipal));
     }
 
+    // Helper: check if a non-pure-cash holding had any subsequent proportional
+    // outflow (buy/redemption/expense/withdrawal/transferOut) after [since].
+    bool hasSubsequentProportionalOutflow(int cashId, DateTime since) {
+      for (final t in sorted) {
+        if (t.occurredAt.isBefore(since)) continue;
+        final type = TransactionType.fromStorage(t.type);
+        final leavesCash =
+            (type == TransactionType.buy && t.cashSourceId == cashId) ||
+            (isRedemptionLeg(t) &&
+                type == TransactionType.sell &&
+                t.holdingId == cashId) ||
+            (type == TransactionType.expense && t.cashTargetId == cashId) ||
+            (type == TransactionType.sell &&
+                !t.internalMove &&
+                t.cashTargetId == null &&
+                t.holdingId == cashId) ||
+            ((type == TransactionType.transferIn ||
+                    type == TransactionType.transferOut) &&
+                t.cashSourceId == cashId &&
+                t.cashTargetId != cashId);
+        if (!leavesCash) continue;
+        final oldMoved = effectiveOldMoved(t);
+        if (t.costMoved &&
+            oldMoved != null &&
+            oldMoved.isFinite &&
+            (t.amount - oldMoved).abs() > 1e-6) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // Pre-compute which non-pure cash holdings will actually have their sells
+    // migrated in Step 1, so Step 2 can check whether a downstream share
+    // holding's legacy sells can cleanly absorb propagated cost deltas.
+    final willMigrateCashIds = <int>{};
     for (final entry in candidateSellsByCash.entries) {
-      final cashId = entry.key;
-      final cashHolding = holdingById[cashId]!;
-      final totalSellGain = entry.value.fold(
+      final cid = entry.key;
+      final ch = holdingById[cid]!;
+      if (isPureCash(cid)) {
+        willMigrateCashIds.add(cid);
+        continue;
+      }
+      final firstAt = entry.value.first.$1.occurredAt;
+      final gain = entry.value.fold(
         0.0,
         (sum, pair) => sum + (pair.$1.amount - pair.$2),
       );
-      if (!isPureCash(cashId) &&
-          cashHolding.quantity <= 1e-6 &&
-          effectiveCostOf(cashHolding) + totalSellGain > 1e-6) {
-        // Yield-bearing holding was drained (e.g. its carried gain moved into
-        // a later buy). Skip rather than creating phantom cost on a zero balance.
+      if (ch.quantity > 1e-6 &&
+          !(gain.abs() > 1e-6 && hasSubsequentProportionalOutflow(cid, firstAt)) &&
+          effectiveCostOf(ch) + gain >= -1e-6) {
+        willMigrateCashIds.add(cid);
+      }
+    }
+
+    bool canTargetCashReceiveDelta(int? targetId, DateTime at, double delta) {
+      if (!isAmountCash(targetId)) return true;
+      final th = holdingById[targetId!];
+      if (th == null || th.quantity <= 1e-6) return false;
+      if (hasSubsequentProportionalOutflow(targetId, at)) return false;
+      if (effectiveCostOf(th) + delta < -1e-6) return false;
+      return true;
+    }
+
+    bool hasUnpropagatableSell(
+      int shareHoldingId,
+      DateTime fromTime,
+      double delta, [
+      Set<int>? visited,
+    ]) {
+      final seen = visited ?? <int>{};
+      if (!seen.add(shareHoldingId)) return false;
+      for (final t in sorted) {
+        if (t.holdingId != shareHoldingId) continue;
+        if (t.occurredAt.isBefore(fromTime)) continue;
+        if (TransactionType.fromStorage(t.type) != TransactionType.sell) {
+          continue;
+        }
+        if ((t.quantity ?? 0) <= 0) continue;
+        if (isRedemptionLeg(t)) {
+          TransactionRow? buyLeg;
+          try {
+            buyLeg = redemptionPartner(t, sorted);
+          } catch (_) {
+            buyLeg = null;
+          }
+          if (buyLeg == null) return true;
+          if (isShareHolding(buyLeg.holdingId)) {
+            if (hasUnpropagatableSell(
+              buyLeg.holdingId!,
+              buyLeg.occurredAt,
+              delta,
+              seen,
+            )) {
+              return true;
+            }
+          } else if (isAmountCash(buyLeg.holdingId)) {
+            if (!canTargetCashReceiveDelta(
+              buyLeg.holdingId,
+              buyLeg.occurredAt,
+              delta,
+            )) {
+              return true;
+            }
+          } else {
+            return true;
+          }
+        } else if (t.cashTargetId != null &&
+            t.externalSellPrincipal == null &&
+            t.costMoved &&
+            !willMigrateCashIds.contains(t.cashTargetId)) {
+          // Legacy carried-cost sell into a cash holding that Step 1 skipped:
+          // only propagatable if that target cash can safely absorb the delta.
+          if (!canTargetCashReceiveDelta(t.cashTargetId, t.occurredAt, delta)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    // Helper: collect candidate downstream outflows from pure cash [cashId]
+    // occurring on/after [firstSellAt].
+    List<_CandidateOutflow> collectPureCashOutflows(
+      int cashId,
+      DateTime firstSellAt,
+    ) {
+      final out = <_CandidateOutflow>[];
+      final handledRedemptionIds = <int>{};
+      for (final t in sorted) {
+        if (t.occurredAt.isBefore(firstSellAt)) continue;
+        final type = TransactionType.fromStorage(t.type);
+        final oldMoved = effectiveOldMoved(t);
+        if (!t.costMoved ||
+            oldMoved == null ||
+            !oldMoved.isFinite ||
+            !t.amount.isFinite ||
+            (t.amount - oldMoved).abs() <= 1e-6) {
+          continue;
+        }
+        final diff = t.amount - oldMoved;
+
+        if (type == TransactionType.buy &&
+            isShareHolding(t.holdingId) &&
+            t.cashSourceId == cashId) {
+          if (hasUnpropagatableSell(t.holdingId!, t.occurredAt, diff)) continue;
+          out.add(
+            _CandidateOutflow(
+              kind: _OutflowKind.fundedBuy,
+              sourceCashId: cashId,
+              txn: t,
+              oldMoved: oldMoved,
+              rawDiff: diff,
+              targetHoldingId: t.holdingId,
+            ),
+          );
+        } else if (!handledRedemptionIds.contains(t.id) &&
+            isRedemptionLeg(t) &&
+            type == TransactionType.sell &&
+            t.holdingId == cashId) {
+          TransactionRow? buyLeg;
+          try {
+            buyLeg = redemptionPartner(t, sorted);
+          } catch (_) {
+            buyLeg = null;
+          }
+          if (buyLeg == null || !isShareHolding(buyLeg.holdingId)) continue;
+          final oldBuyMoved = effectiveOldMoved(buyLeg);
+          if (oldBuyMoved == null ||
+              (buyLeg.amount - oldBuyMoved).abs() <= 1e-6) {
+            continue;
+          }
+          if (hasUnpropagatableSell(buyLeg.holdingId!, buyLeg.occurredAt, diff)) {
+            continue;
+          }
+          handledRedemptionIds
+            ..add(t.id)
+            ..add(buyLeg.id);
+          out.add(
+            _CandidateOutflow(
+              kind: _OutflowKind.redemptionBuy,
+              sourceCashId: cashId,
+              txn: t,
+              oldMoved: oldMoved,
+              rawDiff: diff,
+              partnerBuyLeg: buyLeg,
+              targetHoldingId: buyLeg.holdingId,
+            ),
+          );
+        } else if (type == TransactionType.expense &&
+            t.cashTargetId == cashId) {
+          out.add(
+            _CandidateOutflow(
+              kind: _OutflowKind.expense,
+              sourceCashId: cashId,
+              txn: t,
+              oldMoved: oldMoved,
+              rawDiff: diff,
+            ),
+          );
+        } else if (type == TransactionType.sell &&
+            !t.internalMove &&
+            t.cashTargetId == null &&
+            t.holdingId == cashId) {
+          out.add(
+            _CandidateOutflow(
+              kind: _OutflowKind.withdrawal,
+              sourceCashId: cashId,
+              txn: t,
+              oldMoved: oldMoved,
+              rawDiff: diff,
+            ),
+          );
+        } else if ((type == TransactionType.transferIn ||
+                type == TransactionType.transferOut) &&
+            t.cashSourceId == cashId &&
+            t.cashTargetId != cashId) {
+          if (isAmountCash(t.cashTargetId) &&
+              !canTargetCashReceiveDelta(t.cashTargetId, t.occurredAt, diff)) {
+            continue;
+          }
+          out.add(
+            _CandidateOutflow(
+              kind: _OutflowKind.transferOut,
+              sourceCashId: cashId,
+              txn: t,
+              oldMoved: oldMoved,
+              rawDiff: diff,
+              targetHoldingId: t.cashTargetId,
+            ),
+          );
+        }
+      }
+      return out;
+    }
+
+    final updatedTxns = <int, TransactionRow>{};
+    final affectedCashIds = <int>{};
+    final sellGainIntoCash = <int, double>{};
+    final outflowDiffOutOfCash = <int, double>{};
+    final transferDiffIntoCash = <int, double>{};
+    final buyExtraByTxnId = <int, double>{};
+    final touchedShareHoldings = <int>{};
+
+    var migratedSellCount = 0;
+    var normalizedBuyCount = 0;
+    var normalizedOutflowCount = 0;
+
+    // Evaluate each cash holding cleanly before committing its sells & outflows.
+    for (final entry in candidateSellsByCash.entries) {
+      final cashId = entry.key;
+      final cashHolding = holdingById[cashId]!;
+      final sells = entry.value;
+      final firstSellAt = sells.first.$1.occurredAt;
+      final totalSellGain = sells.fold(
+        0.0,
+        (sum, pair) => sum + (pair.$1.amount - pair.$2),
+      );
+
+      if (!isPureCash(cashId)) {
+        // Non-pure cash (余额宝/朝朝宝/天天宝): never migrate if drained (whether
+        // profit or loss) or if later proportional outflows already carried
+        // the sell gain/loss out into another holding.
+        if (cashHolding.quantity <= 1e-6) continue;
+        if (totalSellGain.abs() > 1e-6 &&
+            hasSubsequentProportionalOutflow(cashId, firstSellAt)) {
+          continue;
+        }
+        if (effectiveCostOf(cashHolding) + totalSellGain < -1e-6) continue;
+
+        for (final (t, oldPrincipal) in sells) {
+          updatedTxns[t.id] = t.copyWith(
+            externalSellPrincipal: Value(oldPrincipal),
+            costMovedAmount: Value(t.amount),
+            internalMove: false,
+            costMoved: true,
+          );
+          migratedSellCount++;
+          affectedCashIds.add(cashId);
+          sellGainIntoCash.update(
+            cashId,
+            (v) => v + (t.amount - oldPrincipal),
+            ifAbsent: () => t.amount - oldPrincipal,
+          );
+        }
         continue;
       }
-      for (final (t, oldPrincipal) in entry.value) {
+
+      // Pure cash (`AssetType.cash`): collect downstream outflows occurring
+      // on/after the first legacy sell and budget-cap them to `totalSellGain`
+      // so co-existing non-sell carried gains (e.g. incoming 余额宝 transfers)
+      // are never destroyed.
+      final outflows = collectPureCashOutflows(cashId, firstSellAt);
+      final totalRawOutflowDiff = outflows.fold(
+        0.0,
+        (sum, o) => sum + o.rawDiff,
+      );
+
+      // Compute scaling factor for outflow normalization:
+      // - If outflows match the sign of totalSellGain and exceed it in
+      //   magnitude, cap total normalization to totalSellGain (leaving
+      //   co-existing non-sell carried gain untouched on the outflows).
+      // - If totalSellGain is ~0 or opposite sign to outflows, don't rewrite
+      //   outflows (their divergence came from non-sell gains).
+      var scale = 0.0;
+      if (outflows.isNotEmpty &&
+          totalRawOutflowDiff.abs() > 1e-6 &&
+          totalSellGain.abs() > 1e-6 &&
+          totalRawOutflowDiff.sign == totalSellGain.sign) {
+        scale = totalRawOutflowDiff.abs() > totalSellGain.abs() + 1e-6
+            ? (totalSellGain / totalRawOutflowDiff).clamp(0.0, 1.0)
+            : 1.0;
+      }
+      final plannedOutflowDiff = totalRawOutflowDiff * scale;
+      final netCashDelta = totalSellGain - plannedOutflowDiff;
+
+      // Guard drained pure cash (e.g. drained via costMoved==false transfer or
+      // calibration) against inventing positive cost on a zero balance.
+      if (cashHolding.quantity <= 1e-6 &&
+          (effectiveCostOf(cashHolding) + netCashDelta).abs() > 1e-6) {
+        continue;
+      }
+
+      for (final (t, oldPrincipal) in sells) {
         updatedTxns[t.id] = t.copyWith(
           externalSellPrincipal: Value(oldPrincipal),
           costMovedAmount: Value(t.amount),
@@ -217,155 +534,100 @@ class LegacyCashSaleMigration {
         );
         migratedSellCount++;
         affectedCashIds.add(cashId);
-        if (isPureCash(cashId)) migratedPureCashIds.add(cashId);
         sellGainIntoCash.update(
           cashId,
           (v) => v + (t.amount - oldPrincipal),
           ifAbsent: () => t.amount - oldPrincipal,
         );
       }
-    }
 
-    // 2. Downstream outflows from pure-cash holdings that received migrated
-    //    legacy sells (buys, redemptions, expenses, withdrawals, transfers out).
-    //    Only pure cash holdings that carried legacy sell gains are normalized,
-    //    preserving proportional cost rules on untouched accounts.
-    double? effectiveOldMoved(TransactionRow t) =>
-        resolvedById[t.id]?.costMovedAmount ?? t.costMovedAmount;
+      if (scale > 1e-9) {
+        for (final o in outflows) {
+          final appliedDiff = o.rawDiff * scale;
+          if (appliedDiff.abs() <= 1e-6) continue;
+          final nextMoved = (scale >= 1.0 - 1e-9)
+              ? o.txn.amount
+              : math.max(0.0, o.oldMoved + appliedDiff);
 
-    // 2a. Pure-cash-funded buys.
-    for (final t in sorted) {
-      if (t.type != TransactionType.buy.storageName) continue;
-      if (!isShareHolding(t.holdingId) ||
-          !migratedPureCashIds.contains(t.cashSourceId)) {
-        continue;
-      }
-      final oldMoved = effectiveOldMoved(t);
-      if (!t.costMoved ||
-          oldMoved == null ||
-          !oldMoved.isFinite ||
-          !t.amount.isFinite ||
-          (t.amount - oldMoved).abs() <= 1e-6) {
-        continue;
-      }
-
-      final diff = t.amount - oldMoved;
-      updatedTxns[t.id] = t.copyWith(costMovedAmount: Value(t.amount));
-      normalizedBuyCount++;
-      final cashId = t.cashSourceId!;
-      affectedCashIds.add(cashId);
-      outflowDiffOutOfCash.update(
-        cashId,
-        (v) => v + diff,
-        ifAbsent: () => diff,
-      );
-      buyExtraByTxnId.update(t.id, (v) => v + diff, ifAbsent: () => diff);
-      touchedShareHoldings.add(t.holdingId!);
-    }
-
-    // 2b. Pure-cash redemption-funded buys.
-    final handledRedemptionIds = <int>{};
-    for (final t in sorted) {
-      if (handledRedemptionIds.contains(t.id)) continue;
-      if (!isRedemptionLeg(t) || t.type != TransactionType.sell.storageName) {
-        continue;
-      }
-      if (!migratedPureCashIds.contains(t.holdingId)) continue;
-      final oldMoved = effectiveOldMoved(t);
-      if (!t.costMoved ||
-          oldMoved == null ||
-          !oldMoved.isFinite ||
-          !t.amount.isFinite ||
-          (t.amount - oldMoved).abs() <= 1e-6) {
-        continue;
-      }
-      TransactionRow? buyLeg;
-      try {
-        buyLeg = redemptionPartner(t, sorted);
-      } catch (_) {
-        buyLeg = null;
-      }
-      if (buyLeg == null || !isShareHolding(buyLeg.holdingId)) continue;
-      final oldBuyMoved = effectiveOldMoved(buyLeg);
-      if (oldBuyMoved == null || (buyLeg.amount - oldBuyMoved).abs() <= 1e-6) {
-        continue;
-      }
-
-      final diff = t.amount - oldMoved;
-      updatedTxns[t.id] = t.copyWith(costMovedAmount: Value(t.amount));
-      updatedTxns[buyLeg.id] = buyLeg.copyWith(
-        costMovedAmount: Value(buyLeg.amount),
-      );
-      handledRedemptionIds
-        ..add(t.id)
-        ..add(buyLeg.id);
-      normalizedBuyCount++;
-      final cashId = t.holdingId!;
-      affectedCashIds.add(cashId);
-      outflowDiffOutOfCash.update(
-        cashId,
-        (v) => v + diff,
-        ifAbsent: () => diff,
-      );
-      buyExtraByTxnId.update(
-        buyLeg.id,
-        (v) => v + diff,
-        ifAbsent: () => diff,
-      );
-      touchedShareHoldings.add(buyLeg.holdingId!);
-    }
-
-    // 2c. Pure-cash expenses, external cash withdrawals, and outgoing transfers
-    //     (including liability repayments and transfers to other cash accounts)
-    //     whose moved cost diverged from amount due to carried sell gains.
-    for (final t in sorted) {
-      final type = TransactionType.fromStorage(t.type);
-      final isExpense =
-          type == TransactionType.expense &&
-          migratedPureCashIds.contains(t.cashTargetId);
-      final isWithdrawal =
-          type == TransactionType.sell &&
-          !t.internalMove &&
-          t.cashTargetId == null &&
-          migratedPureCashIds.contains(t.holdingId);
-      final isTransferOut =
-          (type == TransactionType.transferIn ||
-              type == TransactionType.transferOut) &&
-          migratedPureCashIds.contains(t.cashSourceId) &&
-          t.cashSourceId != t.cashTargetId;
-      if (!isExpense && !isWithdrawal && !isTransferOut) continue;
-
-      final oldMoved = effectiveOldMoved(t);
-      if (!t.costMoved ||
-          oldMoved == null ||
-          !oldMoved.isFinite ||
-          !t.amount.isFinite ||
-          (t.amount - oldMoved).abs() <= 1e-6) {
-        continue;
-      }
-
-      final diff = t.amount - oldMoved;
-      updatedTxns[t.id] = t.copyWith(costMovedAmount: Value(t.amount));
-      normalizedOutflowCount++;
-      final sourceId = isExpense
-          ? t.cashTargetId!
-          : isWithdrawal
-          ? t.holdingId!
-          : t.cashSourceId!;
-      affectedCashIds.add(sourceId);
-      outflowDiffOutOfCash.update(
-        sourceId,
-        (v) => v + diff,
-        ifAbsent: () => diff,
-      );
-      if (isTransferOut && isAmountCash(t.cashTargetId)) {
-        final targetId = t.cashTargetId!;
-        affectedCashIds.add(targetId);
-        transferDiffIntoCash.update(
-          targetId,
-          (v) => v + diff,
-          ifAbsent: () => diff,
-        );
+          switch (o.kind) {
+            case _OutflowKind.fundedBuy:
+              updatedTxns[o.txn.id] = o.txn.copyWith(
+                costMovedAmount: Value(nextMoved),
+              );
+              normalizedBuyCount++;
+              affectedCashIds.add(cashId);
+              outflowDiffOutOfCash.update(
+                cashId,
+                (v) => v + appliedDiff,
+                ifAbsent: () => appliedDiff,
+              );
+              buyExtraByTxnId.update(
+                o.txn.id,
+                (v) => v + appliedDiff,
+                ifAbsent: () => appliedDiff,
+              );
+              touchedShareHoldings.add(o.targetHoldingId!);
+            case _OutflowKind.redemptionBuy:
+              final buyLeg = o.partnerBuyLeg!;
+              final buyNextMoved = (scale >= 1.0 - 1e-9)
+                  ? buyLeg.amount
+                  : math.max(
+                      0.0,
+                      (effectiveOldMoved(buyLeg) ?? buyLeg.amount) +
+                          appliedDiff,
+                    );
+              updatedTxns[o.txn.id] = o.txn.copyWith(
+                costMovedAmount: Value(nextMoved),
+              );
+              updatedTxns[buyLeg.id] = buyLeg.copyWith(
+                costMovedAmount: Value(buyNextMoved),
+              );
+              normalizedBuyCount++;
+              affectedCashIds.add(cashId);
+              outflowDiffOutOfCash.update(
+                cashId,
+                (v) => v + appliedDiff,
+                ifAbsent: () => appliedDiff,
+              );
+              buyExtraByTxnId.update(
+                buyLeg.id,
+                (v) => v + appliedDiff,
+                ifAbsent: () => appliedDiff,
+              );
+              touchedShareHoldings.add(o.targetHoldingId!);
+            case _OutflowKind.expense || _OutflowKind.withdrawal:
+              updatedTxns[o.txn.id] = o.txn.copyWith(
+                costMovedAmount: Value(nextMoved),
+              );
+              normalizedOutflowCount++;
+              affectedCashIds.add(cashId);
+              outflowDiffOutOfCash.update(
+                cashId,
+                (v) => v + appliedDiff,
+                ifAbsent: () => appliedDiff,
+              );
+            case _OutflowKind.transferOut:
+              updatedTxns[o.txn.id] = o.txn.copyWith(
+                costMovedAmount: Value(nextMoved),
+              );
+              normalizedOutflowCount++;
+              affectedCashIds.add(cashId);
+              outflowDiffOutOfCash.update(
+                cashId,
+                (v) => v + appliedDiff,
+                ifAbsent: () => appliedDiff,
+              );
+              if (isAmountCash(o.targetHoldingId)) {
+                final targetId = o.targetHoldingId!;
+                affectedCashIds.add(targetId);
+                transferDiffIntoCash.update(
+                  targetId,
+                  (v) => v + appliedDiff,
+                  ifAbsent: () => appliedDiff,
+                );
+              }
+          }
+        }
       }
     }
 
@@ -382,7 +644,7 @@ class LegacyCashSaleMigration {
 
     // 3. Propagate pure-cash buy cost deltas forward through each affected
     //    share holding's timeline (splits use `ev.amount`, remaining shares'
-    //    costPrice, closed-out unit cost, subsequent realized sells'
+    //    costPrice, final closed-out unit cost, realized sells'
     //    externalSellPrincipal, and transitive internal redemptions).
     final updatedHoldingsMap = <int, HoldingRow>{};
     final queue = Queue<int>()..addAll(touchedShareHoldings);
@@ -403,6 +665,13 @@ class LegacyCashSaleMigration {
         for (final t in sorted)
           if (t.holdingId == holdingId) t,
       ];
+      int? lastSellEventId;
+      for (final ev in events) {
+        if (TransactionType.fromStorage(ev.type) == TransactionType.sell &&
+            (ev.quantity ?? 0) > 0) {
+          lastSellEventId = ev.id;
+        }
+      }
       var openingQty = h.quantity;
       for (var i = events.length - 1; i >= 0; i--) {
         final ev = events[i];
@@ -414,7 +683,6 @@ class LegacyCashSaleMigration {
             final q = ev.quantity;
             if (q != null && q > 0) openingQty += q;
           case TransactionType.split:
-            // Splits store the multiplier ratio in `ev.amount` (quantity is null).
             final r = ev.amount;
             if (r.isFinite && r > 0) openingQty /= r;
           default:
@@ -445,7 +713,6 @@ class LegacyCashSaleMigration {
               if (soldExtra.abs() > 1e-9) {
                 final cur = updatedTxns[ev.id] ?? ev;
                 if (isRedemptionLeg(cur)) {
-                  // Cascade soldExtra through internal redemption into target holding.
                   TransactionRow? buyLeg;
                   try {
                     buyLeg = redemptionPartner(ev, sorted);
@@ -457,6 +724,7 @@ class LegacyCashSaleMigration {
                     final baseSellMoved =
                         cur.costMovedAmount ??
                         effectiveOldMoved(ev) ??
+                        replayedPrincipalById[ev.id] ??
                         (q * h.costPrice);
                     final nextMoved = math.max(0.0, baseSellMoved + soldExtra);
                     updatedTxns[ev.id] = cur.copyWith(
@@ -465,7 +733,9 @@ class LegacyCashSaleMigration {
                     updatedTxns[buyLeg.id] = curBuy.copyWith(
                       costMovedAmount: Value(nextMoved),
                     );
-                    lastSoldUnitCostByHolding[holdingId] = nextMoved / q;
+                    if (ev.id == lastSellEventId) {
+                      lastSoldUnitCostByHolding[holdingId] = nextMoved / q;
+                    }
                     buyExtraByTxnId.update(
                       buyLeg.id,
                       (v) => v + soldExtra,
@@ -475,16 +745,66 @@ class LegacyCashSaleMigration {
                     if (queued.add(nextHoldingId)) {
                       queue.add(nextHoldingId);
                     }
+                  } else if (buyLeg != null && isAmountCash(buyLeg.holdingId)) {
+                    final curBuy = updatedTxns[buyLeg.id] ?? buyLeg;
+                    final baseSellMoved =
+                        cur.costMovedAmount ??
+                        effectiveOldMoved(ev) ??
+                        replayedPrincipalById[ev.id] ??
+                        (q * h.costPrice);
+                    final nextMoved = math.max(0.0, baseSellMoved + soldExtra);
+                    updatedTxns[ev.id] = cur.copyWith(
+                      costMovedAmount: Value(nextMoved),
+                    );
+                    updatedTxns[buyLeg.id] = curBuy.copyWith(
+                      costMovedAmount: Value(nextMoved),
+                    );
+                    if (ev.id == lastSellEventId) {
+                      lastSoldUnitCostByHolding[holdingId] = nextMoved / q;
+                    }
+                    final targetCashId = buyLeg.holdingId!;
+                    affectedCashIds.add(targetCashId);
+                    transferDiffIntoCash.update(
+                      targetCashId,
+                      (v) => v + soldExtra,
+                      ifAbsent: () => soldExtra,
+                    );
                   }
-                } else if (cur.externalSellPrincipal != null) {
-                  final nextPrincipal = math.max(
-                    0.0,
-                    cur.externalSellPrincipal! + soldExtra,
-                  );
+                } else if (cur.externalSellPrincipal != null ||
+                    isExternalSale(cur)) {
+                  final basePrincipal =
+                      cur.externalSellPrincipal ??
+                      replayedPrincipalById[ev.id] ??
+                      (q * h.costPrice);
+                  final nextPrincipal = math.max(0.0, basePrincipal + soldExtra);
                   updatedTxns[ev.id] = cur.copyWith(
                     externalSellPrincipal: Value(nextPrincipal),
                   );
-                  lastSoldUnitCostByHolding[holdingId] = nextPrincipal / q;
+                  if (ev.id == lastSellEventId) {
+                    lastSoldUnitCostByHolding[holdingId] = nextPrincipal / q;
+                  }
+                } else if (cur.cashTargetId != null &&
+                    cur.costMoved &&
+                    isAmountCash(cur.cashTargetId)) {
+                  final baseMoved =
+                      cur.costMovedAmount ??
+                      effectiveOldMoved(ev) ??
+                      replayedPrincipalById[ev.id] ??
+                      (q * h.costPrice);
+                  final nextMoved = math.max(0.0, baseMoved + soldExtra);
+                  updatedTxns[ev.id] = cur.copyWith(
+                    costMovedAmount: Value(nextMoved),
+                  );
+                  if (ev.id == lastSellEventId) {
+                    lastSoldUnitCostByHolding[holdingId] = nextMoved / q;
+                  }
+                  final targetCashId = cur.cashTargetId!;
+                  affectedCashIds.add(targetCashId);
+                  transferDiffIntoCash.update(
+                    targetCashId,
+                    (v) => v + soldExtra,
+                    ifAbsent: () => soldExtra,
+                  );
                 }
               }
             }
@@ -525,9 +845,10 @@ class LegacyCashSaleMigration {
       }
     }
 
-    // Build post-migration transaction view to compute remaining un-migrated
-    // moved gains (e.g. proportional transfers from 余额宝 into pure cash).
-    final postTxns = [for (final t in sorted) updatedTxns[t.id] ?? t];
+    // Build post-migration transaction view from `resolvedSorted` so
+    // `_remainingMovedGain` sees snapshot-recovered legacy costMovedAmount,
+    // matching `SmoothHistoryCalculator._movedGainOf`.
+    final postTxns = [for (final t in resolvedSorted) updatedTxns[t.id] ?? t];
 
     // 4. Reconcile cash holdings' costPrice.
     for (final cashId in affectedCashIds) {
@@ -545,8 +866,7 @@ class LegacyCashSaleMigration {
           (h.quantity - currentCost).abs() < 0.01) {
         // Pure cash whose costPrice was already manually aligned to quantity:
         // preserve any remaining un-migrated incoming transfer gains (e.g. from
-        // 余额宝/天天宝) so SmoothHistoryCalculator computes exact 0.00 monthly P&L,
-        // without re-adding the erased carried sell profit.
+        // 余额宝/天天宝) so SmoothHistoryCalculator computes exact 0.00 monthly P&L.
         final remainingMovedGain = _remainingMovedGain(h, postTxns);
         final nextCost = math.max(0.0, h.quantity - remainingMovedGain);
         if ((nextCost - h.costPrice).abs() > 1e-6 || !h.costRecorded) {
@@ -558,6 +878,8 @@ class LegacyCashSaleMigration {
         continue;
       }
 
+      // Never write positive cost onto a drained cash holding.
+      if (h.quantity <= 1e-6 && deltaCost > 1e-6) continue;
       final nextCost = math.max(0.0, currentCost + deltaCost);
       if ((nextCost - h.costPrice).abs() > 1e-6 || !h.costRecorded) {
         updatedHoldingsMap[h.id] = h.copyWith(

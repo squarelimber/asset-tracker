@@ -173,9 +173,9 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   final holdings = ref.read(holdingsProvider).value ?? const [];
   final fundSources = holdings
       .where((h) {
+        if (h.archived || h.quantity <= 0) return false;
         final t = AssetType.fromStorage(h.assetType);
-        return t != AssetType.liability &&
-            (t.isAmountBased || h.quantity > 0);
+        return t != AssetType.liability;
       })
       .toList();
   final fundingSourceId = ValueNotifier<int?>(null);
@@ -1117,6 +1117,12 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                 ModalRoute.of(dialogContext)?.isCurrent == true) {
               Navigator.pop(dialogContext);
             }
+            // Refresh today's snapshot immediately for same-day holdings so
+            // Overview & Earnings Calendar stay aligned without forcing a
+            // manual historical rebuild.
+            await ref
+                .read(snapshotServiceProvider)
+                .ensureTodaySnapshot(force: true);
 
             // Auto-fetch the latest price for holdings that actually have a
             // live source, unless the user already entered one.
@@ -1134,6 +1140,11 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
                       isFxLinked(created));
               if (refreshable) {
                 final quote = await marketService.refreshHolding(created);
+                if (quote != null) {
+                  await ref
+                      .read(snapshotServiceProvider)
+                      .ensureTodaySnapshot(force: true);
+                }
                 if (messenger?.mounted != true) return;
                 messenger!.showSnackBar(
                   quote != null
@@ -1718,7 +1729,11 @@ Future<void> showEditHoldingDialog(
 
   void applyTypeSwitch(AssetType next) {
     final prev = typeNotifier.value;
-    final cross = prev.isAmountBased != next.isAmountBased;
+    final prevBalance = prev.isAmountBased || prev == AssetType.liability;
+    final nextBalance = next.isAmountBased || next == AssetType.liability;
+    final cross =
+        prevBalance != nextBalance ||
+        (prev == AssetType.liability) != (next == AssetType.liability);
     typeNotifier.value = next;
     if (!cross) return;
     final qty = double.tryParse(quantityCtrl.text.trim());
@@ -1744,6 +1759,28 @@ Future<void> showEditHoldingDialog(
       priceCtrl.text = '1';
       fieldsConverted = true;
       conversionNotice = '类型已切换为「${next.label}」：请核对当前欠款金额';
+      return;
+    }
+    if (!prevBalance && next == AssetType.liability) {
+      final price = double.tryParse(priceCtrl.text.trim());
+      if (qty != null && price != null && qty.isFinite && price.isFinite && price > 0) {
+        quantityCtrl.text = _plainNum(qty * price);
+      }
+      investedResult = null;
+      currentCostRecorded = true;
+      costCtrl.text = '1';
+      priceCtrl.text = '1';
+      fieldsConverted = true;
+      conversionNotice = '类型已切换为「${next.label}」：已按当前市值折算欠款金额，请核对';
+      return;
+    }
+    if (prev == AssetType.liability && !nextBalance) {
+      investedResult = null;
+      currentCostRecorded = false;
+      costCtrl.text = '1';
+      priceCtrl.text = '1';
+      fieldsConverted = true;
+      conversionNotice = '类型已切换为「${next.label}」：请核对份额、成本单价与最新净值';
       return;
     }
     final double? cost;
@@ -2354,7 +2391,9 @@ Future<void> showEditHoldingDialog(
     // Even with the conversion applied, every day written under the old
     // semantics must be re-derived — force a full rebuild instead of the
     // usual light window.
-    final crossAmountSwitch = initialType.isAmountBased != type.isAmountBased;
+    final crossAmountSwitch =
+        (initialType.isAmountBased != type.isAmountBased) ||
+        ((initialType == AssetType.liability) != (type == AssetType.liability));
     final qty = fieldsConverted
         ? _parseFinite(quantityCtrl.text)
         : _parseEditable(quantityCtrl.text, quantityText, holding.quantity);
@@ -2518,7 +2557,25 @@ Future<void> showEditHoldingDialog(
       }
     }
     if (saved) {
-      await dao.setSetting(historySyncDirtyKey, historyDirtySet);
+      final affectsHistory =
+          crossAmountSwitch ||
+          updated.assetType != holding.assetType ||
+          updated.marketSource != holding.marketSource ||
+          updated.symbol != holding.symbol ||
+          updated.quantity != holding.quantity ||
+          updated.costPrice != holding.costPrice ||
+          updated.costRecorded != holding.costRecorded ||
+          updated.costFxRate != holding.costFxRate ||
+          updated.purchaseDate != holding.purchaseDate ||
+          updated.currency != holding.currency ||
+          updated.archived != holding.archived;
+      if (affectsHistory) {
+        await dao.setSetting(historySyncDirtyKey, historyDirtySet);
+      } else {
+        await ref
+            .read(snapshotServiceProvider)
+            .ensureTodaySnapshot(force: true);
+      }
       if (crossAmountSwitch) {
         // The semantics of quantity/costPrice changed for every historical
         // day; the next backfill must rebuild the whole window. Needs network

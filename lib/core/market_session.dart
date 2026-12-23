@@ -158,12 +158,51 @@ bool quoteChangeIsToday(
 
 /// Uses the session date when the source supplies it. A fetch made today can
 /// still return yesterday's close or the last published fund NAV.
+///
+/// For HK/US equities routed through [MarketSource.sina], checks that
+/// exchange's own local calendar and session instead of the A-share calendar
+/// so China-only holidays (e.g. National Day) or US overnight sessions do not
+/// zero out live HK/US daily moves and HK-only holidays do not double-count.
 bool quoteObservationIsToday(
   DateTime now, {
   required DateTime fetchedAt,
   String? quoteDate,
   MarketSource? source,
+  String? symbol,
+  String? currency,
 }) {
+  if (source == MarketSource.sina) {
+    final rawSym = (symbol ?? '').trim().toLowerCase();
+    final colon = rawSym.lastIndexOf(':');
+    final sym = colon >= 0 ? rawSym.substring(colon + 1) : rawSym;
+    final curr = (currency ?? '').trim().toUpperCase();
+    final isUs =
+        sym.startsWith('us') || sym.startsWith('gb_') || curr == 'USD';
+    final isHk = sym.startsWith('hk') || curr == 'HKD';
+    if (isUs || isHk) {
+      final utc = now.toUtc();
+      final offset = isHk ? 8 : (isUsDaylightTime(utc) ? -4 : -5);
+      final marketLocal = utc.add(Duration(hours: offset));
+      final observedDay = quoteDate ??
+          todayKey(fetchedAt.toUtc().add(Duration(hours: offset)));
+      if (observedDay != todayKey(marketLocal)) return false;
+      final session = quoteMarketSession(
+        isHk ? QuoteMarket.hongKong : QuoteMarket.us,
+        now,
+      );
+      if (session == QuoteMarketSession.open ||
+          session == QuoteMarketSession.closed) {
+        return true;
+      }
+      if (session != QuoteMarketSession.unknown) return false;
+      if (marketLocal.weekday == DateTime.saturday ||
+          marketLocal.weekday == DateTime.sunday) {
+        return false;
+      }
+      final minutes = marketLocal.hour * 60 + marketLocal.minute;
+      return minutes >= 9 * 60 + 30;
+    }
+  }
   final marketDay = quoteDate == null
       ? now
       : now.toUtc().add(const Duration(hours: 8));

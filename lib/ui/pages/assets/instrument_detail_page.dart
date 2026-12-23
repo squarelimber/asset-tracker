@@ -35,7 +35,11 @@ class InstrumentDetailPage extends ConsumerWidget {
     final palette = context.palette;
     final hidden = ref.watch(hideAmountsProvider);
     final groups = ref.watch(instrumentGroupsProvider);
-    final items = groups[instrumentKey] ?? const <HoldingRow>[];
+    final allItems = groups[instrumentKey] ?? const <HoldingRow>[];
+    final activeItems = allItems.where((h) => !h.archived).toList();
+    // Mirror AssetsPage: exclude archived rows whenever active holdings exist
+    // so merged instrument totals agree with Overview and Assets lists.
+    final items = activeItems.isNotEmpty ? activeItems : allItems;
     final accounts =
         ref.watch(accountsProvider).valueOrNull ?? const <AccountRow>[];
     final accountMap = {for (final a in accounts) a.id: a};

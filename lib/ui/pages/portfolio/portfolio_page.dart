@@ -57,6 +57,8 @@ final summaryProvider = FutureProvider<PortfolioSummary>((ref) async {
         if (quote.prevClose != null && quoteObservationIsToday(
           now, fetchedAt: quote.fetchedAt, quoteDate: quote.quoteDate,
           source: MarketSource.fromStorage(h.marketSource),
+          symbol: h.symbol ?? quote.symbol,
+          currency: h.currency,
         ))
           h.id: quote.prevClose!,
   };
@@ -92,6 +94,7 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
   late final AppLifecycleListener _lifecycle;
   late MarketSession _session;
   late String _marketDay;
+  late String _localDay;
   DateTime? _nextLiveRefresh;
   DateTime? _nextIntradayChartRefresh;
   String? _closingSampleDay;
@@ -101,9 +104,11 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
   @override
   void initState() {
     super.initState();
-    final time = chinaMarketTime(widget.clock());
+    final initialNow = widget.clock();
+    final time = chinaMarketTime(initialNow);
     _session = aShareSession(time);
     _marketDay = todayKey(time);
+    _localDay = todayKey(initialNow);
     _lifecycle = AppLifecycleListener(
       onResume: () => _updateMarketSession(resumed: true),
     );
@@ -141,18 +146,22 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
     final now = widget.clock();
     final time = chinaMarketTime(now);
     final day = todayKey(time);
+    final localDay = todayKey(now);
     final session = aShareSession(time);
     final dayRolledOver = day != _marketDay;
-    if (session != _session || dayRolledOver) {
+    final localDayRolledOver = localDay != _localDay;
+    if (session != _session || dayRolledOver || localDayRolledOver) {
       setState(() {
         _session = session;
         _marketDay = day;
+        _localDay = localDay;
       });
       _nextLiveRefresh = null;
       _nextIntradayChartRefresh = null;
-      if (dayRolledOver) {
-        // Midnight rollover: clear yesterday's cached todayEarningProvider and
-        // let gap-check / full refresh write today's snapshot cleanly.
+      if (dayRolledOver || localDayRolledOver) {
+        // Midnight rollover (in either local or China market time): clear
+        // yesterday's cached todayEarningProvider and let gap-check / full
+        // refresh write today's snapshot cleanly.
         ref.invalidate(todayEarningProvider);
         ref.invalidate(historySyncProvider);
       }
@@ -186,8 +195,15 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       _nextIntradayChartRefresh = now.add(_intradayChartInterval);
       ref.invalidate(portfolioIntradayHistoryProvider(day));
     }
+    // At 15:00-15:05 closing rollover, A-share session has already flipped to
+    // MarketSession.closed so intradayOnly (refreshLive) would skip every
+    // A-share/ETF and skip ensureTodaySnapshot(force: true). Run a full
+    // refresh once at close so closing prices and today's snapshot settle.
     unawaited(
-      _refreshPrices(showSnack: false, intradayOnly: !dayRolledOver),
+      _refreshPrices(
+        showSnack: false,
+        intradayOnly: !dayRolledOver && !localDayRolledOver && !closing,
+      ),
     );
   }
 
@@ -238,6 +254,9 @@ class _PortfolioPageState extends ConsumerState<PortfolioPage> {
       final session = aShareSession(time);
       final closing =
           session == MarketSession.closed && time.hour == 15 && time.minute < 5;
+      if (closing && result.failed == 0 && result.updated == 0) {
+        _closingSampleDay = todayKey(time);
+      }
       if (result.updated > 0 &&
           (session == MarketSession.open ||
               (session == MarketSession.lunch &&

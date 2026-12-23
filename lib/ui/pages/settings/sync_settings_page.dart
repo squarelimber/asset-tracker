@@ -448,6 +448,7 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
     if (confirmed != true || !mounted) return;
     setState(() {
       _rollingBack = true;
+      _error = null;
       _revisionsMessage = null;
     });
     final api = SyncApi(_config.url, token: _config.token);
@@ -459,14 +460,24 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
             target: (url: _config.url, token: _config.token),
           );
       if (!mounted) return;
+      final syncedAt = pull.ok
+          ? await ref.read(daoProvider).getSetting(SyncSettingsKeys.lastSyncAt)
+          : null;
+      if (!mounted) return;
       if (pull.ok) {
         ref.invalidate(historySyncProvider);
       }
       setState(() {
         _lastRev = pull.ok ? pull.rev : newRev;
-        _result = pull.ok
-            ? '已将云端回滚至 #$targetRev（新版本 #${pull.rev}）并覆盖同步到本机'
-            : '已将云端回滚至 #$targetRev（新版本 #$newRev），但覆盖本机失败：${pull.message ?? '请重试'}';
+        if (pull.ok) {
+          _error = null;
+          _lastSyncAt = syncedAt ?? _lastSyncAt;
+          _result = '已将云端回滚至 #$targetRev（新版本 #${pull.rev}）并覆盖同步到本机';
+        } else {
+          _result = null;
+          _error =
+              '已将云端回滚至 #$targetRev（新版本 #$newRev），但覆盖本机失败：${pull.message ?? '请重试'}';
+        }
       });
       await _loadRevisions();
     } catch (e) {

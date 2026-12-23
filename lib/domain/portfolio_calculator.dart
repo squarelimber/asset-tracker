@@ -262,8 +262,7 @@ class PortfolioCalculator {
       if (t.cashTargetId != null &&
           t.externalSellPrincipal == null &&
           t.costMoved &&
-          t.costMovedAmount != null &&
-          (t.amount - t.costMovedAmount!).abs() > 1e-6) {
+          t.costMovedAmount != null) {
         continue;
       }
       // Realized profit is only valid for share-based holdings, where

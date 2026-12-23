@@ -205,6 +205,15 @@ class BackupService {
         await _dao.deleteSetting(portfolioIntradaySamplesKey);
         await _dao.deleteSetting(analysisReportKey);
         await _dao.deleteSetting(analysisConversationKey);
+        // Clear any stale dirty/rebuild flags from before the restore when the
+        // imported backup already carries consistent snapshots.
+        await _dao.setSetting(
+          historySyncDirtyKey,
+          snapshots.isNotEmpty || holdings.isEmpty
+              ? historyDirtyClear
+              : historyDirtySet,
+        );
+        await _dao.setSetting(historyFullRebuildKey, '0');
         final revision = int.tryParse(
           await _dao.getSetting(ledgerRestoreRevisionKey) ?? '',
         ) ?? 0;

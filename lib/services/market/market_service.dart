@@ -64,7 +64,8 @@ class MarketService {
 
   final AssetDao _dao;
   final ServerMarketProxyClient? proxy;
-  Future<MarketRefreshResult>? _refreshInFlight;
+  Future<MarketRefreshResult>? _fullRefreshInFlight;
+  Future<MarketRefreshResult>? _liveRefreshInFlight;
 
   /// Source overrides merged over the platform defaults. Used by tests to
   /// feed deterministic quotes through the real write-back path.
@@ -131,13 +132,31 @@ class MarketService {
     Map<MarketSource, MarketDataSource> base,
   ) => _overrides.isEmpty ? base : {...base, ..._overrides};
 
-  /// Refresh prices for all market-linked holdings. Fully exited positions
-  /// (quantity <= 0) are skipped: they have no live position to price.
-  /// Concurrent callers share the ongoing refresh.
-  Future<MarketRefreshResult> refreshAll() =>
-      _refreshInFlight ??= _refreshAll(liveOnly: false).whenComplete(() {
-        _refreshInFlight = null;
-      });
+  /// Refresh prices for all market-linked and FX-linked holdings. Fully exited
+  /// positions (quantity <= 0) are skipped: they have no live position to price.
+  /// Concurrent full refreshes share one request; if a narrower [refreshLive]
+  /// is in flight, [refreshAll] waits for it and then runs a full pass so
+  /// mutual funds and closed markets are never silently skipped.
+  Future<MarketRefreshResult> refreshAll() {
+    final existing = _fullRefreshInFlight;
+    if (existing != null) return existing;
+    late final Future<MarketRefreshResult> future;
+    future = () async {
+      final live = _liveRefreshInFlight;
+      if (live != null) {
+        try {
+          await live;
+        } catch (_) {}
+      }
+      return _refreshAll(liveOnly: false);
+    }().whenComplete(() {
+      if (identical(_fullRefreshInFlight, future)) {
+        _fullRefreshInFlight = null;
+      }
+    });
+    _fullRefreshInFlight = future;
+    return future;
+  }
 
   /// Fast intraday refresh that fetches only markets currently trading at [now]
   /// (skipping off-market mutual funds whose official NAV publishes once after
@@ -145,12 +164,20 @@ class MarketService {
   /// in tests delegate through [refreshAll].
   Future<MarketRefreshResult> refreshLive({DateTime? now}) {
     if (runtimeType != MarketService) return refreshAll();
-    return _refreshInFlight ??= _refreshAll(
+    if (_fullRefreshInFlight != null) return _fullRefreshInFlight!;
+    final existing = _liveRefreshInFlight;
+    if (existing != null) return existing;
+    late final Future<MarketRefreshResult> future;
+    future = _refreshAll(
       liveOnly: true,
       now: now ?? DateTime.now(),
     ).whenComplete(() {
-      _refreshInFlight = null;
+      if (identical(_liveRefreshInFlight, future)) {
+        _liveRefreshInFlight = null;
+      }
     });
+    _liveRefreshInFlight = future;
+    return future;
   }
 
   Future<MarketRefreshResult> _refreshAll({
@@ -161,7 +188,8 @@ class MarketService {
     final allHoldings = await _dao.getHoldings();
     final holdings = allHoldings.where((h) {
       if (h.archived ||
-          !AssetType.fromStorage(h.assetType).isMarketLinked ||
+          !(AssetType.fromStorage(h.assetType).isMarketLinked ||
+              isFxLinked(h)) ||
           h.quantity <= 0) {
         return false;
       }
@@ -186,7 +214,9 @@ class MarketService {
         .toList();
 
     if (holdings.isEmpty) {
-      if (!liveOnly && fxCurrencies.isNotEmpty) await loadCnyRates(fxCurrencies);
+      if (!liveOnly && fxCurrencies.isNotEmpty) {
+        await loadCnyRates(fxCurrencies, force: true);
+      }
       return MarketRefreshResult(
         updated: 0,
         failed: 0,
@@ -214,6 +244,16 @@ class MarketService {
       holdingsBySource.putIfAbsent(source, () => []).add(h);
       symbolOf[h.id] = symbol;
     }
+
+    // Refresh FX rates up front when any non-CNY CoinGecko holding needs CNY->holding
+    // conversion, or refresh FX rates after quote batches for all other currencies.
+    final cryptoFxCurrencies = <String>{
+      for (final h in holdingsBySource[MarketSource.coingecko] ?? const <HoldingRow>[])
+        if (h.currency.toUpperCase() != 'CNY') h.currency.toUpperCase(),
+    };
+    final preloadedRates = cryptoFxCurrencies.isEmpty
+        ? const <String, double>{}
+        : await loadCnyRates(cryptoFxCurrencies.toList(), force: !liveOnly);
 
     // Fetch every source in parallel and persist each source's batch as soon as
     // it arrives so fast live sources (e.g. Sina A-shares/ETFs in ~300ms) update
@@ -250,6 +290,7 @@ class MarketService {
                 symbol,
                 quote,
                 cachedQuoteForHolding(cached, h),
+                cnyRates: preloadedRates,
               )) {
                 batchFailed++;
                 continue;
@@ -264,8 +305,11 @@ class MarketService {
 
     // Refresh FX rates for any non-CNY currency in use, including
     // non-market-linked holdings such as foreign-currency cash or deposits.
-    if (fxCurrencies.isNotEmpty) {
-      await loadCnyRates(fxCurrencies);
+    final remainingFx = fxCurrencies
+        .where((c) => !cryptoFxCurrencies.contains(c))
+        .toList();
+    if (remainingFx.isNotEmpty) {
+      await loadCnyRates(remainingFx, force: !liveOnly);
     }
 
     return MarketRefreshResult(
@@ -304,7 +348,10 @@ class MarketService {
   /// with a live fetch for missing or stale ones. A stale cache value is
   /// used as a last resort when the live fetch fails, so conversions keep
   /// working offline; unknown codes are omitted.
-  Future<Map<String, double>> loadCnyRates(List<String> currencies) async {
+  Future<Map<String, double>> loadCnyRates(
+    List<String> currencies, {
+    bool force = false,
+  }) async {
     final unique = currencies.map((c) => c.toUpperCase()).toSet().toList();
     if (unique.isEmpty) return const {};
     final rates = <String, double>{};
@@ -319,7 +366,7 @@ class MarketService {
       final row = cached[quoteCacheKey(MarketSource.forex, c)] ??
           (legacy?.source == MarketSource.forex.storageName ? legacy : null);
       if (row == null || row.price <= 0) continue;
-      if (now.difference(row.fetchedAt) <= _fxTtl) {
+      if (!force && now.difference(row.fetchedAt) <= _fxTtl) {
         rates[c] = row.price;
       } else {
         stale[c] = row.price;
@@ -374,10 +421,22 @@ class MarketService {
     if (matching.isEmpty) return null;
     final quote = matching.first;
     if (!quote.isSuccess) return null;
+    final holdingCurr = holding.currency.toUpperCase();
+    final rates =
+        source == MarketSource.coingecko &&
+            quote.currency.toUpperCase() == 'CNY' &&
+            holdingCurr != 'CNY'
+        ? await loadCnyRates([holdingCurr])
+        : const <String, double>{};
     final written = await _dao.transaction(() async {
       final cached = await _dao.getCachedPrices(holdingQuoteCacheKeys([holding]));
       return _writeQuote(
-        holding, source, symbol, quote, cachedQuoteForHolding(cached, holding),
+        holding,
+        source,
+        symbol,
+        quote,
+        cachedQuoteForHolding(cached, holding),
+        cnyRates: rates,
       );
     });
     return written ? quote : null;
@@ -389,8 +448,9 @@ class MarketService {
     MarketSource source,
     String symbol,
     MarketQuote quote,
-    PriceCacheRow? cached,
-  ) async {
+    PriceCacheRow? cached, {
+    Map<String, double> cnyRates = const {},
+  }) async {
     final current = await _dao.getHolding(requested.id);
     if (current == null ||
         current.createdAt != requested.createdAt ||
@@ -400,30 +460,64 @@ class MarketService {
         current.currency != requested.currency) {
       return false;
     }
+    // CoinGecko always quotes in CNY; convert into the holding's currency
+    // (e.g. USD) before persisting so downstream CNY multiplication never
+    // double-applies the FX rate (~7.2x inflation).
+    var effectiveQuote = quote;
+    final holdingCurr = current.currency.toUpperCase();
+    if (source == MarketSource.coingecko &&
+        quote.currency.toUpperCase() == 'CNY' &&
+        holdingCurr != 'CNY') {
+      final fx = cnyRates[holdingCurr];
+      if (fx == null || !fx.isFinite || fx <= 0) return false;
+      effectiveQuote = MarketQuote(
+        symbol: quote.symbol,
+        source: quote.source,
+        name: quote.name,
+        price: quote.price / fx,
+        currency: holdingCurr,
+        prevClose: quote.prevClose == null ? null : quote.prevClose! / fx,
+        change: quote.change == null ? null : quote.change! / fx,
+        changePct: quote.changePct,
+        quoteDate: quote.quoteDate,
+        fetchedAt: quote.fetchedAt,
+      );
+    }
     if (!isPlausiblePriceRefresh(
-      source: quote.source,
+      source: effectiveQuote.source,
       previousPrice: current.latestPrice,
-      newPrice: quote.price,
+      newPrice: effectiveQuote.price,
     )) {
       return false;
     }
     if (cached != null) {
       final previousDate = cached.quoteDate;
-      final incomingDate = quote.quoteDate;
+      final incomingDate = effectiveQuote.quoteDate;
       // Keep a dated observation until the feed can establish an equally
       // recent market day. Undated feeds use their observation timestamp.
       if (previousDate != null &&
           (incomingDate == null || incomingDate.compareTo(previousDate) < 0)) {
         return false;
       }
-      if (incomingDate == previousDate && quote.fetchedAt.isBefore(cached.fetchedAt)) {
+      if (incomingDate == previousDate &&
+          effectiveQuote.fetchedAt.isBefore(cached.fetchedAt)) {
         return false;
       }
     }
-    await _dao.updateHoldingPrice(current.id, quote.price);
+    await _dao.updateHoldingPrice(current.id, effectiveQuote.price);
     await _dao.upsertPriceCache(
-      _priceCacheCompanion(quoteCacheKey(source, symbol), quote),
+      _priceCacheCompanion(quoteCacheKey(source, symbol), effectiveQuote),
     );
+    // Off-exchange mutual fund NAVs are immutable once published for quoteDate;
+    // persisting them to local PriceHistory keeps history backfill and K-line
+    // lookups aligned even before Eastmoney's pingzhongdata CDN catches up.
+    if (source == MarketSource.eastmoney &&
+        effectiveQuote.quoteDate != null &&
+        effectiveQuote.price > 0) {
+      await _dao.upsertPriceHistory(source.storageName, symbol, {
+        effectiveQuote.quoteDate!: effectiveQuote.price,
+      });
+    }
     return true;
   }
 }

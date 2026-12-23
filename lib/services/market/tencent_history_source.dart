@@ -99,37 +99,39 @@ class TencentHistorySource extends HistoryDataSource {
   /// Tencent's US historical endpoint requires an exchange suffix (e.g.
   /// `usAAPL.OQ`), even when the quote endpoint accepts bare `usAAPL`.
   Future<String?> _resolveHistorySymbol(String symbol) async {
-    if (!symbol.startsWith('us')) return symbol;
-    final ticker = symbol.substring(2);
+    if (!symbol.toLowerCase().startsWith('us')) return symbol;
+    final ticker = symbol.substring(2).toUpperCase();
+    final querySymbol = 'us$ticker';
     if (RegExp(
       r'\.(?:OQ|N|AM|PK|OB|PS)$',
       caseSensitive: false,
     ).hasMatch(ticker)) {
-      return symbol;
+      return querySymbol;
     }
-    final cached = _resolvedUsSymbols[symbol];
+    final cached = _resolvedUsSymbols[querySymbol];
     if (cached != null) return cached;
     try {
       final response = await _client
-          .get(Uri.https('qt.gtimg.cn', '/q=$symbol'))
+          .get(Uri.https('qt.gtimg.cn', '/q=$querySymbol'))
           .timeout(marketHttpTimeout);
       if (response.statusCode != 200) return null;
       final text = latin1.decode(response.bodyBytes, allowInvalid: true);
       final match = RegExp(
-        'v_${RegExp.escape(symbol)}="([^"]*)"',
+        'v_${RegExp.escape(querySymbol)}="([^"]*)"',
+        caseSensitive: false,
       ).firstMatch(text);
       if (match == null) return null;
       final fields = match.group(1)!.split('~');
       if (fields.length < 3) return null;
       final resolved = fields[2].trim().toUpperCase();
-      final prefix = '${ticker.toUpperCase()}.';
+      final prefix = '$ticker.';
       if (!resolved.startsWith(prefix) ||
           !RegExp(r'^[A-Z0-9.\-]+$').hasMatch(resolved) ||
           resolved.length <= prefix.length) {
         return null;
       }
       final full = 'us$resolved';
-      _resolvedUsSymbols[symbol] = full;
+      _resolvedUsSymbols[querySymbol] = full;
       return full;
     } catch (_) {
       return null;

@@ -256,16 +256,18 @@ class HistoryBackfillService {
     final current = (now ?? DateTime.now());
     final todayDate = DateTime(current.year, current.month, current.day);
 
-    final inputs = await _dao.transaction(
-      () async => (
-        holdings: await _dao.getHoldings(),
+    final inputs = await _dao.transaction(() async {
+      final h = await _dao.getHoldings();
+      return (
+        holdings: h,
         transactions: await _dao.getTransactions(),
         dirty: await _dao.getSetting(historySyncDirtyKey),
         full: await _dao.getSetting(historyFullRebuildKey),
         latestSnapshot: await _dao.getLatestSnapshot('CNY'),
         snapshots: await _dao.getSnapshots(),
-      ),
-    );
+        cachedPrices: await _dao.getCachedPrices(holdingQuoteCacheKeys(h)),
+      );
+    });
     final holdings = inputs.holdings;
     // Keep raw inputs for the atomic write guard. Compatibility values are
     // calculation-only and must never overwrite the user's ledger.
@@ -438,11 +440,24 @@ class HistoryBackfillService {
         rawSymbol = normalizeSinaSymbol(rawSymbol);
       }
       final symbol = rawSymbol;
-      final buy = h.purchaseDate ?? h.createdAt;
-      final buyDay = DateTime(buy.year, buy.month, buy.day);
+      final buyDay = effectiveBuyDayById[h.id]!;
       futures.add(() async {
         try {
-          final history = await adapter.fetch(symbol, windowStart, current);
+          final fetched = await adapter.fetch(symbol, windowStart, current);
+          final history = Map<String, double>.of(fetched);
+          // Merge freshly fetched dated Eastmoney NAV into history when the
+          // historical JS CDN has not yet published that date.
+          if (source == MarketSource.eastmoney) {
+            final cached = cachedQuoteForHolding(inputs.cachedPrices, h);
+            final qDate = cached?.quoteDate;
+            if (cached != null &&
+                qDate != null &&
+                cached.price > 0 &&
+                qDate.compareTo(todayKey(windowStart)) >= 0 &&
+                qDate.compareTo(todayKey(todayDate)) <= 0) {
+              history.putIfAbsent(qDate, () => cached.price);
+            }
+          }
           if (history.isEmpty) {
             // An empty series is the second half of the 2026-10-08 bug: the
             // source answered (so nothing threw) but carried no rows, and the
@@ -671,9 +686,18 @@ class HistoryBackfillService {
         // enough, the nearest known historical price (its earliest row)
         // stands in rather than today's.
         final isToday = key == todayKey(todayDate);
-        final rawPrice = isToday
+        final basePrice = isToday
             ? h.latestPrice
             : (hist ?? filler?.firstPrice ?? h.latestPrice);
+        // Tencent qfq history already divides pre-split prices by split ratios,
+        // while HoldingReplay also divides pre-split shares by recorded split
+        // transactions. Multiply pre-split qfq prices back by future recorded
+        // split ratios so shares * price stays exact without ratio^2 distortion.
+        final splitAlign = !isToday &&
+                MarketSource.fromStorage(h.marketSource) == MarketSource.sina
+            ? _futureSplitFactor(flowsByHolding[h.id], key)
+            : 1.0;
+        final rawPrice = basePrice * splitAlign;
         final price =
             type == AssetType.liability && rawPrice <= 0 ? 1.0 : rawPrice;
         if (price > 0) hasPrice = true;
@@ -890,6 +914,24 @@ class HistoryBackfillService {
   static bool _isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
+  /// Cumulative product of recorded split ratios strictly after [dayKey].
+  static double _futureSplitFactor(
+    List<TransactionRow>? flows,
+    String dayKey,
+  ) {
+    if (flows == null || flows.isEmpty) return 1.0;
+    var factor = 1.0;
+    for (final t in flows) {
+      if (t.type != TransactionType.split.storageName) continue;
+      if (t.amount <= 0 || !t.amount.isFinite) continue;
+      final splitDay = todayKey(t.occurredAt.toLocal());
+      if (splitDay.compareTo(dayKey) > 0) {
+        factor *= t.amount;
+      }
+    }
+    return factor;
+  }
+
   /// Per-holding (value, cost) on [day], in CNY, computed with the EXACT
   /// same pricing/replay rules as [backfill] — the day-detail panel under
   /// the earnings calendar uses this so its per-product sum equals the
@@ -911,10 +953,25 @@ class HistoryBackfillService {
     // holding price day D at its window's first index — i.e. at the cost
     // price — while today priced at the latest price, so the panel showed the
     // all-time gain instead of the day change (2026-10-02 汇利日盈 +1718.64).
+    final allTxns = await _dao.getTransactions();
+    final flowsByHolding = <int, List<TransactionRow>>{};
+    for (final row in allTxns) {
+      for (final id in {?row.holdingId, ?row.cashSourceId, ?row.cashTargetId}) {
+        (flowsByHolding[id] ??= []).add(row);
+      }
+    }
+    final effectiveBuyDayById = <int, DateTime>{};
     DateTime? earliest;
     for (final h in holdings) {
-      final d = h.purchaseDate ?? h.createdAt;
-      if (earliest == null || d.isBefore(earliest)) earliest = d;
+      final rawBuy = h.purchaseDate ?? h.createdAt;
+      var startDay = DateTime(rawBuy.year, rawBuy.month, rawBuy.day);
+      for (final flow in flowsByHolding[h.id] ?? const <TransactionRow>[]) {
+        final local = flow.occurredAt.toLocal();
+        final flowDay = DateTime(local.year, local.month, local.day);
+        if (flowDay.isBefore(startDay)) startDay = flowDay;
+      }
+      effectiveBuyDayById[h.id] = startDay;
+      if (earliest == null || startDay.isBefore(earliest)) earliest = startDay;
     }
     final windowStart = earliest ?? target;
     // One clock reading for the whole computation: the smoothed pricing
@@ -1007,14 +1064,8 @@ class HistoryBackfillService {
     for (final h in holdings) {
       if (!isSmoothedHolding(h)) continue;
       if (!AssetType.fromStorage(h.assetType).isAmountBased) continue;
-      final flows = await _dao.getTransactionsForHolding(h.id);
-      final rawBuy = h.purchaseDate ?? h.createdAt;
-      var buyDay = DateTime(rawBuy.year, rawBuy.month, rawBuy.day);
-      for (final flow in flows) {
-        final local = flow.occurredAt.toLocal();
-        final flowDay = DateTime(local.year, local.month, local.day);
-        if (flowDay.isBefore(buyDay)) buyDay = flowDay;
-      }
+      final flows = flowsByHolding[h.id] ?? const <TransactionRow>[];
+      final buyDay = effectiveBuyDayById[h.id]!;
       if (buyDay.isAfter(breakdownCurrentDay)) continue;
       final holdingStart = buyDay.isAfter(breakdownWindowDay)
           ? buyDay
@@ -1040,8 +1091,7 @@ class HistoryBackfillService {
     final key = todayKey(target);
     final out = <DayHoldingValue>[];
     for (final h in holdings) {
-      final buy = h.purchaseDate ?? h.createdAt;
-      final buyDay = DateTime(buy.year, buy.month, buy.day);
+      final buyDay = effectiveBuyDayById[h.id]!;
       if (target.isBefore(buyDay)) continue;
       final type = AssetType.fromStorage(h.assetType);
       final double value;
@@ -1070,9 +1120,15 @@ class HistoryBackfillService {
         // current quote; it forward-fills from the series and, when the
         // series does not reach that far back, falls back to its earliest
         // row — the same rule [backfill] applies.
-        final rawPrice = _isSameDay(target, current)
+        final isTargetToday = _isSameDay(target, current);
+        final basePrice = isTargetToday
             ? h.latestPrice
             : (hist ?? filler?.firstPrice ?? h.latestPrice);
+        final splitAlign = !isTargetToday &&
+                MarketSource.fromStorage(h.marketSource) == MarketSource.sina
+            ? _futureSplitFactor(flowsByHolding[h.id], key)
+            : 1.0;
+        final rawPrice = basePrice * splitAlign;
         final price =
             type == AssetType.liability && rawPrice <= 0 ? 1.0 : rawPrice;
         final replayed = replays[h.id]?[key];

@@ -53,7 +53,9 @@ class AlertService {
       if (quote != null && quote.prevClose != null &&
           quoteObservationIsToday(current, fetchedAt: quote.fetchedAt,
             quoteDate: quote.quoteDate,
-            source: MarketSource.fromStorage(holding.marketSource))) {
+            source: MarketSource.fromStorage(holding.marketSource),
+            symbol: holding.symbol ?? quote.symbol,
+            currency: holding.currency)) {
         prev[holding.id] = quote.prevClose!;
       }
     }

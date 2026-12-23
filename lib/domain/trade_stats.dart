@@ -138,8 +138,7 @@ class TradeStatsCalculator {
           if (t.cashTargetId != null &&
               t.externalSellPrincipal == null &&
               t.costMoved &&
-              t.costMovedAmount != null &&
-              (t.amount - t.costMovedAmount!).abs() > 1e-6) {
+              t.costMovedAmount != null) {
             break;
           }
           final holdingType =
@@ -227,8 +226,7 @@ class TradeStatsCalculator {
       if (t.cashTargetId != null &&
           t.externalSellPrincipal == null &&
           t.costMoved &&
-          t.costMovedAmount != null &&
-          (t.amount - t.costMovedAmount!).abs() > 1e-6) {
+          t.costMovedAmount != null) {
         continue;
       }
       if (amountBasedHoldingIds.contains(holdingId)) continue;

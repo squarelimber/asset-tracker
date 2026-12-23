@@ -238,7 +238,8 @@ class MarketProxyService {
                 const Duration(minutes: 15).inMilliseconds);
 
     if (!coversRequest) {
-      final upstream = await _fetchHistoryUpstream(source, normSymbol, from, to);
+      final fetched = await _fetchHistoryUpstream(source, normSymbol, from, to);
+      final upstream = fetched.prices;
       if (upstream.isNotEmpty) {
         final nowMs = now.millisecondsSinceEpoch;
         _db.execute('BEGIN IMMEDIATE;');
@@ -255,16 +256,40 @@ class MarketProxyService {
           } finally {
             stmt.dispose();
           }
+          final yesterdayStr = _dateKey(
+            DateTime(now.year, now.month, now.day - 1),
+          );
+          var effectiveTo = to.compareTo(todayStr) > 0 ? todayStr : to;
+          if (effectiveTo == todayStr &&
+              (source != 'eastmoney' || !upstream.containsKey(todayStr))) {
+            effectiveTo = yesterdayStr;
+          }
+          if (source == 'eastmoney' && upstream.isNotEmpty) {
+            final recentFloor = _dateKey(
+              DateTime(now.year, now.month, now.day - 3),
+            );
+            if (effectiveTo.compareTo(recentFloor) >= 0) {
+              final latestFetched = upstream.keys.reduce(
+                (a, b) => a.compareTo(b) >= 0 ? a : b,
+              );
+              if (latestFetched.compareTo(effectiveTo) < 0) {
+                effectiveTo = latestFetched;
+              }
+            }
+          }
           String mergedFrom = from;
-          String mergedTo = to;
-          var shouldUpdateCoverage = true;
-          if (covRows.isNotEmpty) {
+          String mergedTo = effectiveTo;
+          // Only persist coverage when every page/chunk succeeded; partial
+          // upstream pagination failures must never poison coverage forever.
+          var shouldUpdateCoverage =
+              fetched.complete && from.compareTo(effectiveTo) <= 0;
+          if (shouldUpdateCoverage && covRows.isNotEmpty) {
             final prevFrom = covRows.first['covered_from'] as String;
             final prevTo = covRows.first['covered_to'] as String;
             final prevFromDate = DateTime.tryParse(prevFrom);
             final prevToDate = DateTime.tryParse(prevTo);
             final fromDate = DateTime.tryParse(from);
-            final toDate = DateTime.tryParse(to);
+            final toDate = DateTime.tryParse(effectiveTo);
             // Only merge coverage windows when they overlap or touch (<=1 day
             // gap). Merging disjoint windows would falsely claim the unfetched
             // middle gap is cached; if the existing window is newer, keep it
@@ -278,8 +303,10 @@ class MarketProxyService {
                 !toDate.isBefore(prevFromDate.subtract(const Duration(days: 1)));
             if (contiguous) {
               mergedFrom = from.compareTo(prevFrom) < 0 ? from : prevFrom;
-              mergedTo = to.compareTo(prevTo) > 0 ? to : prevTo;
-            } else if (prevTo.compareTo(to) > 0) {
+              mergedTo = effectiveTo.compareTo(prevTo) > 0
+                  ? effectiveTo
+                  : prevTo;
+            } else if (prevTo.compareTo(effectiveTo) > 0) {
               shouldUpdateCoverage = false;
             }
           }
@@ -344,7 +371,7 @@ class MarketProxyService {
         final klines = (body['data']?['klines'] as List?) ?? const [];
         final days = <String>{
           for (final k in klines)
-            if (k is String && k.contains(',')) k.split(',')[0],
+            if (k is String && k.trim().isNotEmpty) k.split(',')[0].trim(),
         };
         if (days.isNotEmpty) {
           final existing = cached.isEmpty
@@ -458,7 +485,16 @@ class MarketProxyService {
       } catch (_) {}
     }
 
+    _searchCache.remove(key);
     _searchCache[key] = (results: results, fetchedAt: now);
+    if (_searchCache.length > 200) {
+      _searchCache.removeWhere(
+        (_, entry) => now.difference(entry.fetchedAt) > searchTtl,
+      );
+      while (_searchCache.length > 200) {
+        _searchCache.remove(_searchCache.keys.first);
+      }
+    }
     return results;
   }
 
@@ -685,7 +721,7 @@ class MarketProxyService {
     }
   }
 
-  Future<Map<String, double>> _fetchHistoryUpstream(
+  Future<({Map<String, double> prices, bool complete})> _fetchHistoryUpstream(
     String source,
     String symbol,
     String from,
@@ -698,33 +734,38 @@ class MarketProxyService {
         return _fetchEastmoneyHistory(symbol, from, to);
       case 'forex':
         final fxCode = _fxTencentSymbols[symbol.toUpperCase()];
-        if (fxCode == null) return const {};
+        if (fxCode == null) return (prices: const <String, double>{}, complete: true);
         return _fetchTencentKlineHistory(fxCode, from, to);
       case 'sge':
-        if (!_goldAliases.contains(symbol.toUpperCase())) return const {};
+        if (!_goldAliases.contains(symbol.toUpperCase())) {
+          return (prices: const <String, double>{}, complete: true);
+        }
         final xau = await _fetchEastmoneyGlobalHistory('122.XAU', from, to);
         final usd = await _fetchTencentKlineHistory('whUSDCNY', from, to);
-        if (xau.isEmpty || usd.isEmpty) return const {};
-        final sortedUsd = usd.keys.toList()..sort();
+        if (xau.prices.isEmpty || usd.prices.isEmpty) {
+          return (prices: const <String, double>{}, complete: false);
+        }
+        final sortedUsd = usd.prices.keys.toList()..sort();
         final out = <String, double>{};
-        for (final e in xau.entries) {
-          final rate = _onOrBefore(sortedUsd, usd, e.key);
+        for (final e in xau.prices.entries) {
+          final rate = _onOrBefore(sortedUsd, usd.prices, e.key);
           if (rate != null && rate > 0) {
             out[e.key] = e.value * rate / _gramsPerTroyOunce;
           }
         }
-        return out;
+        return (prices: out, complete: xau.complete && usd.complete);
       default:
-        return const {};
+        return (prices: const <String, double>{}, complete: true);
     }
   }
 
-  Future<Map<String, double>> _fetchEastmoneyGlobalHistory(
+  Future<({Map<String, double> prices, bool complete})> _fetchEastmoneyGlobalHistory(
     String secId,
     String from,
     String to,
   ) async {
     final result = <String, double>{};
+    var complete = false;
     try {
       final uri = Uri.https(
         'push2his.eastmoney.com',
@@ -744,12 +785,12 @@ class MarketProxyService {
         'Referer': 'https://quote.eastmoney.com/',
         'User-Agent': 'Mozilla/5.0',
       });
-      if (resp.statusCode != 200) return result;
+      if (resp.statusCode != 200) return (prices: result, complete: false);
       final body = jsonDecode(utf8.decode(resp.bodyBytes));
       final klines = body is Map && body['data'] is Map
           ? body['data']['klines']
           : null;
-      if (klines is! List) return result;
+      if (klines is! List) return (prices: result, complete: false);
       for (final item in klines) {
         if (item is! String) continue;
         final parts = item.split(',');
@@ -759,8 +800,11 @@ class MarketProxyService {
         final close = double.tryParse(parts[1]);
         if (close != null && close.isFinite && close > 0) result[d] = close;
       }
-    } catch (_) {}
-    return result;
+      complete = true;
+    } catch (_) {
+      complete = false;
+    }
+    return (prices: result, complete: complete);
   }
 
   Future<String> _resolveTencentHistorySymbol(String symbol) async {
@@ -789,7 +833,7 @@ class MarketProxyService {
     return symbol;
   }
 
-  Future<Map<String, double>> _fetchTencentKlineHistory(
+  Future<({Map<String, double> prices, bool complete})> _fetchTencentKlineHistory(
     String symbol,
     String from,
     String to,
@@ -799,6 +843,7 @@ class MarketProxyService {
     final start = DateTime.parse(from);
     final end = DateTime.parse(to);
     final result = <String, double>{};
+    var complete = true;
     var cursor = start;
     while (!cursor.isAfter(end)) {
       final next = DateTime(cursor.year, cursor.month, cursor.day + 749);
@@ -829,7 +874,9 @@ class MarketProxyService {
           }
         } catch (_) {}
       }
-      if (rows != null) {
+      if (rows == null) {
+        complete = false;
+      } else {
         for (final row in rows) {
           if (row is! List || row.length < 3) continue;
           final d = row[0].toString();
@@ -840,17 +887,19 @@ class MarketProxyService {
       }
       cursor = DateTime(chunkEnd.year, chunkEnd.month, chunkEnd.day + 1);
     }
-    return result;
+    return (prices: result, complete: complete);
   }
 
-  Future<Map<String, double>> _fetchEastmoneyHistory(
+  Future<({Map<String, double> prices, bool complete})> _fetchEastmoneyHistory(
     String symbol,
     String from,
     String to,
   ) async {
     final result = <String, double>{};
+    var complete = true;
     try {
-      for (var page = 1; page <= 20; page++) {
+      const maxPages = 60;
+      for (var page = 1; page <= maxPages; page++) {
         final uri = Uri.parse('https://api.fund.eastmoney.com/f10/lsjz')
             .replace(queryParameters: {
           'fundCode': symbol,
@@ -863,7 +912,10 @@ class MarketProxyService {
           'Referer': 'http://fundf10.eastmoney.com/',
           'User-Agent': 'Mozilla/5.0',
         });
-        if (resp.statusCode != 200) break;
+        if (resp.statusCode != 200) {
+          complete = false;
+          break;
+        }
         final body = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
         final list = (body['Data']?['LSJZList'] as List?) ?? const [];
         if (list.isEmpty) break;
@@ -876,9 +928,12 @@ class MarketProxyService {
           }
         }
         if (list.length < 50) break;
+        if (page == maxPages) complete = false;
       }
-    } catch (_) {}
-    return result;
+    } catch (_) {
+      complete = false;
+    }
+    return (prices: result, complete: complete);
   }
 
   Map<String, Map<String, dynamic>> _parseTencentText(
@@ -976,7 +1031,7 @@ class MarketProxyService {
       return _failureQuote(symbol, 'eastmoney', '净值异常');
     }
     final pct = double.tryParse(row['NAVCHGRT']?.toString() ?? '');
-    final validPct = pct != null && pct.isFinite && pct != 0 && pct > -100;
+    final validPct = pct != null && pct.isFinite && pct > -100;
     final prev = validPct ? nav / (1 + pct / 100) : null;
     return {
       'symbol': symbol,
@@ -1014,8 +1069,8 @@ class MarketProxyService {
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   static String? _parseQuoteDate(String raw) {
-    final m = RegExp(r'(\d{4})-(\d{2})-(\d{2})').firstMatch(raw);
-    if (m != null) return m.group(0);
+    final m = RegExp(r'(\d{4})[-/](\d{2})[-/](\d{2})').firstMatch(raw);
+    if (m != null) return '${m.group(1)}-${m.group(2)}-${m.group(3)}';
     final compact = RegExp(r'^(\d{4})(\d{2})(\d{2})').firstMatch(raw);
     if (compact != null) {
       return '${compact.group(1)}-${compact.group(2)}-${compact.group(3)}';
