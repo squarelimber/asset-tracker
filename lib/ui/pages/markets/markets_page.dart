@@ -176,6 +176,8 @@ class _MarketsPageState extends ConsumerState<MarketsPage> {
             fetchedAt: cached.fetchedAt,
             quoteDate: cached.quoteDate,
             source: MarketSource.fromStorage(first.marketSource),
+            symbol: first.symbol ?? cached.symbol,
+            currency: first.currency,
           );
 
       var totalQty = 0.0;

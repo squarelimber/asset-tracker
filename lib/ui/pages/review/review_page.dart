@@ -172,10 +172,24 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
             ref.watch(historyFullRebuildFlagProvider).valueOrNull == '1');
     final hidden = ref.watch(hideAmountsProvider);
 
+    final now = DateTime.now();
+    final visibleRanges = const RangeStatsCalculator().visibleRangeOptions(
+      now: now,
+      effectiveStartDate: effectiveStartDate,
+    );
+    final customOutOfRange =
+        _range == RangeOption.custom &&
+        effectiveStartDate != null &&
+        _customTo != null &&
+        Formats.date(_customTo!).compareTo(effectiveStartDate) < 0;
+    final effectiveRange = (!customOutOfRange && visibleRanges.contains(_range))
+        ? _range
+        : RangeOption.all;
+
     final filteredSnapshots = const RangeStatsCalculator().filterForRange(
       allSnapshots,
-      range: _range,
-      now: DateTime.now(),
+      range: effectiveRange,
+      now: now,
       customFrom: _customFrom,
       customTo: _customTo,
       effectiveStartDate: effectiveStartDate,
@@ -195,11 +209,11 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
       return '$prefix${Formats.pct(v)}';
     }
 
-    final rangeLabel = _range == RangeOption.custom &&
+    final rangeLabel = effectiveRange == RangeOption.custom &&
             _customFrom != null &&
             _customTo != null
         ? '自定义'
-        : _range.label;
+        : effectiveRange.label;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -241,9 +255,73 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
           ),
           const SizedBox(height: T.s3),
         ],
-        // 1. Long-term net worth & return trend chart (range-linked with performance below)
+        // 0. Unified Review scope bar (controls BOTH NetWorthChart & Portfolio Performance, synced with Settings)
+        InkWell(
+          borderRadius: BorderRadius.circular(T.rCard),
+          onTap: () => _openSettings(
+            context,
+            startDate: effectiveStartDate,
+            rfRate: rfRate,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: effectiveStartDate != null
+                  ? palette.accent.withValues(alpha: 0.08)
+                  : palette.surface,
+              borderRadius: BorderRadius.circular(T.rCard),
+              border: Border.all(
+                color: effectiveStartDate != null
+                    ? palette.accent.withValues(alpha: 0.30)
+                    : palette.borderSoft,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  effectiveStartDate != null
+                      ? Icons.event_available_outlined
+                      : Icons.tune,
+                  size: 15,
+                  color: effectiveStartDate != null
+                      ? palette.accent
+                      : palette.text2,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    effectiveStartDate != null
+                        ? '复盘口径：$effectiveStartDate 起（趋势与绩效共用）'
+                        : '复盘口径：全部历史（趋势与绩效共用）',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: palette.label(
+                      size: 11.5,
+                      color: effectiveStartDate != null
+                          ? palette.text1
+                          : palette.text2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  effectiveStartDate != null ? '修改' : '口径设置',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.accent,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.chevron_right, size: 15, color: palette.accent),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: T.s3),
+        // 1. Long-term net worth & return trend chart (range + start-date linked with performance below)
         NetWorthChart(
-          range: _range,
+          range: effectiveRange,
           customFrom: _customFrom,
           customTo: _customTo,
           effectiveStartDate: effectiveStartDate,
@@ -254,7 +332,7 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
           }),
         ),
         const SizedBox(height: T.s3),
-        // 2. Unified Portfolio Performance card (synced with trend range + persisted start date)
+        // 2. Unified Portfolio Performance card (synced with trend range + shared scope bar above)
         TerminalCard(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           margin: EdgeInsets.zero,
@@ -297,111 +375,8 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
                       style: palette.mono(size: 11, color: palette.text3),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(T.rPill),
-                    onTap: () => _openSettings(
-                      context,
-                      startDate: effectiveStartDate,
-                      rfRate: rfRate,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: effectiveStartDate != null
-                            ? palette.accent.withValues(alpha: 0.14)
-                            : palette.surface2,
-                        borderRadius: BorderRadius.circular(T.rPill),
-                        border: Border.all(
-                          color: effectiveStartDate != null
-                              ? palette.accent.withValues(alpha: 0.45)
-                              : palette.borderSoft,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.tune,
-                            size: 12,
-                            color: effectiveStartDate != null
-                                ? palette.accent
-                                : palette.text2,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '口径设置',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: effectiveStartDate != null
-                                  ? palette.accent
-                                  : palette.text2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ],
               ),
-              if (effectiveStartDate != null) ...[
-                const SizedBox(height: T.s2),
-                InkWell(
-                  borderRadius: BorderRadius.circular(T.rInput),
-                  onTap: () => _openSettings(
-                    context,
-                    startDate: effectiveStartDate,
-                    rfRate: rfRate,
-                  ),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: palette.accent.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(T.rInput),
-                      border: Border.all(
-                        color: palette.accent.withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.event_available_outlined,
-                          size: 13,
-                          color: palette.accent,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            '统计起始日 $effectiveStartDate（更早数据已排除）',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: palette.label(
-                              size: 11,
-                              color: palette.text2,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          '修改',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: palette.accent,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
               const SizedBox(height: T.s3),
               Row(
                 children: [

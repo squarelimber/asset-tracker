@@ -1,29 +1,50 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
+import '../../../core/symbols.dart';
+import '../../../data/database.dart';
+import '../../../domain/closed_holding.dart';
+import '../../../domain/holding_kline.dart';
+import '../../../domain/holding_trade_cost.dart';
+import '../../../domain/instrument_registry.dart';
+import '../../../domain/portfolio_intraday.dart';
 import '../../../services/market/kline_source.dart';
 import '../../components/error_state.dart';
 import '../../components/intraday_line_chart.dart';
 import '../../components/kline_chart.dart';
 import '../../components/terminal_card.dart';
 import '../../components/terminal_choice.dart';
+import '../../components/transaction_details.dart';
 import '../../tokens.dart';
+import '../assets/instrument_detail_page.dart';
+import '../transaction_dialogs.dart';
 import 'watchlist_store.dart';
 
-/// Historical candlesticks and intraday chart for an index, commodity, FX pair, or security.
+/// Unified historical candlesticks and intraday chart page for indices,
+/// commodities, FX pairs, watchlist securities, and held positions.
+///
+/// When rendered inside a [ProviderScope], automatically matches any local
+/// holdings for the displayed symbol, overlays B / S / T trade markers on
+/// unadjusted candles and intraday points, and surfaces a compact holding
+/// summary with quick actions.
 class KlinePage extends StatefulWidget {
   const KlinePage({
     super.key,
     this.initialSymbol = 'sh000001',
     this.initialName,
+    this.initialHoldingId,
+    this.fromInstrumentDetail = false,
     this.source,
   });
 
   final String initialSymbol;
   final String? initialName;
+  final int? initialHoldingId;
+  final bool fromInstrumentDetail;
   final KlineSource? source;
 
   @override
@@ -67,22 +88,36 @@ class _KlinePageState extends State<KlinePage> {
   late String _symbol;
   late final KlineSource _source;
   _ChartMode _mode = _ChartMode.day;
-  late Future<List<CandleBar>> _bars;
+  Future<List<CandleBar>>? _bars;
   Future<MarketIntraday?>? _intraday;
+
+  /// Null means follow automatic mode: unadjusted (`false`) whenever trade
+  /// markers exist so markers align with raw trade prices, adjusted (`true`)
+  /// otherwise.
+  bool? _userAdjustedOverride;
+  bool _loadedAdjusted = true;
+
+  /// Null means show all matching accounts merged; non-null filters summary
+  /// and B/S markers to a single holding row.
+  int? _selectedHoldingId;
 
   @override
   void initState() {
     super.initState();
     _source = widget.source ?? KlineSource();
     _symbol = widget.initialSymbol;
-    _loadBars();
+    _selectedHoldingId = widget.initialHoldingId;
   }
 
   @override
   void didUpdateWidget(covariant KlinePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialSymbol != widget.initialSymbol) {
+    if (oldWidget.initialSymbol != widget.initialSymbol ||
+        oldWidget.initialHoldingId != widget.initialHoldingId) {
       _symbol = widget.initialSymbol;
+      _selectedHoldingId = widget.initialHoldingId;
+      _userAdjustedOverride = null;
+      _bars = null;
       _intraday = null;
       if (_mode == _ChartMode.intraday && !supportsMarketIntraday(_symbol)) {
         _mode = _ChartMode.day;
@@ -90,9 +125,6 @@ class _KlinePageState extends State<KlinePage> {
       if (_mode == _ChartMode.intraday) {
         _loadIntraday();
       }
-      // Always refresh daily bars so the top quote header reflects the new
-      // symbol even while viewing intraday.
-      _loadBars();
     }
   }
 
@@ -102,8 +134,9 @@ class _KlinePageState extends State<KlinePage> {
     _ => KlinePeriod.day,
   };
 
-  void _loadBars() {
-    _bars = _source.fetch(_symbol, _period);
+  void _loadBars({required bool adjusted}) {
+    _loadedAdjusted = adjusted;
+    _bars = _source.fetch(_symbol, _period, adjusted: adjusted);
   }
 
   void _loadIntraday() {
@@ -115,9 +148,9 @@ class _KlinePageState extends State<KlinePage> {
       if (_mode == _ChartMode.intraday) {
         _loadIntraday();
       }
-      // Always refresh daily bars so the top quote header reflects the new
-      // symbol even while viewing intraday.
-      _loadBars();
+      // Always refresh daily bars so the top quote header reflects the latest
+      // quote even while viewing intraday.
+      _loadBars(adjusted: _loadedAdjusted);
     });
     try {
       if (_mode == _ChartMode.intraday) {
@@ -157,21 +190,165 @@ class _KlinePageState extends State<KlinePage> {
 
   @override
   Widget build(BuildContext context) {
+    final hasProviderScope =
+        context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() !=
+        null;
+    if (!hasProviderScope) {
+      return _buildScaffold(
+        context,
+        ref: null,
+        hasProviderScope: false,
+        hide: false,
+        holdingsReady: true,
+        matchedHoldings: const [],
+        accountNames: const {},
+        txnsByHolding: const {},
+        txnsLoading: false,
+        txnsErrorHoldingIds: const [],
+      );
+    }
+
+    return Consumer(
+      builder: (context, ref, _) {
+        final isIndex = _symbols.containsKey(_symbol);
+        final isGlobal = _globalNames.containsKey(_symbol);
+        final hide = ref.watch(hideAmountsProvider);
+
+        if (isIndex || isGlobal) {
+          return _buildScaffold(
+            context,
+            ref: ref,
+            hasProviderScope: true,
+            hide: hide,
+            holdingsReady: true,
+            matchedHoldings: const [],
+            accountNames: const {},
+            txnsByHolding: const {},
+            txnsLoading: false,
+            txnsErrorHoldingIds: const [],
+          );
+        }
+
+        final holdingsAsync = ref.watch(holdingsProvider);
+        final holdingsReady = !holdingsAsync.isLoading || holdingsAsync.hasValue;
+        final allHoldings = holdingsAsync.valueOrNull ?? const <HoldingRow>[];
+        final matchedHoldings = holdingsMatchingKlineSymbol(
+          allHoldings,
+          _symbol,
+        );
+
+        final accounts =
+            ref.watch(accountsProvider).valueOrNull ?? const <AccountRow>[];
+        final accountNames = {for (final a in accounts) a.id: a.name};
+
+        final txnsByHolding = <int, List<TransactionRow>>{};
+        var txnsLoading = false;
+        final txnsErrorHoldingIds = <int>[];
+        for (final h in matchedHoldings) {
+          final async = ref.watch(transactionsByHoldingProvider(h.id));
+          if (async.isLoading && !async.hasValue) {
+            txnsLoading = true;
+          }
+          if (async.hasError) {
+            txnsErrorHoldingIds.add(h.id);
+          }
+          txnsByHolding[h.id] = async.valueOrNull ?? const <TransactionRow>[];
+        }
+
+        return _buildScaffold(
+          context,
+          ref: ref,
+          hasProviderScope: true,
+          hide: hide,
+          holdingsReady: holdingsReady,
+          matchedHoldings: matchedHoldings,
+          accountNames: accountNames,
+          txnsByHolding: txnsByHolding,
+          txnsLoading: txnsLoading,
+          txnsErrorHoldingIds: txnsErrorHoldingIds,
+        );
+      },
+    );
+  }
+
+  Widget _buildScaffold(
+    BuildContext context, {
+    required WidgetRef? ref,
+    required bool hasProviderScope,
+    required bool hide,
+    required bool holdingsReady,
+    required List<HoldingRow> matchedHoldings,
+    required Map<int, String> accountNames,
+    required Map<int, List<TransactionRow>> txnsByHolding,
+    required bool txnsLoading,
+    required List<int> txnsErrorHoldingIds,
+  }) {
     final p = context.palette;
     final isIndex = _symbols.containsKey(_symbol);
     final isGlobal = _globalNames.containsKey(_symbol);
     final isFx = isFxKlineSymbol(_symbol);
     final hasIntraday = supportsMarketIntraday(_symbol);
+
+    // Resolve active holding filter (if the pre-selected holding disappeared,
+    // gracefully fall back to merged all-accounts view).
+    final selectedHoldingId =
+        _selectedHoldingId != null &&
+            matchedHoldings.any((h) => h.id == _selectedHoldingId)
+        ? _selectedHoldingId
+        : null;
+    final scopedHoldings = selectedHoldingId == null
+        ? matchedHoldings
+        : matchedHoldings.where((h) => h.id == selectedHoldingId).toList();
+    final scopedHoldingIds = scopedHoldings.map((h) => h.id).toSet();
+
+    final allMatchedTxns = <TransactionRow>[
+      for (final h in matchedHoldings) ...?txnsByHolding[h.id],
+    ];
+    final scopedTxns = <TransactionRow>[
+      for (final h in scopedHoldings) ...?txnsByHolding[h.id],
+    ];
+    final allMarkers = buildKlineTradeMarkersForHoldings(
+      allMatchedTxns,
+      matchedHoldings.map((h) => h.id).toSet(),
+    );
+    final activeMarkers = selectedHoldingId == null
+        ? allMarkers
+        : buildKlineTradeMarkersForHoldings(scopedTxns, scopedHoldingIds);
+
+    final hasTrades = allMarkers.isNotEmpty;
+    final desiredAdjusted = _userAdjustedOverride ?? !hasTrades;
+
+    // Wait briefly for initial local holdings/transactions streams to emit
+    // before firing the first K-line request so we hit the right adjusted/bfq
+    // endpoint on the very first fetch without double-fetching.
+    final waitingForHoldingMetadata =
+        !isIndex &&
+        !isGlobal &&
+        hasProviderScope &&
+        (!holdingsReady || (matchedHoldings.isNotEmpty && txnsLoading));
+
+    if (!waitingForHoldingMetadata) {
+      if (_bars == null) {
+        _loadBars(adjusted: desiredAdjusted);
+      } else if (_userAdjustedOverride == null &&
+          _loadedAdjusted != desiredAdjusted) {
+        // Auto-switch between qfq/bfq if trades were newly added or deleted.
+        _loadBars(adjusted: desiredAdjusted);
+      }
+    }
+
+    final showMarkers = !_loadedAdjusted && activeMarkers.isNotEmpty;
+    final primaryHolding = matchedHoldings.isNotEmpty
+        ? matchedHoldings.first
+        : null;
     final name =
         _symbols[_symbol] ??
         widget.initialName ??
+        primaryHolding?.name ??
         _globalNames[_symbol] ??
         _symbol;
     final unit = _displayUnits[_symbol];
     final sourceLabel = klineSourceLabel(_symbol);
-    final hasProviderScope =
-        context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() !=
-        null;
     final pad = Responsive.isPhone(context) ? T.s3 : T.s5;
 
     return Scaffold(
@@ -181,6 +358,8 @@ class _KlinePageState extends State<KlinePage> {
               ? '指数 K 线'
               : isGlobal
               ? '行情 K 线'
+              : matchedHoldings.isNotEmpty
+              ? '持仓 K 线'
               : '证券 K 线',
         ),
         actions: [
@@ -211,10 +390,11 @@ class _KlinePageState extends State<KlinePage> {
                           setState(() {
                             _symbol = entry.key;
                             _intraday = null;
+                            _userAdjustedOverride = null;
                             if (_mode == _ChartMode.intraday) {
                               _loadIntraday();
                             }
-                            _loadBars();
+                            _loadBars(adjusted: true);
                           });
                         },
                       ),
@@ -223,7 +403,7 @@ class _KlinePageState extends State<KlinePage> {
                 const SizedBox(height: T.s3),
               ],
               FutureBuilder<List<CandleBar>>(
-                key: ValueKey('$_symbol-$_period'),
+                key: ValueKey('$_symbol-$_period-$_loadedAdjusted'),
                 future: _bars,
                 builder: (context, snapshot) {
                   final bars = snapshot.data ?? const <CandleBar>[];
@@ -240,6 +420,11 @@ class _KlinePageState extends State<KlinePage> {
                   final changeColor = change == null
                       ? p.text2
                       : p.changeColor(change);
+                  final matchedMarkerCount = showMarkers && bars.isNotEmpty
+                      ? mapKlineMarkersToBars(bars, activeMarkers, _period)
+                            .values
+                            .fold<int>(0, (count, items) => count + items.length)
+                      : 0;
 
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -340,7 +525,8 @@ class _KlinePageState extends State<KlinePage> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                '数据截至 ${Formats.date(latest.date)} · $sourceLabel',
+                                '数据截至 ${Formats.date(latest.date)} · $sourceLabel'
+                                '${!isIndex && !isGlobal && !isFx ? (_mode == _ChartMode.intraday ? ' · 分时' : (_loadedAdjusted ? ' · 前复权' : ' · 未复权')) : ''}',
                                 style: p.label(size: 11),
                               ),
                               if (DateTime.now()
@@ -357,8 +543,9 @@ class _KlinePageState extends State<KlinePage> {
                                     ),
                                   ),
                                 ),
-                            ] else if (snapshot.connectionState !=
-                                ConnectionState.done) ...[
+                            ] else if (_bars == null ||
+                                snapshot.connectionState !=
+                                    ConnectionState.done) ...[
                               Text(
                                 '正在加载行情数据…',
                                 style: p.label(size: 12),
@@ -372,7 +559,31 @@ class _KlinePageState extends State<KlinePage> {
                           ],
                         ),
                       ),
+
+                      // Compact Holding Summary Strip (only when symbol is held)
+                      if (matchedHoldings.isNotEmpty && ref != null) ...[
+                        const SizedBox(height: T.s3),
+                        _HoldingOverlayCard(
+                          matchedHoldings: matchedHoldings,
+                          scopedHoldings: scopedHoldings,
+                          selectedHoldingId: selectedHoldingId,
+                          accountNames: accountNames,
+                          txnsByHolding: txnsByHolding,
+                          hide: hide,
+                          showDetailLink: !widget.fromInstrumentDetail,
+                          onSelectHolding: (id) =>
+                              setState(() => _selectedHoldingId = id),
+                          onOpenDetail: () => _openInstrumentDetail(
+                            context,
+                            instrumentKeyForHolding(matchedHoldings.first),
+                          ),
+                          onRecordTrade: (target) =>
+                              showHoldingTransactionDialog(context, ref, target),
+                        ),
+                      ],
+
                       const SizedBox(height: T.s3),
+
                       // Chart Card with Segmented Period Selector
                       TerminalCard(
                         child: Column(
@@ -412,19 +623,83 @@ class _KlinePageState extends State<KlinePage> {
                                     // weekly/monthly K-line so the quote header
                                     // shows today's change rather than weekly/monthly.
                                     if (prevPeriod != KlinePeriod.day) {
-                                      _loadBars();
+                                      _loadBars(adjusted: _loadedAdjusted);
                                     }
                                   } else {
-                                    _loadBars();
+                                    _loadBars(adjusted: _loadedAdjusted);
                                   }
                                 });
                               },
                             ),
+                            if (hasTrades && _mode != _ChartMode.intraday) ...[
+                              const SizedBox(height: T.s2),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _loadedAdjusted
+                                          ? '前复权走势视图（切回未复权显示 B/S 点位）'
+                                          : activeMarkers.isEmpty
+                                          ? '当前账户暂无买卖交易标记（未复权）'
+                                          : (hide
+                                                ? 'B 买入 · S 卖出 · T 同日买卖（已隐藏价格）'
+                                                : 'B 买入 · S 卖出 · T 同日买卖（按原始成交价）'),
+                                      style: p.label(size: 11),
+                                    ),
+                                  ),
+                                  const SizedBox(width: T.s2),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(
+                                      T.rInput,
+                                    ),
+                                    onTap: () {
+                                      final nextAdjusted = !_loadedAdjusted;
+                                      setState(() {
+                                        _userAdjustedOverride = nextAdjusted;
+                                        _loadBars(adjusted: nextAdjusted);
+                                      });
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: p.surface2,
+                                        borderRadius: BorderRadius.circular(
+                                          T.rInput,
+                                        ),
+                                        border: Border.all(
+                                          color: _loadedAdjusted
+                                              ? p.border
+                                              : p.accent.withValues(alpha: 0.6),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        _loadedAdjusted ? '前复权 ⇄' : '未复权 ⇄',
+                                        style: p.label(
+                                          size: 11,
+                                          color: _loadedAdjusted
+                                              ? p.text2
+                                              : p.accent,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: T.s3),
                             if (_mode == _ChartMode.intraday)
-                              _buildIntradaySection(context)
-                            else if (snapshot.connectionState !=
-                                ConnectionState.done)
+                              _buildIntradaySection(
+                                context,
+                                scopedHoldings: scopedHoldings,
+                                scopedTxns: scopedTxns,
+                                hidden: hide,
+                              )
+                            else if (_bars == null ||
+                                snapshot.connectionState !=
+                                    ConnectionState.done)
                               const SizedBox(
                                 height: 340,
                                 child: Center(
@@ -436,14 +711,68 @@ class _KlinePageState extends State<KlinePage> {
                                 height: 300,
                                 child: ErrorState(
                                   message: '未能获取 K 线数据，请检查网络后重试',
-                                  onRetry: () => setState(_loadBars),
+                                  onRetry: () => setState(
+                                    () => _loadBars(adjusted: _loadedAdjusted),
+                                  ),
                                 ),
                               )
-                            else
+                            else ...[
                               KlineChart(
                                 bars: bars,
                                 period: _period,
                                 decimals: isFx ? 4 : null,
+                                markers: showMarkers ? activeMarkers : const [],
+                                hideTradePrices: hide,
+                                onMarkerTap: showMarkers
+                                    ? (items) => _showMarkersSheet(
+                                        context,
+                                        items,
+                                        accountNames: accountNames,
+                                        showAccount:
+                                            selectedHoldingId == null &&
+                                            matchedHoldings.length > 1,
+                                      )
+                                    : null,
+                              ),
+                              if (showMarkers &&
+                                  matchedMarkerCount < activeMarkers.length)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: T.s2),
+                                  child: Text(
+                                    '部分交易无对应 K 线，可在持仓详情流水查看。',
+                                    style: p.label(size: 11),
+                                  ),
+                                ),
+                              if (showMarkers && _symbol.startsWith('us'))
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    '美股交易请将记录日期设为交易所的成交日期。',
+                                    style: p.label(size: 11),
+                                  ),
+                                ),
+                            ],
+                            if (txnsLoading && matchedHoldings.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: T.s2),
+                                child: Text(
+                                  '交易标记加载中…',
+                                  style: p.label(size: 11),
+                                ),
+                              ),
+                            if (txnsErrorHoldingIds.isNotEmpty && ref != null)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  onPressed: () {
+                                    for (final id in txnsErrorHoldingIds) {
+                                      ref.invalidate(
+                                        transactionsByHoldingProvider(id),
+                                      );
+                                    }
+                                  },
+                                  child: const Text('交易标记加载失败，点击重试'),
+                                ),
                               ),
                           ],
                         ),
@@ -459,9 +788,33 @@ class _KlinePageState extends State<KlinePage> {
     );
   }
 
-  Widget _buildIntradaySection(BuildContext context) {
+  void _openInstrumentDetail(BuildContext context, String instrumentKey) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(
+        Uri(
+          path: '/instrument',
+          queryParameters: {'key': instrumentKey},
+        ).toString(),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => InstrumentDetailPage(instrumentKey: instrumentKey),
+      ),
+    );
+  }
+
+  Widget _buildIntradaySection(
+    BuildContext context, {
+    required List<HoldingRow> scopedHoldings,
+    required List<TransactionRow> scopedTxns,
+    required bool hidden,
+  }) {
     final p = context.palette;
     final closeMinute = _symbol.startsWith('hk') ? 960 : 900;
+    final scopedIds = scopedHoldings.map((h) => h.id).toSet();
     return FutureBuilder<MarketIntraday?>(
       future: _intraday,
       builder: (context, snapshot) {
@@ -481,6 +834,29 @@ class _KlinePageState extends State<KlinePage> {
             ),
           );
         }
+        final trades = [
+          for (final t in scopedTxns)
+            if (scopedIds.contains(t.holdingId) &&
+                (t.type == 'buy' || t.type == 'sell') &&
+                todayKey(chinaMarketTime(t.occurredAt)) == data.date)
+              (transaction: t, time: chinaMarketTime(t.occurredAt)),
+        ];
+        final markers = [
+          if (!hidden)
+            for (final trade in trades)
+              if (trade.transaction.price case final price?)
+                if (price.isFinite &&
+                    price > 0 &&
+                    trade.time.hour * 60 + trade.time.minute >=
+                        data.points.first.minute &&
+                    trade.time.hour * 60 + trade.time.minute <=
+                        data.points.last.minute)
+                  (
+                    minute: trade.time.hour * 60 + trade.time.minute,
+                    value: price,
+                    color: trade.transaction.type == 'buy' ? p.up : p.down,
+                  ),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -491,14 +867,287 @@ class _KlinePageState extends State<KlinePage> {
             const SizedBox(height: T.s2),
             IntradayLineChart(
               points: data.points,
+              markers: markers,
               lastMinute: closeMinute,
               morningEnd: closeMinute == 960 ? 720 : 690,
               maxGap: 2,
               formatValue: Formats.plainNum,
             ),
+            if (trades.isNotEmpty) ...[
+              const SizedBox(height: T.s2),
+              Wrap(
+                spacing: T.s2,
+                runSpacing: T.s1,
+                children: [
+                  for (final trade in trades)
+                    ActionChip(
+                      onPressed: () =>
+                          showTransactionDetails(context, trade.transaction),
+                      label: Text(
+                        '${trade.transaction.type == 'buy' ? '买入' : '卖出'} ${minuteLabel(trade.time.hour * 60 + trade.time.minute)}',
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
         );
       },
+    );
+  }
+
+  void _showMarkersSheet(
+    BuildContext context,
+    List<KlineTradeMarker> markers, {
+    required Map<int, String> accountNames,
+    required bool showAccount,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (context) => Consumer(
+        builder: (context, ref, _) {
+          final hide = ref.watch(hideAmountsProvider);
+          final p = context.palette;
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(T.s4),
+              children: [
+                const Text(
+                  '交易记录',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                for (final marker in markers) ...[
+                  const SizedBox(height: T.s2),
+                  Text(Formats.date(marker.date), style: p.label()),
+                  for (final transaction in marker.transactions)
+                    InkWell(
+                      onTap: () => showTransactionDetails(context, transaction),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: T.s2),
+                        child: Text(
+                          [
+                            if (showAccount)
+                              accountNames[transaction.accountId] ??
+                                  '账户 #${transaction.accountId}',
+                            transaction.type == 'buy' ? '买入' : '卖出',
+                            if (transaction.price != null)
+                              '成交价 ${hide ? '****' : Formats.plainNum(transaction.price!)}',
+                            if (transaction.quantity != null)
+                              '数量 ${hide ? '****' : Formats.smartNum(transaction.quantity!)}',
+                            '金额 ${hide ? '****' : Formats.money(transaction.amount, transaction.currency)}',
+                          ].join(' · '),
+                          style: p.mono(size: 12),
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _HoldingOverlayCard extends StatelessWidget {
+  const _HoldingOverlayCard({
+    required this.matchedHoldings,
+    required this.scopedHoldings,
+    required this.selectedHoldingId,
+    required this.accountNames,
+    required this.txnsByHolding,
+    required this.hide,
+    required this.showDetailLink,
+    required this.onSelectHolding,
+    required this.onOpenDetail,
+    required this.onRecordTrade,
+  });
+
+  final List<HoldingRow> matchedHoldings;
+  final List<HoldingRow> scopedHoldings;
+  final int? selectedHoldingId;
+  final Map<int, String> accountNames;
+  final Map<int, List<TransactionRow>> txnsByHolding;
+  final bool hide;
+  final bool showDetailLink;
+  final ValueChanged<int?> onSelectHolding;
+  final VoidCallback onOpenDetail;
+  final Future<void> Function(HoldingRow holding) onRecordTrade;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final activeScoped = scopedHoldings
+        .where((h) => !isHoldingClosed(h) && !h.archived)
+        .toList();
+    final primary = activeScoped.isNotEmpty
+        ? activeScoped.first
+        : scopedHoldings.first;
+    final displayCurrency = isFxLinked(primary) ? 'CNY' : primary.currency;
+
+    var totalQty = 0.0;
+    var totalValue = 0.0;
+    var totalCost = 0.0;
+    for (final h in activeScoped) {
+      final unitCost = holdingTradeCostPrice(
+        h,
+        txnsByHolding[h.id] ?? const <TransactionRow>[],
+      );
+      final price = h.latestPrice > 0 ? h.latestPrice : unitCost;
+      totalQty += h.quantity;
+      totalValue += h.quantity * price;
+      totalCost += h.quantity * unitCost;
+    }
+    final avgUnitCost = totalQty > 0 ? totalCost / totalQty : 0.0;
+    final profit = totalValue - totalCost;
+    final isClosedAll = activeScoped.isEmpty;
+
+    Future<void> handleRecord() async {
+      if (activeScoped.length == 1) {
+        await onRecordTrade(activeScoped.single);
+        return;
+      }
+      if (activeScoped.isEmpty) {
+        await onRecordTrade(primary);
+        return;
+      }
+      final picked = await showModalBottomSheet<HoldingRow>(
+        context: context,
+        builder: (sheetCtx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(T.s4),
+            children: [
+              const Text(
+                '选择记账账户',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: T.s2),
+              for (final h in activeScoped)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(accountNames[h.accountId] ?? '账户 #${h.accountId}'),
+                  subtitle: Text(
+                    '持仓 ${hide ? '****' : Formats.smartNum(h.quantity)} 份',
+                    style: p.label(size: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () => Navigator.of(sheetCtx).pop(h),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (picked != null && context.mounted) {
+        await onRecordTrade(picked);
+      }
+    }
+
+    return TerminalCard(
+      padding: const EdgeInsets.all(T.s3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isClosedAll
+                    ? Icons.history_toggle_off_rounded
+                    : Icons.account_balance_wallet_outlined,
+                size: 15,
+                color: isClosedAll ? p.text3 : p.accent,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isClosedAll
+                      ? '已清仓 · 历史交易标记'
+                      : matchedHoldings.length > 1 && selectedHoldingId == null
+                      ? '我的持仓 · ${matchedHoldings.length} 个账户'
+                      : '我的持仓',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: p.text1,
+                  ),
+                ),
+              ),
+              if (showDetailLink)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: onOpenDetail,
+                  child: const Text('持仓详情', style: TextStyle(fontSize: 12)),
+                ),
+              const SizedBox(width: 4),
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: handleRecord,
+                icon: const Icon(Icons.edit_note, size: 15),
+                label: const Text('记一笔', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          if (matchedHoldings.length > 1) ...[
+            const SizedBox(height: T.s2),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                TerminalChoice(
+                  label: '全部账户',
+                  selected: selectedHoldingId == null,
+                  onPressed: () => onSelectHolding(null),
+                ),
+                for (final h in matchedHoldings)
+                  TerminalChoice(
+                    label: accountNames[h.accountId] ?? '账户 #${h.accountId}',
+                    selected: selectedHoldingId == h.id,
+                    onPressed: () => onSelectHolding(h.id),
+                  ),
+              ],
+            ),
+          ],
+          if (!isClosedAll) ...[
+            const SizedBox(height: T.s2),
+            Wrap(
+              spacing: T.s4,
+              runSpacing: T.s1,
+              children: [
+                Text(
+                  '持有市值 ${hide ? '****' : Formats.money(totalValue, displayCurrency)}',
+                  style: p.mono(size: 12),
+                ),
+                Text(
+                  '持仓收益 ${hide ? '****' : Formats.money(profit, displayCurrency)}',
+                  style: p.mono(
+                    size: 12,
+                    color: hide ? p.text1 : p.changeColor(profit),
+                  ),
+                ),
+                Text(
+                  '成本价 ${hide ? '****' : Formats.plainNum(avgUnitCost)}',
+                  style: p.mono(size: 12),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -515,7 +1164,7 @@ class _KlineWatchlistButton extends ConsumerWidget {
         ref.watch(marketWatchlistProvider).valueOrNull ??
         const <WatchlistItem>[];
     final inWatchlist = watchlist.any(
-      (e) => e.symbol.toLowerCase() == symbol.toLowerCase(),
+      (e) => klineSymbolsMatch(e.symbol, symbol),
     );
     return TextButton.icon(
       onPressed: () async {

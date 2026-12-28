@@ -4,7 +4,6 @@ import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/ui/components/transaction_tile.dart';
 import 'package:asset_tracker/ui/pages/accounts/account_detail_page.dart';
 import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
-import 'package:asset_tracker/ui/pages/holdings/holding_kline_page.dart';
 import 'package:asset_tracker/ui/pages/transactions/transactions_page.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -125,7 +124,7 @@ void main() {
     await expectDetail(tester);
     await tester.tap(find.text('测试 ETF'));
     await tester.pumpAndSettle();
-    expect(find.byType(HoldingKlinePage), findsOneWidget);
+    expect(find.byType(InstrumentDetailPage), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('交易详情'), findsOneWidget);

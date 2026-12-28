@@ -8,6 +8,7 @@ import '../../../core/formats.dart';
 import '../../../data/database.dart';
 import '../../../domain/closed_holding.dart';
 import '../../../domain/holding_cost.dart';
+import '../../../domain/holding_kline.dart';
 import '../../../core/symbols.dart';
 import '../../../domain/performance_metrics.dart';
 import '../../../domain/tracking_series.dart';
@@ -19,6 +20,7 @@ import '../../components/transaction_presentation.dart';
 import '../../tokens.dart';
 import '../holdings/holding_dialogs.dart';
 import '../holdings/holding_nav_trend.dart';
+import '../markets/kline_page.dart';
 import '../transaction_dialogs.dart';
 import 'balance_calibration_sheet.dart';
 
@@ -136,13 +138,39 @@ class InstrumentDetailPage extends ConsumerWidget {
 
     String fmtCny(double v) => hidden ? Formats.masked() : Formats.money(v, 'CNY');
 
+    final klineSymbol = items
+        .map(klineSymbolForHolding)
+        .whereType<String>()
+        .firstOrNull;
+
     void openKline() {
-      if (items.length == 1) {
-        context.push('/holdings/${items.first.id}');
-      } else {
-        final ids = items.map((h) => h.id).join(',');
-        context.push('/holdings/product?ids=$ids');
+      if (klineSymbol == null) return;
+      final router = GoRouter.maybeOf(context);
+      final singleHoldingId = items.length == 1 ? items.first.id : null;
+      if (router != null) {
+        router.push(
+          Uri(
+            path: '/markets/kline',
+            queryParameters: {
+              'symbol': klineSymbol,
+              'name': first.name,
+              if (singleHoldingId != null) 'holdingId': '$singleHoldingId',
+              'fromInstrument': '1',
+            },
+          ).toString(),
+        );
+        return;
       }
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => KlinePage(
+            initialSymbol: klineSymbol,
+            initialName: first.name,
+            initialHoldingId: singleHoldingId,
+            fromInstrumentDetail: true,
+          ),
+        ),
+      );
     }
 
     final manualHoldings = items
@@ -175,7 +203,7 @@ class InstrumentDetailPage extends ConsumerWidget {
                 manualHoldings.any(hasManualNav) ? '更新净值' : '更新单价',
               ),
             ),
-          if (!isAmount && !isDebt)
+          if (klineSymbol != null)
             IconButton(
               tooltip: '查看 K 线图',
               onPressed: openKline,
@@ -281,7 +309,7 @@ class InstrumentDetailPage extends ConsumerWidget {
               primaryHolding: first,
               isAmount: isAmount,
               hidden: hidden,
-              onOpenKline: !isAmount ? openKline : null,
+              onOpenKline: klineSymbol != null ? openKline : null,
             ),
           ],
 
@@ -438,7 +466,7 @@ class InstrumentDetailPage extends ConsumerWidget {
           ),
           child: Row(
             children: [
-              if (!isAmount && !isDebt) ...[
+              if (klineSymbol != null) ...[
                 Expanded(
                   child: OutlinedButton.icon(
                     onPressed: openKline,

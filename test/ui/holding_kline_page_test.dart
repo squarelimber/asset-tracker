@@ -78,7 +78,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(requests.single, startsWith('sz159980,day,'));
-    expect(find.textContaining('SZ159980 · 腾讯行情'), findsOneWidget);
+    expect(find.text('SZ159980'), findsOneWidget);
+    expect(find.textContaining('腾讯行情'), findsOneWidget);
     expect(find.text('日 K'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -191,10 +192,10 @@ void main() {
     expect(find.textContaining('持有市值 ****'), findsOneWidget);
     expect(find.textContaining('持仓收益 ****'), findsOneWidget);
     expect(find.text('测试ETF'), findsOneWidget);
-    expect(find.text('持仓信息'), findsOneWidget);
+    expect(find.text('我的持仓'), findsOneWidget);
+    expect(find.text('持仓详情'), findsOneWidget);
     expect(find.text('记一笔'), findsOneWidget);
-    expect(find.byType(PopupMenuButton<String>), findsOneWidget);
-    expect(find.text('交易流水'), findsOneWidget);
+    expect(find.text('未复权 ⇄'), findsOneWidget);
     expect(tester.takeException(), isNull);
     final tradeMarker = find.byTooltip('1 个交易日 · 2 笔交易');
     expect(tradeMarker, findsOneWidget);
@@ -285,8 +286,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('未能获取 K 线数据，请检查网络后重试'), findsOneWidget);
-    expect(find.text('交易流水'), findsOneWidget);
-    expect(find.text('数量/份额'), findsOneWidget);
+    expect(find.text('我的持仓'), findsOneWidget);
+    expect(find.textContaining('持有市值'), findsOneWidget);
+    expect(find.text('持仓详情'), findsOneWidget);
+    expect(find.text('记一笔'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -331,8 +334,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('定期存款'), findsOneWidget);
-    expect(find.text('持仓信息'), findsOneWidget);
-    expect(find.text('记一笔'), findsOneWidget);
+    expect(find.text('账户分布 (1)'), findsOneWidget);
+    expect(find.text('记一笔交易'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

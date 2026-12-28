@@ -117,6 +117,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                   initialSymbol:
                       state.uri.queryParameters['symbol'] ?? 'sh000001',
                   initialName: state.uri.queryParameters['name'],
+                  initialHoldingId: int.tryParse(
+                    state.uri.queryParameters['holdingId'] ?? '',
+                  ),
+                  fromInstrumentDetail:
+                      state.uri.queryParameters['fromInstrument'] == '1',
                 ),
               ),
             ],

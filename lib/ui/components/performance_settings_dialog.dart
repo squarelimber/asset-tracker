@@ -100,8 +100,8 @@ class _PerformanceSettingsDialogState
     return ModernDialog(
       icon: Icons.tune,
       iconColor: p.accent,
-      title: '绩效口径设置',
-      subtitle: '屏蔽早年不完整账本，并调整夏普比率无风险利率',
+      title: '复盘口径设置',
+      subtitle: '统一控制净值趋势与组合绩效的有效起始日，并调整无风险利率',
       closeDisabled: _saving,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -161,7 +161,7 @@ class _PerformanceSettingsDialogState
                 ),
                 const SizedBox(height: T.s2),
                 Text(
-                  '设定后，净值趋势图与组合绩效（含「全部」区间）都会自动过滤该日期之前的快照，跨年仍持续生效。',
+                  '设定后，复盘页的「净值趋势」与「组合绩效」（含「全部」及各预设区间）都会自动过滤该日期之前的快照，并自动隐藏冗余的长周期选项，跨年仍持续生效；设置页同步联动。',
                   style: p.label(size: 11, color: p.text3),
                 ),
               ],

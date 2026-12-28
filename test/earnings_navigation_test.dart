@@ -9,7 +9,7 @@ import 'package:asset_tracker/services/market/market_service.dart';
 import 'package:asset_tracker/ui/components/asset_overview_card.dart';
 import 'package:asset_tracker/ui/components/intraday_line_chart.dart';
 import 'package:asset_tracker/ui/pages/calendar/earnings_calendar_page.dart';
-import 'package:asset_tracker/ui/pages/holdings/holding_kline_page.dart';
+import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/day_detail_sheet.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_intraday.dart';
 import 'package:drift/drift.dart' show Value;
@@ -144,14 +144,14 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(HoldingKlinePage), findsOneWidget);
+        expect(find.byType(InstrumentDetailPage), findsOneWidget);
         expect(
           GoRouter.of(
-            tester.element(find.byType(HoldingKlinePage)),
+            tester.element(find.byType(InstrumentDetailPage)),
           ).state.uri.path,
-          '/holdings/$id',
+          '/instrument',
         );
-        expect(find.text('持仓信息'), findsOneWidget);
+        expect(find.text('账户分布 (1)'), findsOneWidget);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(find.byType(DayDetailSheet), findsOneWidget);

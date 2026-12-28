@@ -165,21 +165,30 @@ void main() {
     expect(find.text('今年以来 · 10天'), findsOneWidget);
     expect(find.text('不足30天暂不年化'), findsNWidgets(2));
 
-    // Switch trend range to 全部 -> Performance card syncs to 11 days
+    // Switch trend range to 全部 -> Performance card syncs to 11 days and chart shows last year's start date
     await tester.tap(find.text('全部'));
     await tester.pumpAndSettle();
     expect(find.text('全部 · 11天'), findsOneWidget);
+    expect(find.textContaining('(${snaps.first.date} ~'), findsOneWidget);
 
-    // Open 口径设置 and set 今年初 start date -> even 全部 filters out last year (10 days)
+    // Open 口径设置 from the unified top scope bar and set 今年初 start date ->
+    // even 全部 filters out last year (10 days), hides redundant 近1年/近3年
+    // trend pills, and displays the shared scope bar above both cards.
+    expect(find.text('近1年'), findsOneWidget);
+    expect(find.text('近3年'), findsOneWidget);
     await tester.tap(find.text('口径设置'));
     await tester.pumpAndSettle();
-    expect(find.text('绩效口径设置'), findsOneWidget);
+    expect(find.text('复盘口径设置'), findsOneWidget);
     await tester.tap(find.text('今年初 ($thisYearStart)'));
     await tester.pump();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(find.text('统计起始日 $thisYearStart（更早数据已排除）'), findsOneWidget);
+    expect(find.text('复盘口径：$thisYearStart 起（趋势与绩效共用）'), findsOneWidget);
     expect(find.text('全部 · 10天'), findsOneWidget);
+    expect(find.text('近1年'), findsNothing);
+    expect(find.text('近3年'), findsNothing);
+    expect(find.textContaining('(${snaps.first.date} ~'), findsNothing);
+    expect(find.textContaining('(${snaps[1].date} ~'), findsOneWidget);
 
     // Scroll down to verify side-by-side attribution cards
     await tester.scrollUntilVisible(find.text('分类收益'), 250);
@@ -246,5 +255,33 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  test('visibleRangeOptions hides presets fully covered by effectiveStartDate', () {
+    const calc = RangeStatsCalculator();
+    final now = DateTime(2026, 12, 28);
+    expect(
+      calc.visibleRangeOptions(now: now, effectiveStartDate: null),
+      RangeOption.values,
+    );
+    expect(
+      calc.visibleRangeOptions(now: now, effectiveStartDate: '2026-01-01'),
+      [
+        RangeOption.month1,
+        RangeOption.month3,
+        RangeOption.ytd,
+        RangeOption.all,
+        RangeOption.custom,
+      ],
+    );
+    expect(
+      calc.visibleRangeOptions(now: now, effectiveStartDate: '2026-06-01'),
+      [
+        RangeOption.month1,
+        RangeOption.month3,
+        RangeOption.all,
+        RangeOption.custom,
+      ],
+    );
   });
 }

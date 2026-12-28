@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/formats.dart';
 import '../../../data/database.dart';
+import '../../../domain/holding_kline.dart';
 import '../../../services/market/global_quote_source.dart';
 import '../../../services/market/market_data_source.dart';
 import '../../components/delta_text.dart';
@@ -583,8 +584,7 @@ class DesktopQuoteDetailPane extends StatelessWidget {
     final inWatchlist =
         t.watchlistItem != null &&
         watchlist.any(
-          (e) =>
-              e.symbol.toLowerCase() == t.watchlistItem!.symbol.toLowerCase(),
+          (e) => klineSymbolsMatch(e.symbol, t.watchlistItem!.symbol),
         );
 
     return ListView(

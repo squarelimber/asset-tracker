@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
 import '../../../data/asset_dao.dart';
+import '../../../domain/holding_kline.dart';
 import '../../../services/market/market_data_source.dart';
 import '../../../services/market/tencent_quote_source.dart';
 
@@ -52,8 +53,8 @@ List<WatchlistItem> parseWatchlistJson(String? raw) {
     for (final entry in decoded) {
       final item = WatchlistItem.fromJson(entry);
       if (item == null) continue;
-      final key = item.symbol.toLowerCase();
-      if (seen.add(key)) items.add(item);
+      final key = canonicalKlineSymbol(item.symbol);
+      if (key.isNotEmpty && seen.add(key)) items.add(item);
     }
     return items;
   } catch (_) {
@@ -72,12 +73,11 @@ Future<bool> toggleWatchlistItem(AssetDao dao, WatchlistItem item) async {
   final current = parseWatchlistJson(
     await dao.getSetting(marketWatchlistSettingKey),
   );
-  final key = item.symbol.toLowerCase();
-  final exists = current.any((e) => e.symbol.toLowerCase() == key);
+  final exists = current.any((e) => klineSymbolsMatch(e.symbol, item.symbol));
   final next = exists
       ? [
           for (final e in current)
-            if (e.symbol.toLowerCase() != key) e,
+            if (!klineSymbolsMatch(e.symbol, item.symbol)) e,
         ]
       : [...current, item];
   await dao.setSetting(
@@ -91,10 +91,9 @@ Future<void> removeWatchlistSymbol(AssetDao dao, String symbol) async {
   final current = parseWatchlistJson(
     await dao.getSetting(marketWatchlistSettingKey),
   );
-  final key = symbol.toLowerCase();
   final next = [
     for (final e in current)
-      if (e.symbol.toLowerCase() != key) e,
+      if (!klineSymbolsMatch(e.symbol, symbol)) e,
   ];
   await dao.setSetting(
     marketWatchlistSettingKey,

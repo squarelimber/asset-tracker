@@ -32,10 +32,18 @@ class KlineTradeMarker {
 List<KlineTradeMarker> buildKlineTradeMarkers(
   List<TransactionRow> transactions,
   int holdingId,
+) => buildKlineTradeMarkersForHoldings(transactions, {holdingId});
+
+/// Groups trades across one or more holdings (e.g. the same security held in
+/// multiple accounts) into calendar-day B / S / T chart markers.
+List<KlineTradeMarker> buildKlineTradeMarkersForHoldings(
+  List<TransactionRow> transactions,
+  Set<int> holdingIds,
 ) {
+  if (holdingIds.isEmpty) return const [];
   final byDay = <DateTime, List<TransactionRow>>{};
   for (final transaction in transactions) {
-    if (transaction.holdingId != holdingId) continue;
+    if (!holdingIds.contains(transaction.holdingId)) continue;
     final type = TransactionType.fromStorage(transaction.type);
     if (type != TransactionType.buy && type != TransactionType.sell) continue;
     final local = transaction.occurredAt.toLocal();

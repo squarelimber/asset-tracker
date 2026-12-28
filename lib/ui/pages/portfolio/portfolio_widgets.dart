@@ -816,19 +816,31 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
 
   Future<void> _pickCustomRange() async {
     final now = widget.clock();
+    final effParsed = widget.effectiveStartDate != null
+        ? DateTime.tryParse(widget.effectiveStartDate!)
+        : null;
+    final floor = (effParsed != null && !effParsed.isAfter(now))
+        ? effParsed
+        : DateTime(2000);
+    final rawInitial = _activeCustomFrom ?? now.subtract(const Duration(days: 90));
+    final initialFrom = rawInitial.isBefore(floor)
+        ? floor
+        : (rawInitial.isAfter(now) ? now : rawInitial);
     final from = await showDatePicker(
       context: context,
-      initialDate: _activeCustomFrom ?? now.subtract(const Duration(days: 90)),
-      firstDate: DateTime(2000),
+      initialDate: initialFrom,
+      firstDate: floor,
       lastDate: now,
-      helpText: '选择起始日期',
+      helpText: widget.effectiveStartDate == null
+          ? '选择起始日期'
+          : '选择起始日期（不早于 ${widget.effectiveStartDate}）',
     );
     if (from == null || !mounted) return;
     final previousTo = _activeCustomTo;
     final to = await showDatePicker(
       context: context,
       initialDate: previousTo != null && !previousTo.isBefore(from)
-          ? previousTo
+          ? (previousTo.isAfter(now) ? now : previousTo)
           : now,
       firstDate: from,
       lastDate: now,
@@ -839,13 +851,16 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
   }
 
   void _showReturnMethodDialog(BuildContext context) {
+    final startNote = widget.effectiveStartDate == null
+        ? ''
+        : '\n\n当前复盘口径已设定起始日 ${widget.effectiveStartDate}，更早历史快照已自动过滤。';
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('收益率口径'),
-        content: const Text(
+        content: Text(
           '用相邻快照之间的盈亏除以该段期初资产，再逐段复利。'
-          '收益率估算将本金变化视为发生在每段期末，并与指数同起点对比。',
+          '收益率估算将本金变化视为发生在每段期末，并与指数同起点对比。$startNote',
         ),
         actions: [
           TextButton(
@@ -861,6 +876,26 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
   Widget build(BuildContext context) {
     final snapshots = ref.watch(snapshotsProvider);
     final p = context.palette;
+    final now = widget.clock();
+    final visibleRanges = const RangeStatsCalculator().visibleRangeOptions(
+      now: now,
+      effectiveStartDate: widget.effectiveStartDate,
+    );
+    final effStartDate = widget.effectiveStartDate;
+    final customOutOfRange =
+        _activeRange == RangeOption.custom &&
+        effStartDate != null &&
+        _activeCustomTo != null &&
+        Formats.date(_activeCustomTo!).compareTo(effStartDate) < 0;
+    final effectiveRange =
+        (!customOutOfRange && visibleRanges.contains(_activeRange))
+        ? _activeRange
+        : RangeOption.all;
+    final clampedCustomFrom = _activeCustomFrom != null &&
+            effStartDate != null &&
+            Formats.date(_activeCustomFrom!).compareTo(effStartDate) < 0
+        ? (DateTime.tryParse(effStartDate) ?? _activeCustomFrom)
+        : _activeCustomFrom;
     return TerminalCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       margin: EdgeInsets.zero,
@@ -945,10 +980,10 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
               spacing: 2,
               runSpacing: 2,
               children: [
-                for (final option in RangeOption.values)
+                for (final option in visibleRanges)
                   TerminalChoice(
                     label: option.label,
-                    selected: _activeRange == option,
+                    selected: effectiveRange == option,
                     compact: true,
                     onPressed: option == RangeOption.custom
                         ? _pickCustomRange
@@ -958,24 +993,23 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
             ),
           ),
           const SizedBox(height: T.s2),
-          if (_activeRange == RangeOption.custom &&
-              _activeCustomFrom != null &&
+          if (effectiveRange == RangeOption.custom &&
+              clampedCustomFrom != null &&
               _activeCustomTo != null)
             Padding(
               padding: const EdgeInsets.only(bottom: T.s2),
               child: Text(
-                '${Formats.date(_activeCustomFrom!)} 至 ${Formats.date(_activeCustomTo!)}',
+                '${Formats.date(clampedCustomFrom)} 至 ${Formats.date(_activeCustomTo!)}',
                 style: p.mono(size: 11, color: p.text2),
               ),
             ),
           snapshots.when(
             data: (all) {
-              final now = widget.clock();
               final list = const RangeStatsCalculator().filterForRange(
                 all,
-                range: _activeRange,
+                range: effectiveRange,
                 now: now,
-                customFrom: _activeCustomFrom,
+                customFrom: clampedCustomFrom,
                 customTo: _activeCustomTo,
                 effectiveStartDate: widget.effectiveStartDate,
               );
@@ -1062,10 +1096,22 @@ class _NetWorthChartState extends ConsumerState<NetWorthChart> {
                               ),
                               const SizedBox(height: 3),
                               Text(
-                                isRate
-                                    ? '年化 ${rateAnnualized == null ? '--' : Formats.pct(rateAnnualized)}'
-                                          ' · ${stats.days} 天'
-                                    : '统计区间 ${stats.days} 天',
+                                () {
+                                  final firstDate = list.first.date;
+                                  final lastDate = list.last.date;
+                                  final shortEnd =
+                                      firstDate.length >= 4 &&
+                                              lastDate.length >= 10 &&
+                                              firstDate.substring(0, 4) ==
+                                                  lastDate.substring(0, 4)
+                                          ? lastDate.substring(5)
+                                          : lastDate;
+                                  final span = '$firstDate ~ $shortEnd';
+                                  return isRate
+                                      ? '年化 ${rateAnnualized == null ? '--' : Formats.pct(rateAnnualized)}'
+                                            ' · ${stats.days} 天 ($span)'
+                                      : '统计区间 ${stats.days} 天 ($span)';
+                                }(),
                                 style: p.mono(size: 11, color: p.text3),
                               ),
                               if (showBenchmarks)

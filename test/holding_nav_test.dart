@@ -169,12 +169,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('单位净值'));
+      await tester.pumpAndSettle();
       expect(find.text('单位净值走势'), findsOneWidget);
       final line = tester.widget<LineChart>(find.byType(LineChart));
       expect(line.data.lineBarsData.single.spots.length, 2);
       expect(find.text(id == bank ? '手工记录' : '天天基金'), findsOneWidget);
       expect(find.text('补录净值'), id == bank ? findsOneWidget : findsNothing);
     }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 1));
     expect(await dao.getTransactions(), isEmpty);
   });
 
@@ -203,6 +207,8 @@ void main() {
         child: MaterialApp(home: HoldingKlinePage(holdingId: bank)),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('单位净值'));
     await tester.pumpAndSettle();
     expect(find.byType(LineChart), findsNothing);
     await tester.tap(find.text('补录净值'));

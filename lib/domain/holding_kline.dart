@@ -96,3 +96,59 @@ String? klineSymbolForHolding(HoldingRow holding) {
   }
   return null;
 }
+
+final _usExchangeSuffix = RegExp(
+  r'\.(?:OQ|N|AM|PK|OB|PS)$',
+  caseSensitive: false,
+);
+final _hkDigitsSymbol = RegExp(r'^(?:rt_)?hk(\d{1,5})$', caseSensitive: false);
+
+/// Normalizes a K-line / search symbol into a canonical comparison key so
+/// search results (e.g. `usAAPL.OQ`, `rt_hk00700`) match local holdings
+/// (`usAAPL`, `hk00700`) reliably across markets.
+String canonicalKlineSymbol(String symbol) {
+  final trimmed = symbol.trim();
+  if (trimmed.isEmpty) return '';
+  final hkMatch = _hkDigitsSymbol.firstMatch(trimmed);
+  if (hkMatch != null) {
+    return 'hk${hkMatch[1]!.padLeft(5, '0')}';
+  }
+  final lower = trimmed.toLowerCase();
+  if (trimmed.length > 2 &&
+      lower.startsWith('us') &&
+      !lower.startsWith('us.')) {
+    var ticker = trimmed.substring(2).toUpperCase();
+    ticker = ticker.replaceFirst(_usExchangeSuffix, '');
+    return 'us$ticker';
+  }
+  return lower;
+}
+
+/// Whether two K-line symbols refer to the same underlying market security.
+bool klineSymbolsMatch(String a, String b) {
+  final ca = canonicalKlineSymbol(a);
+  final cb = canonicalKlineSymbol(b);
+  return ca.isNotEmpty && ca == cb;
+}
+
+/// Returns all local holdings whose K-line symbol matches [symbol], with
+/// active non-archived positions sorted before closed/archived ones.
+List<HoldingRow> holdingsMatchingKlineSymbol(
+  Iterable<HoldingRow> holdings,
+  String symbol,
+) {
+  final matched = <HoldingRow>[];
+  for (final holding in holdings) {
+    final holdingSymbol = klineSymbolForHolding(holding);
+    if (holdingSymbol != null && klineSymbolsMatch(holdingSymbol, symbol)) {
+      matched.add(holding);
+    }
+  }
+  matched.sort((a, b) {
+    final aActive = !a.archived && a.quantity > 0;
+    final bActive = !b.archived && b.quantity > 0;
+    if (aActive != bActive) return aActive ? -1 : 1;
+    return a.id.compareTo(b.id);
+  });
+  return matched;
+}

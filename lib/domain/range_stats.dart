@@ -161,4 +161,34 @@ class RangeStatsCalculator {
     final to = endDate == null ? null : fmt(endDate);
     return filter(snapshots, from: from, to: to);
   }
+
+  /// Returns the [RangeOption] presets that remain meaningful under an
+  /// optional [effectiveStartDate] (`yyyy-MM-dd`).
+  ///
+  /// Any preset whose natural start date is strictly earlier than
+  /// [effectiveStartDate] would collapse to the exact same span as
+  /// [RangeOption.all], so it is omitted to keep the range bar concise.
+  /// [RangeOption.all] and [RangeOption.custom] are always kept; [RangeOption.ytd]
+  /// is kept when its start date is on or after [effectiveStartDate].
+  List<RangeOption> visibleRangeOptions({
+    required DateTime now,
+    String? effectiveStartDate,
+  }) {
+    if (effectiveStartDate == null || effectiveStartDate.isEmpty) {
+      return RangeOption.values;
+    }
+    final eff = DateTime.tryParse(effectiveStartDate);
+    if (eff == null) return RangeOption.values;
+    final effDay = DateTime(eff.year, eff.month, eff.day);
+    return [
+      for (final option in RangeOption.values)
+        if (option == RangeOption.all || option == RangeOption.custom)
+          option
+        else if (option.startDate(now) case final start?)
+          if (option == RangeOption.ytd
+              ? !start.isBefore(effDay)
+              : start.isAfter(effDay))
+            option,
+    ];
+  }
 }

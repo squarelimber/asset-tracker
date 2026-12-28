@@ -1168,8 +1168,8 @@ class _PerformanceSettingsShortcutTile extends ConsumerWidget {
     return _SettingsTile(
       icon: Icons.tune,
       iconColor: p.accent,
-      title: '绩效口径设置',
-      subtitle: '有效统计起始日与夏普比率无风险年利率',
+      title: '复盘口径设置',
+      subtitle: '净值趋势与组合绩效的有效起始日、夏普无风险利率',
       trailing: Text(
         badge,
         style: p.mono(size: 11.5, color: p.text2),

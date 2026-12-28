@@ -2,7 +2,7 @@
 
 A local-first asset tracker for stocks, funds, gold, deposits, bank wealth products, crypto, property and liabilities. Your ledger stays on your device. The app looks up instrument codes with public market-data providers for names and prices.
 
-**v0.14.8** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.8/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.8/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.14.8)
+**v0.14.9** · [Android APK](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.9/asset-tracker-universal.apk) · [Windows x64 ZIP](https://github.com/squarelimber/asset-tracker/releases/download/v0.14.9/asset_tracker-windows-x64.zip) · [Open the web app](https://squarelimber.github.io/asset-tracker/) · [Release notes](https://github.com/squarelimber/asset-tracker/releases/tag/v0.14.9)
 
 ## Why
 
@@ -22,7 +22,7 @@ Asset Tracker combines a database on your device with prices from public market 
 
 ### Market data
 
-- **Automatic quotes & global K-lines** — A-shares & exchange funds (Sina / Tencent), fund NAVs (Eastmoney), gold & crude oil (SGE / Eastmoney), FX rates, global major indices (US / HK / Asia-Pacific), and crypto (CoinGecko). Includes modern solid-candle K-line & intraday charts with `MA5/MA10/MA20`, volume, and crosshair inspection.
+- **Automatic quotes & unified smart K-lines** — A-shares & exchange funds (Sina / Tencent), fund NAVs (Eastmoney), gold & crude oil (SGE / Eastmoney), FX rates, global major indices (US / HK / Asia-Pacific), and crypto (CoinGecko). Includes a unified modern solid-candle K-line & intraday chart with `MA5/MA10/MA20`, volume, crosshair inspection, automatic local holding recognition with multi-account B/S/T trade markers, and one-tap unadjusted/forward-adjusted (`未复权 / 前复权`) switching.
 - **Decoupled live refresh & fallback** — Overview pulls live quotes and updates today's snapshot immediately (with 15s intraday polling for active markets and CORS-friendly web fallbacks), while full history snapshot rebuilds run on demand from Settings or the Review banner.
 - **Optional server-side market proxy** — when connected to your self-hosted server, quotes and historical prices are cached server-side with automatic direct fallback.
 - **Sanity guard** — rejects non-finite or implausibly jumping quotes instead of corrupting cached valuations.
@@ -32,7 +32,7 @@ Asset Tracker combines a database on your device with prices from public market 
 ### Analysis & Review
 
 - **Overview dashboard** — metallic card-style net-worth hero card, live intraday P&L sparkline during market hours, actionable to-dos (repayments, allocation drift, stale manual NAVs), interactive donut allocation card, and rotating focus highlights.
-- **Review hub (复盘)** — net-worth & return trend chart with configurable valid statistics start date, unified portfolio performance metrics (TWR, XIRR, max drawdown, annualized volatility, Sharpe ratio, FX gain attribution), embedded monthly/yearly earnings calendar with inline daily breakdown, account health score, category earnings, and instrument earnings ranking (红黑榜, excluding pure cash by default while keeping yield-bearing cash products with a toggle).
+- **Review hub (复盘)** — unified review scope bar (effective statistics start date & risk-free rate synced with Settings) driving both the net-worth & return trend chart (with automatic pruning of redundant long-range pills) and portfolio performance metrics (TWR, XIRR, max drawdown, annualized volatility, Sharpe ratio, FX gain attribution), plus embedded monthly/yearly earnings calendar with inline daily breakdown, account health score, category earnings, and instrument earnings ranking (红黑榜, excluding pure cash by default while keeping yield-bearing cash products with a toggle).
 - **Instrument & account tracking curves** — per-instrument cumulative return, value-vs-cost curves, 12-month P&L bars, and unit NAV history, plus per-account net-worth and return curves.
 - **Built-in AI investment advisor** — embedded directly in **复盘** (configured alongside sync in **设置 → 服务器与 AI**). Select an account and period, stream a six-section report with charts and evidence links, ask follow-up questions offline-archived on device, and export reports. Metrics and allocation simulations run locally on device. [Server configuration, diagnostics and data coverage](server/PORTFOLIO_ANALYSIS.md)
 - **Multi-currency cost basis & CSV export** — record purchase-time FX rates to separate price gains from FX gains, and export holdings, detailed transactions, and snapshots to CSV.
