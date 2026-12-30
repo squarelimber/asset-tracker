@@ -131,6 +131,7 @@ class KlineChart extends StatefulWidget {
     this.onMarkerTap,
     this.hideTradePrices = false,
     this.decimals,
+    this.costPrice,
   });
 
   final List<CandleBar> bars;
@@ -143,6 +144,10 @@ class KlineChart extends StatefulWidget {
 
   /// Optional explicit price decimal precision (e.g. 4 for FX quotes).
   final int? decimals;
+
+  /// Optional average holding cost price rendered as a horizontal dashed
+  /// reference line when within the visible chart range and not masked.
+  final double? costPrice;
 
   @override
   State<KlineChart> createState() => _KlineChartState();
@@ -361,6 +366,19 @@ class _KlineChartState extends State<KlineChart> {
             final tolerance = math.max((plotHigh - plotLow) * 0.25, plotHigh * 0.03);
             final allowedLow = plotLow - tolerance;
             final allowedHigh = plotHigh + tolerance;
+            final plottedCostPrice =
+                (!widget.hideTradePrices &&
+                    widget.costPrice != null &&
+                    widget.costPrice!.isFinite &&
+                    widget.costPrice! > 0 &&
+                    widget.costPrice! >= allowedLow &&
+                    widget.costPrice! <= allowedHigh)
+                ? widget.costPrice!
+                : null;
+            if (plottedCostPrice != null) {
+              plotLow = math.min(plotLow, plottedCostPrice);
+              plotHigh = math.max(plotHigh, plottedCostPrice);
+            }
             var hasUnplottedPrices = false;
             for (final entry in markersByBar.entries) {
               if (entry.key < _start || entry.key >= _end) continue;
@@ -505,6 +523,7 @@ class _KlineChartState extends State<KlineChart> {
                                   decimals,
                                   hasVolume,
                                   p,
+                                  plottedCostPrice,
                                 ),
                               ),
                             ),
@@ -759,6 +778,7 @@ class _KlinePainter extends CustomPainter {
     this.decimals,
     this.hasVolume,
     this.palette,
+    this.costPrice,
   );
 
   final List<CandleBar> bars;
@@ -773,6 +793,7 @@ class _KlinePainter extends CustomPainter {
   final int decimals;
   final bool hasVolume;
   final AppPalette palette;
+  final double? costPrice;
 
   TextPainter _layoutText(
     String text, {
@@ -894,6 +915,23 @@ class _KlinePainter extends CustomPainter {
         Paint()..color = palette.surface.withValues(alpha: 0.78),
       );
       tp.paint(canvas, Offset(labelX, labelY));
+    }
+
+    // Holding average cost dashed reference line (tag drawn after candles/MAs)
+    if (costPrice != null && costPrice!.isFinite && costPrice! > 0) {
+      final costY = y(costPrice!).clamp(top, chartBottom);
+      final costColor = palette.warning;
+      final costPaint = Paint()
+        ..color = costColor.withValues(alpha: 0.85)
+        ..strokeWidth = 1.15;
+      _drawDashedLine(
+        canvas,
+        Offset(0, costY),
+        Offset(width, costY),
+        costPaint,
+        dash: 5,
+        gap: 3.5,
+      );
     }
 
     // Volume section separator & header
@@ -1068,6 +1106,24 @@ class _KlinePainter extends CustomPainter {
       }
     }
 
+    // Draw holding cost tag above candlesticks and MA lines for clear legibility
+    if (costPrice != null && costPrice!.isFinite && costPrice! > 0) {
+      final costY = y(costPrice!).clamp(top, chartBottom);
+      final costColor = palette.warning;
+      final costText = '成本 ${costPrice!.toStringAsFixed(decimals)}';
+      final costTp = _layoutText(costText, size: 9.5, weight: FontWeight.w600);
+      final tagH = costTp.height + 4;
+      _drawTag(
+        canvas,
+        costText,
+        Offset(2, (costY - tagH / 2).clamp(top, chartBottom - tagH)),
+        bg: palette.surface.withValues(alpha: 0.92),
+        fg: costColor,
+        border: costColor.withValues(alpha: 0.65),
+        fontSize: 9.5,
+      );
+    }
+
     // Latest close reference dashed line + right-axis live price pill
     if (selected == null) {
       final latest = visible.last;
@@ -1218,5 +1274,6 @@ class _KlinePainter extends CustomPainter {
       old.maximum != maximum ||
       old.decimals != decimals ||
       old.hasVolume != hasVolume ||
-      old.palette != palette;
+      old.palette != palette ||
+      old.costPrice != costPrice;
 }

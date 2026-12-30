@@ -132,8 +132,10 @@ void main() {
         reason: 'Underlying CategoryEarningsPage must remain visible',
       );
 
-      // Case 2: AssetsPage -> InstrumentDetailPage -> EditHoldingDialog -> Android back swipe
+      // Case 2: AssetsPage (default 账户 -> 标的) -> InstrumentDetailPage -> EditHoldingDialog -> Android back swipe
       router.go('/assets');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('标的'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('沪深300ETF'));
       await tester.pumpAndSettle();

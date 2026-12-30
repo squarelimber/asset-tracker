@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/enums.dart';
 import '../../../core/formats.dart';
 import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
@@ -20,6 +21,7 @@ import '../../components/terminal_card.dart';
 import '../../components/terminal_choice.dart';
 import '../../components/transaction_details.dart';
 import '../../tokens.dart';
+import '../alerts/alert_rule_editor.dart';
 import '../assets/instrument_detail_page.dart';
 import '../transaction_dialogs.dart';
 import 'watchlist_store.dart';
@@ -101,6 +103,10 @@ class _KlinePageState extends State<KlinePage> {
   /// and B/S markers to a single holding row.
   int? _selectedHoldingId;
 
+  /// Latest close price from the loaded K-line bars, used as fallback reference
+  /// price for quick price alerts on non-held watchlist/searched securities.
+  final _latestBarClose = ValueNotifier<double?>(null);
+
   @override
   void initState() {
     super.initState();
@@ -119,6 +125,7 @@ class _KlinePageState extends State<KlinePage> {
       _userAdjustedOverride = null;
       _bars = null;
       _intraday = null;
+      _latestBarClose.value = null;
       if (_mode == _ChartMode.intraday && !supportsMarketIntraday(_symbol)) {
         _mode = _ChartMode.day;
       }
@@ -136,7 +143,16 @@ class _KlinePageState extends State<KlinePage> {
 
   void _loadBars({required bool adjusted}) {
     _loadedAdjusted = adjusted;
-    _bars = _source.fetch(_symbol, _period, adjusted: adjusted);
+    final symbolSnapshot = _symbol;
+    final future = _source.fetch(_symbol, _period, adjusted: adjusted);
+    _bars = future;
+    future.then((bars) {
+      if (!mounted || _symbol != symbolSnapshot || bars.isEmpty) return;
+      final close = bars.last.close;
+      if (close.isFinite && close > 0 && _latestBarClose.value != close) {
+        _latestBarClose.value = close;
+      }
+    }).catchError((_) {});
   }
 
   void _loadIntraday() {
@@ -184,6 +200,7 @@ class _KlinePageState extends State<KlinePage> {
 
   @override
   void dispose() {
+    _latestBarClose.dispose();
     if (widget.source == null) _source.close();
     super.dispose();
   }
@@ -351,6 +368,26 @@ class _KlinePageState extends State<KlinePage> {
     final sourceLabel = klineSourceLabel(_symbol);
     final pad = Responsive.isPhone(context) ? T.s3 : T.s5;
 
+    // Weighted average trade cost of the currently scoped active holdings,
+    // used to draw the horizontal cost reference line on the K-line chart.
+    final activeScoped = scopedHoldings
+        .where((h) => !isHoldingClosed(h) && !h.archived)
+        .toList();
+    var scopedQty = 0.0;
+    var scopedCostSum = 0.0;
+    for (final h in activeScoped) {
+      final uc = holdingTradeCostPrice(
+        h,
+        txnsByHolding[h.id] ?? const <TransactionRow>[],
+      );
+      scopedQty += h.quantity;
+      scopedCostSum += h.quantity * uc;
+    }
+    final activeAvgUnitCost = scopedQty > 0 ? scopedCostSum / scopedQty : 0.0;
+    final referencePrice = activeScoped
+        .map((h) => h.latestPrice)
+        .firstWhere((v) => v > 0, orElse: () => 0.0);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -363,6 +400,14 @@ class _KlinePageState extends State<KlinePage> {
               : '证券 K 线',
         ),
         actions: [
+          if (!isIndex && !isGlobal && hasProviderScope)
+            _KlineAlertButton(
+              symbol: _symbol,
+              name: name,
+              holdingPrice: referencePrice > 0 ? referencePrice : null,
+              latestBarClose: _latestBarClose,
+              holdingId: primaryHolding?.id,
+            ),
           if (!isIndex && !isGlobal && hasProviderScope)
             _KlineWatchlistButton(symbol: _symbol, name: name),
         ],
@@ -723,6 +768,9 @@ class _KlinePageState extends State<KlinePage> {
                                 decimals: isFx ? 4 : null,
                                 markers: showMarkers ? activeMarkers : const [],
                                 hideTradePrices: hide,
+                                costPrice: (!hide && activeAvgUnitCost > 0)
+                                    ? activeAvgUnitCost
+                                    : null,
                                 onMarkerTap: showMarkers
                                     ? (items) => _showMarkersSheet(
                                         context,
@@ -1143,10 +1191,77 @@ class _HoldingOverlayCard extends StatelessWidget {
                   '成本价 ${hide ? '****' : Formats.plainNum(avgUnitCost)}',
                   style: p.mono(size: 12),
                 ),
+                if (avgUnitCost > 0 && totalQty > 0)
+                  Builder(
+                    builder: (_) {
+                      final avgPrice = totalValue / totalQty;
+                      final dist = (avgPrice - avgUnitCost) / avgUnitCost;
+                      return Text(
+                        hide
+                            ? '距成本 ****'
+                            : '距成本 ${dist >= 0 ? '+' : ''}${Formats.pct(dist)}',
+                        style: p.mono(
+                          size: 12,
+                          color: hide ? p.text1 : p.changeColor(dist),
+                        ),
+                      );
+                    },
+                  ),
               ],
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _KlineAlertButton extends ConsumerWidget {
+  const _KlineAlertButton({
+    required this.symbol,
+    required this.name,
+    this.holdingPrice,
+    required this.latestBarClose,
+    this.holdingId,
+  });
+
+  final String symbol;
+  final String name;
+  final double? holdingPrice;
+  final ValueNotifier<double?> latestBarClose;
+  final int? holdingId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final rules =
+        ref.watch(alertRulesProvider).valueOrNull ?? const <AlertRuleRow>[];
+    final hasActive = rules.any((r) {
+      if (!r.enabled) return false;
+      if (AlertRuleType.fromStorage(r.type) != AlertRuleType.priceTarget) {
+        return false;
+      }
+      final params = decodeRuleParams(r.params);
+      return klineSymbolsMatch(params['symbol']?.toString() ?? '', symbol);
+    });
+    return IconButton(
+      tooltip: '价格预警',
+      onPressed: () {
+        final effectivePrice = holdingPrice ?? latestBarClose.value;
+        showQuickPriceAlertDialog(
+          context,
+          ref,
+          symbol: symbol,
+          name: name,
+          currentPrice: effectivePrice,
+          holdingId: holdingId,
+        );
+      },
+      icon: Icon(
+        hasActive
+            ? Icons.notifications_active
+            : Icons.notifications_none_outlined,
+        size: 20,
+        color: hasActive ? context.palette.accent : null,
       ),
     );
   }

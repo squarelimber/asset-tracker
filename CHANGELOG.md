@@ -2,6 +2,25 @@
 
 All notable changes to Asset Tracker. Entries are condensed from the commit history; dates follow the release tags.
 
+## [0.15.0] - 2026-12-30
+
+### Added
+
+- **重塑「账户详情页」**（`AccountDetailPage`）：新增账户总览头卡（账户净值、总资产/负债、累计持仓盈亏与收益率、今日实时盈亏、品类构成堆叠条）、快捷操作条（自动预选当前账户的「新增持仓」、聚焦当前账户的「校准余额 / 更新净值」、以及「记流水」）、持仓多维排序（市值 / 累计收益 / 收益率 / 名称）及可折叠「已清仓 / 已归档」分组，下拉刷新支持同步拉取最新行情。
+- **K 线持仓成本参考线与快捷到价预警**：`KlineChart` 新增水平虚线「成本 X.XX」参考线（自动置于蜡烛图/均线上方显示并遵循隐私模式），持仓摘要条新增「距成本 %」展示；K 线页右上角新增「价格预警」铃铛按钮，接入全新规则类型 `AlertRuleType.priceTarget`（支持涨破/跌破目标价、`-10% / -5% / +5% / +10%` 快捷填价、跨持仓与自选股自动检查并在提醒页点按直达 K 线）。
+- **记一笔「买卖交易」搜索、智能排序与一键复购**：`QuickRecordSheet` 买卖标的选择器新增实时搜索（名称/代码/账户）、`最近 / 市值` 排序切换（清仓标的自动沉底）及「复购 ¥X」快捷入口，一键预填上次同币种买入金额、资金来源（含外部资金）与当前参考价。
+- **轻量「品类调仓试算」与「被动现金流（分红 + 结息）」**：新增 `RebalanceCalculator` 调仓试算弹窗（支持「新增投入只买不卖」与「存量再平衡」双模式，已接入分类收益页与复盘健康度页）；复盘页「收益与绩效」新增与复盘口径严格联动的「被动现金流（分红 + 结息）」卡片，按多币种汇率汇总现金分红与非日常结息校准并列出前 3 贡献标的。
+
+### Changed
+
+- **资产页默认展示「账户」维度**：顶部分段顺序调整为 **`账户 | 标的 | 流水`**（默认进入「账户」Tab，按容器 → 标的 → 流水逐层下钻）；`/holdings` 及带搜索词跳转仍自动定位到「标的」Tab，`/accounts` 与 `/assets?tab=...` 完全兼容。
+- **退役旧页面工程瘦身**：移除已被新版页面吸收替代的 6 个遗留文件（`holding_detail_sheet.dart`、`holding_menu.dart`、`stats_page.dart`、`category_earnings_summary_card.dart`、`risk_metrics_card.dart`、`analysis_settings_page.dart`），保留 `/stats` → `ReviewPage` 与 `/analysis-settings` → `SyncSettingsPage(focusAi: true)` 的向后兼容深链。
+- 同步更新 `README.md` 版本下载链接与最新功能说明至 `v0.15.0`。
+
+### Fixed
+
+- 修复发版前审计发现的多项边界问题：排除活期/存款建仓与本金转入的 `income` 流水避免误计入被动现金流；缺失外币汇率时提示并跳过而不按 1:1 误折算 CNY；`PriceTargetEvaluator` 剥离 `quote:<source>:` 缓存前缀并在 `AlertService` 自动拉取未持仓自选股价格预警行情；修改价格预警代码时自动清除旧 `holdingId` 并按目标价区分当日去重前缀；未持仓 K 线铃铛使用最新 K 线收盘价作为参考价；修复分类收益顶栏与账户详情排序栏在 320px/360px 窄屏的拥挤溢出问题，以及 `AccountDetailPage` 无最新价时今日盈亏误用成本价和 0 成本/负债收益率排序置顶的问题。
+
 ## [0.14.9] - 2026-12-28
 
 ### Added

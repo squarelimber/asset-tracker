@@ -219,7 +219,8 @@ enum AlertRuleType {
   concentration('集中度风险', 'concentration'),
   assetRatio('配置比例偏离', 'asset_ratio'),
   drawdown('单日跌幅预警', 'drawdown'),
-  cashflow('现金流提醒', 'cashflow');
+  cashflow('现金流提醒', 'cashflow'),
+  priceTarget('价格预警', 'price_target');
 
   const AlertRuleType(this.label, this.storageName);
 

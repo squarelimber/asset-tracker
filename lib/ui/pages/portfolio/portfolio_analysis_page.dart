@@ -20,7 +20,7 @@ import '../../tokens.dart';
 import '../../../services/portfolio_analysis_service.dart';
 import '../../../services/file_export.dart';
 import '../../components/secondary_page_back_button.dart';
-import '../settings/analysis_settings_page.dart';
+import '../settings/sync_settings_page.dart';
 
 class PortfolioAnalysisPage extends ConsumerStatefulWidget {
   const PortfolioAnalysisPage({super.key, this.embedded = false});
@@ -765,7 +765,9 @@ class _PortfolioAnalysisPageState extends ConsumerState<PortfolioAnalysisPage> {
         return;
       }
       Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const AnalysisSettingsPage()),
+        MaterialPageRoute(
+          builder: (_) => const SyncSettingsPage(focusAi: true),
+        ),
       );
     }
 

@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import '../core/enums.dart';
+import '../core/formats.dart';
 import '../core/symbols.dart';
 import '../data/database.dart';
 import 'holding_category.dart';
+import 'holding_kline.dart';
 import 'portfolio_calculator.dart';
 
 enum AlertLevel { info, warning, danger }
@@ -277,12 +279,119 @@ class CashflowEvaluator extends RuleEvaluator {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 5. Price target alert
+//    params: {
+//      "symbol": "sh510300",
+//      "name": "沪深300ETF",
+//      "direction": "above" | "below",
+//      "targetPrice": 4.2,
+//      "holdingId": 12 // optional
+//    }
+// ---------------------------------------------------------------------------
+
+class PriceTargetEvaluator extends RuleEvaluator {
+  const PriceTargetEvaluator();
+
+  @override
+  AlertRuleType get type => AlertRuleType.priceTarget;
+
+  @override
+  List<AlertResult> evaluate(AlertRuleRow rule, RuleContext ctx) {
+    final params = paramsOf(rule);
+    final rawSymbol = params['symbol']?.toString().trim() ?? '';
+    final targetPrice = (params['targetPrice'] as num?)?.toDouble();
+    if (rawSymbol.isEmpty ||
+        targetPrice == null ||
+        !targetPrice.isFinite ||
+        targetPrice <= 0) {
+      return const [];
+    }
+    final direction = params['direction']?.toString().toLowerCase() == 'below'
+        ? 'below'
+        : 'above';
+    final explicitHoldingId = (params['holdingId'] as num?)?.toInt();
+
+    HoldingRow? matchedHolding;
+    if (explicitHoldingId != null) {
+      for (final h in ctx.holdings) {
+        if (h.id == explicitHoldingId && !h.archived) {
+          final holdingSym = klineSymbolForHolding(h);
+          if (holdingSym != null && klineSymbolsMatch(holdingSym, rawSymbol)) {
+            matchedHolding = h;
+          }
+          break;
+        }
+      }
+    }
+    matchedHolding ??= holdingsMatchingKlineSymbol(
+      ctx.holdings,
+      rawSymbol,
+    ).firstOrNull;
+
+    String stripCachePrefix(String raw) {
+      final idx = raw.lastIndexOf(':');
+      return idx >= 0 ? raw.substring(idx + 1) : raw;
+    }
+
+    double? price;
+    if (matchedHolding != null) {
+      final cached = cachedQuoteForHolding(ctx.priceCache, matchedHolding);
+      if (cached != null && cached.price.isFinite && cached.price > 0) {
+        price = cached.price;
+      } else if (matchedHolding.latestPrice.isFinite &&
+          matchedHolding.latestPrice > 0) {
+        price = matchedHolding.latestPrice;
+      }
+    }
+    if (price == null) {
+      for (final entry in ctx.priceCache.entries) {
+        final keySymbol = stripCachePrefix(entry.value.symbol);
+        final mapKeySymbol = stripCachePrefix(entry.key);
+        if (klineSymbolsMatch(keySymbol, rawSymbol) ||
+            klineSymbolsMatch(mapKeySymbol, rawSymbol)) {
+          final p = entry.value.price;
+          if (p.isFinite && p > 0) {
+            price = p;
+            break;
+          }
+        }
+      }
+    }
+    if (price == null || !price.isFinite || price <= 0) return const [];
+
+    final triggered = direction == 'below'
+        ? price <= targetPrice
+        : price >= targetPrice;
+    if (!triggered) return const [];
+
+    final displayName =
+        (params['name']?.toString().trim().isNotEmpty ?? false)
+        ? params['name']!.toString().trim()
+        : (matchedHolding?.name ?? rawSymbol.toUpperCase());
+    final verb = direction == 'below' ? '跌破' : '涨破';
+    final targetStr = Formats.plainNum(targetPrice, decimals: 4);
+    final prefix = '$displayName 目标$verb$targetStr：';
+    return [
+      AlertResult(
+        ruleId: rule.id,
+        level: direction == 'below' ? AlertLevel.warning : AlertLevel.info,
+        title: '到价提醒',
+        dedupPrefix: prefix,
+        message:
+            '$prefix现价 ${Formats.plainNum(price, decimals: 4)} 已$verb目标价 $targetStr',
+      ),
+    ];
+  }
+}
+
 /// Registry of all evaluators.
 final Map<AlertRuleType, RuleEvaluator> ruleEvaluators = {
   AlertRuleType.concentration: const ConcentrationEvaluator(),
   AlertRuleType.assetRatio: const AssetRatioEvaluator(),
   AlertRuleType.drawdown: const DrawdownEvaluator(),
   AlertRuleType.cashflow: const CashflowEvaluator(),
+  AlertRuleType.priceTarget: const PriceTargetEvaluator(),
 };
 
 String _pct(double v) => '${(v * 100).toStringAsFixed(1)}%';

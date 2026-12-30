@@ -188,7 +188,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.dark(),
-          home: const AssetsPage(initialTab: 1),
+          home: const AssetsPage(initialTab: AssetsPage.accountsTab),
         ),
       ),
     );

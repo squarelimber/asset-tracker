@@ -91,7 +91,7 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.dark(),
-          home: const AssetsPage(initialTab: 1),
+          home: const AssetsPage(),
         ),
       ),
     );

@@ -133,7 +133,7 @@ void main() {
     expect(find.text('交易详情'), findsNothing);
     expect(find.byType(AccountDetailPage), findsOneWidget);
     expect(find.text('买入'), findsOneWidget);
-    await tester.tap(find.widgetWithText(Tab, '持仓'));
+    await tester.tap(find.text('持仓'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('测试 ETF'));
     await tester.pumpAndSettle();

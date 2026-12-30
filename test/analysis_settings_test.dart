@@ -6,7 +6,7 @@ import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/services/portfolio_analysis_service.dart';
 import 'package:asset_tracker/sync/sync_service.dart';
-import 'package:asset_tracker/ui/pages/settings/analysis_settings_page.dart';
+import 'package:asset_tracker/ui/pages/settings/sync_settings_page.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -105,7 +105,7 @@ void main() {
               };
             }),
           ],
-          child: const MaterialApp(home: AnalysisSettingsPage()),
+          child: const MaterialApp(home: SyncSettingsPage(focusAi: true)),
         ),
       );
       await tester.pumpAndSettle();

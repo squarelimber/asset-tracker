@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
+import '../../../core/formats.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
+import '../../../domain/holding_kline.dart';
 import '../../../domain/target_allocation.dart';
 import '../../tokens.dart';
 import '../portfolio/portfolio_page.dart' show summaryProvider;
@@ -17,6 +19,30 @@ Future<void> showAlertRuleEditor(BuildContext context, {AlertRuleRow? rule}) =>
       context: context,
       builder: (_) => _RuleEditor(rule: rule),
     );
+
+/// Compact bottom sheet opened from KlinePage to create or manage price target
+/// alerts for the currently viewed security.
+Future<void> showQuickPriceAlertDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required String symbol,
+  required String name,
+  double? currentPrice,
+  int? holdingId,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) => _QuickPriceAlertSheet(
+      symbol: symbol,
+      name: name,
+      currentPrice: currentPrice,
+      holdingId: holdingId,
+    ),
+  );
+}
 
 Map<String, dynamic> decodeRuleParams(String raw) {
   try {
@@ -40,6 +66,7 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
   late AlertRuleType _type;
   late bool _followTarget;
   late bool _shortMonth;
+  late String _priceDirection;
   late final TextEditingController _name;
   late final TextEditingController _primary;
   late final TextEditingController _secondary;
@@ -59,6 +86,9 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
     _original = decodeRuleParams(rule?.params ?? '{}');
     _followTarget = rule == null || _original['followTarget'] == true;
     _shortMonth = _original['shortMonthLastDay'] == true;
+    _priceDirection = _original['direction']?.toString() == 'below'
+        ? 'below'
+        : 'above';
     _name = TextEditingController(text: rule?.name ?? '');
     _primary = TextEditingController();
     _secondary = TextEditingController();
@@ -87,6 +117,12 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
       case AlertRuleType.cashflow:
         _primary.text = '${p['dayOfMonth'] ?? 1}';
         _secondary.text = '${p['label'] ?? ''}';
+      case AlertRuleType.priceTarget:
+        final target = (p['targetPrice'] as num?)?.toDouble();
+        _primary.text = target != null && target > 0
+            ? Formats.plainNum(target, decimals: 4)
+            : '';
+        _secondary.text = '${p['symbol'] ?? ''}';
     }
   }
 
@@ -161,6 +197,18 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
             : _secondary.text.trim();
         params['advanceDays'] = double.parse(_advance.text.trim()).toInt();
         params['shortMonthLastDay'] = _shortMonth;
+      case AlertRuleType.priceTarget:
+        final nextSymbol = _secondary.text.trim();
+        final prevSymbol = _original['symbol']?.toString().trim() ?? '';
+        if (!klineSymbolsMatch(prevSymbol, nextSymbol)) {
+          params.remove('holdingId');
+        }
+        params['symbol'] = nextSymbol;
+        params['name'] = _name.text.trim().isEmpty
+            ? (_original['name'] ?? nextSymbol)
+            : _name.text.trim();
+        params['direction'] = _priceDirection;
+        params['targetPrice'] = double.parse(_primary.text.trim());
     }
     try {
       final dao = ref.read(daoProvider);
@@ -325,6 +373,41 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
                     onChanged: (v) => setState(() => _shortMonth = v),
                   ),
                   Text('仅在 App 检查时触发；关闭 App 后不会定时检查。', style: context.palette.label()),
+                ] else if (_type == AlertRuleType.priceTarget) ...[
+                  TextFormField(
+                    controller: _secondary,
+                    decoration: const InputDecoration(
+                      labelText: '行情代码（如 sh510300 / usAAPL）',
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? '请输入行情代码' : null,
+                  ),
+                  const SizedBox(height: T.s2),
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'above', label: Text('涨破目标价')),
+                      ButtonSegment(value: 'below', label: Text('跌破目标价')),
+                    ],
+                    selected: {_priceDirection},
+                    onSelectionChanged: (s) =>
+                        setState(() => _priceDirection = s.first),
+                  ),
+                  const SizedBox(height: T.s1),
+                  TextFormField(
+                    controller: _primary,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(labelText: '目标价格'),
+                    validator: (v) {
+                      final n = double.tryParse(v?.trim() ?? '');
+                      if (n == null || !n.isFinite || n <= 0) {
+                        return '请输入大于 0 的目标价格';
+                      }
+                      return null;
+                    },
+                  ),
                 ] else ...[
                   TextFormField(
                     controller: _primary,
@@ -372,6 +455,229 @@ class _RuleEditorState extends ConsumerState<_RuleEditor> {
           child: const Text('保存'),
         ),
       ],
+    );
+  }
+}
+
+class _QuickPriceAlertSheet extends ConsumerStatefulWidget {
+  const _QuickPriceAlertSheet({
+    required this.symbol,
+    required this.name,
+    this.currentPrice,
+    this.holdingId,
+  });
+
+  final String symbol;
+  final String name;
+  final double? currentPrice;
+  final int? holdingId;
+
+  @override
+  ConsumerState<_QuickPriceAlertSheet> createState() =>
+      _QuickPriceAlertSheetState();
+}
+
+class _QuickPriceAlertSheetState extends ConsumerState<_QuickPriceAlertSheet> {
+  String _direction = 'above';
+  late final TextEditingController _priceCtrl;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.currentPrice;
+    _priceCtrl = TextEditingController(
+      text: (p != null && p.isFinite && p > 0)
+          ? Formats.plainNum(p * 1.05, decimals: p < 10 ? 3 : 2)
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyPct(double pct) {
+    final p = widget.currentPrice;
+    if (p == null || !p.isFinite || p <= 0) return;
+    final target = p * (1 + pct);
+    setState(() {
+      _direction = pct < 0 ? 'below' : 'above';
+      _priceCtrl.text = Formats.plainNum(target, decimals: p < 10 ? 3 : 2);
+      _error = null;
+    });
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final target = double.tryParse(_priceCtrl.text.trim());
+    if (target == null || !target.isFinite || target <= 0) {
+      setState(() => _error = '请输入大于 0 的有效目标价');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final dao = ref.read(daoProvider);
+      final verb = _direction == 'below' ? '跌破' : '涨破';
+      await dao.createAlertRule(
+        AlertRulesCompanion.insert(
+          name: '${widget.name} $verb ${Formats.plainNum(target, decimals: 4)}',
+          type: AlertRuleType.priceTarget.storageName,
+          params: Value(
+            jsonEncode({
+              'symbol': widget.symbol,
+              'name': widget.name,
+              'direction': _direction,
+              'targetPrice': target,
+              if (widget.holdingId != null) 'holdingId': widget.holdingId,
+            }),
+          ),
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已添加价格预警：${widget.name} $verb ${Formats.plainNum(target, decimals: 4)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final allRules =
+        ref.watch(alertRulesProvider).valueOrNull ?? const <AlertRuleRow>[];
+    final existing = allRules.where((r) {
+      if (AlertRuleType.fromStorage(r.type) != AlertRuleType.priceTarget) {
+        return false;
+      }
+      final params = decodeRuleParams(r.params);
+      final sym = params['symbol']?.toString() ?? '';
+      return klineSymbolsMatch(sym, widget.symbol);
+    }).toList();
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s4 + bottomInset),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${widget.name} · 价格预警',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: palette.text1,
+                        ),
+                      ),
+                      if (widget.currentPrice != null &&
+                          widget.currentPrice! > 0)
+                        Text(
+                          '当前参考价 ${Formats.plainNum(widget.currentPrice!, decimals: 4)}',
+                          style: palette.label(size: 11, color: palette.text3),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: T.s3),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'above', label: Text('涨破目标价')),
+                ButtonSegment(value: 'below', label: Text('跌破目标价')),
+              ],
+              selected: {_direction},
+              onSelectionChanged: (s) => setState(() => _direction = s.first),
+            ),
+            const SizedBox(height: T.s2),
+            TextField(
+              controller: _priceCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: '目标价格',
+                errorText: _error,
+              ),
+            ),
+            if (widget.currentPrice != null && widget.currentPrice! > 0) ...[
+              const SizedBox(height: T.s2),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final (pct, label) in [
+                    (-0.10, '-10%'),
+                    (-0.05, '-5%'),
+                    (0.05, '+5%'),
+                    (0.10, '+10%'),
+                  ])
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(label, style: const TextStyle(fontSize: 11)),
+                      onPressed: () => _applyPct(pct),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: T.s3),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: const Icon(Icons.notifications_active_outlined, size: 17),
+              label: const Text('保存价格预警'),
+            ),
+            if (existing.isNotEmpty) ...[
+              const SizedBox(height: T.s4),
+              Text(
+                '当前生效的预警 (${existing.length})',
+                style: palette.label(size: 11, color: palette.text3),
+              ),
+              const SizedBox(height: T.s1),
+              for (final rule in existing)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    rule.name,
+                    style: palette.mono(size: 12, color: palette.text1),
+                  ),
+                  subtitle: Text(
+                    rule.enabled ? '已开启' : '已暂停',
+                    style: palette.label(size: 11),
+                  ),
+                  trailing: IconButton(
+                    tooltip: '删除预警',
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    onPressed: () =>
+                        ref.read(daoProvider).deleteAlertRule(rule.id),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

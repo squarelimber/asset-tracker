@@ -82,7 +82,9 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db)],
-      child: const MaterialApp(home: AssetsPage()),
+      child: const MaterialApp(
+        home: AssetsPage(initialTab: AssetsPage.instrumentsTab),
+      ),
     ));
     await tester.pumpAndSettle();
 
@@ -132,7 +134,9 @@ void main() {
         databaseProvider.overrideWithValue(db),
         cnyRatesProvider.overrideWith((ref) async => {'USD': 7.0}),
       ],
-      child: const MaterialApp(home: AssetsPage()),
+      child: const MaterialApp(
+        home: AssetsPage(initialTab: AssetsPage.instrumentsTab),
+      ),
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('新增第一笔持仓'));
@@ -193,7 +197,9 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db)],
-      child: const MaterialApp(home: AssetsPage()),
+      child: const MaterialApp(
+        home: AssetsPage(initialTab: AssetsPage.instrumentsTab),
+      ),
     ));
     await tester.pumpAndSettle();
 

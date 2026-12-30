@@ -21,8 +21,14 @@ import '../tokens.dart';
 Future<void> showHoldingTransactionDialog(
   BuildContext context,
   WidgetRef ref,
-  HoldingRow holding,
-) async {
+  HoldingRow holding, {
+  TransactionType? initialType,
+  double? initialQuantity,
+  double? initialPrice,
+  double? initialAmount,
+  int? initialCashSourceId,
+  bool initialExternalFunding = false,
+}) async {
   final hidden = ref.read(hideAmountsProvider);
   final holdings = ref.read(holdingsProvider).value ?? const [];
   final tradeCostPrice =
@@ -96,13 +102,46 @@ Future<void> showHoldingTransactionDialog(
               TransactionType.transferOut,
             ];
 
-  final txnType = ValueNotifier<TransactionType>(available.first);
-  final qtyCtrl = TextEditingController();
-  final priceCtrl = TextEditingController();
+  final startType =
+      (initialType != null && available.contains(initialType))
+      ? initialType
+      : available.first;
+  final txnType = ValueNotifier<TransactionType>(startType);
+  final qtyCtrl = TextEditingController(
+    text: (initialQuantity != null && initialQuantity > 0)
+        ? Formats.plainNum(initialQuantity, decimals: 4)
+        : '',
+  );
+  final priceCtrl = TextEditingController(
+    text: (initialPrice != null && initialPrice > 0)
+        ? Formats.plainNum(initialPrice, decimals: 4)
+        : '',
+  );
   final feeCtrl = TextEditingController();
-  final amountCtrl = TextEditingController();
+  final amountCtrl = TextEditingController(
+    text: (initialAmount != null && initialAmount > 0)
+        ? Formats.plainNum(initialAmount, decimals: 2)
+        : '',
+  );
   final unbilledCtrl = TextEditingController();
-  final cashId = ValueNotifier<int?>(null);
+  final validCashList = switch (startType) {
+    TransactionType.buy => fundSources,
+    TransactionType.sell || TransactionType.dividend => cashHoldings,
+    TransactionType.transferIn || TransactionType.transferOut => moneyHoldings,
+    _ => const <HoldingRow>[],
+  };
+  final int? resolvedInitialCash;
+  if (initialCashSourceId != null &&
+      validCashList.any((h) => h.id == initialCashSourceId)) {
+    resolvedInitialCash = initialCashSourceId;
+  } else if (initialExternalFunding &&
+      isShare &&
+      (startType == TransactionType.buy || startType == TransactionType.sell)) {
+    resolvedInitialCash = externalFunding;
+  } else {
+    resolvedInitialCash = null;
+  }
+  final cashId = ValueNotifier<int?>(resolvedInitialCash);
   int? linkedCashId() => cashId.value == externalFunding ? null : cashId.value;
   final noteCtrl = TextEditingController();
   // 发生日期：默认今天。补录历史操作（如 9 月初买入、今天才记账）时必须能

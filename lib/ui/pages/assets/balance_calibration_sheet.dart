@@ -21,20 +21,23 @@ import '../../tokens.dart';
 Future<bool?> showBalanceCalibrationSheet(
   BuildContext context, {
   int initialTab = 0,
+  int? accountId,
 }) {
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => _BalanceCalibrationSheet(initialTab: initialTab),
+    builder: (_) =>
+        _BalanceCalibrationSheet(initialTab: initialTab, accountId: accountId),
   );
 }
 
 class _BalanceCalibrationSheet extends ConsumerStatefulWidget {
-  const _BalanceCalibrationSheet({this.initialTab = 0});
+  const _BalanceCalibrationSheet({this.initialTab = 0, this.accountId});
 
   final int initialTab;
+  final int? accountId;
 
   @override
   ConsumerState<_BalanceCalibrationSheet> createState() =>
@@ -340,14 +343,26 @@ class _BalanceCalibrationSheetState
         ref.watch(cnyRatesProvider).valueOrNull ?? const <String, double>{};
     final accountMap = {for (final a in accounts) a.id: a};
 
+    final scopedAccount = widget.accountId != null
+        ? accountMap[widget.accountId!]
+        : null;
+
     final calibratable = holdings.where((h) {
       if (h.archived) return false;
+      if (widget.accountId != null && h.accountId != widget.accountId) {
+        return false;
+      }
       final type = AssetType.fromStorage(h.assetType);
       return type.isAmountBased || type == AssetType.liability;
     }).toList();
 
     final navItems = holdings
-        .where((h) => supportsManualPriceUpdate(h) && !isHoldingClosed(h))
+        .where(
+          (h) =>
+              (widget.accountId == null || h.accountId == widget.accountId) &&
+              supportsManualPriceUpdate(h) &&
+              !isHoldingClosed(h),
+        )
         .toList()
       ..sort((a, b) {
         final ma = hasManualNav(a) ? 0 : 1;
@@ -378,7 +393,11 @@ class _BalanceCalibrationSheetState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isNavTab ? '批量净值更新' : '批量余额校准（对账模式）',
+                          scopedAccount != null
+                              ? '${scopedAccount.name} · ${isNavTab ? '净值更新' : '余额校准'}'
+                              : isNavTab
+                              ? '批量净值更新'
+                              : '批量余额校准（对账模式）',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,

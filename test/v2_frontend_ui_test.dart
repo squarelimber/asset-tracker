@@ -216,6 +216,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
+    // Default tab is 账户: clean native account list with no operating switches.
+    expect(find.text('招商银行'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
+    expect(find.text('日常收支'), findsNothing);
+
+    // Switch to 标的 tab: cross-account merged instruments.
+    await tester.tap(find.text('标的'));
+    await tester.pumpAndSettle();
     expect(find.text('黄金ETF'), findsOneWidget);
     expect(find.text('2 账户合并'), findsOneWidget);
     // Tap merged instrument to open InstrumentDetailPage.
@@ -228,13 +236,6 @@ void main() {
 
     Navigator.of(tester.element(find.byType(InstrumentDetailPage))).pop();
     await tester.pumpAndSettle();
-
-    // Switch to 账户 tab: no account-level operating switches should clutter it.
-    await tester.tap(find.text('账户'));
-    await tester.pumpAndSettle();
-    expect(find.text('招商银行'), findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
-    expect(find.text('日常收支'), findsNothing);
 
     // Switch to 流水 tab: full embedded transactions view renders inline.
     await tester.tap(find.text('流水'));
@@ -933,6 +934,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Default tab is 账户: clean native Account Manager without redundant calibration/legacy buttons.
+    expect(find.text('主账户'), findsOneWidget);
+    expect(find.text('新建账户'), findsOneWidget);
+    expect(find.text('批量余额校准'), findsNothing);
+    expect(find.text('账户管理 / 新增账户'), findsNothing);
+
+    // Switch to 标的 tab to verify default sorting & category filtering.
+    await tester.tap(find.text('标的'));
+    await tester.pumpAndSettle();
+
     // Default sort by value descending: 红利ETF (2100) appears above 黄金ETF (800).
     expect(
       tester.getTopLeft(find.text('红利ETF')).dy,
@@ -952,14 +963,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('黄金ETF'), findsOneWidget);
     expect(find.text('红利ETF'), findsNothing);
-
-    // Switch to 账户 tab: clean native Account Manager without redundant calibration/legacy buttons.
-    await tester.tap(find.text('账户'));
-    await tester.pumpAndSettle();
-    expect(find.text('主账户'), findsOneWidget);
-    expect(find.text('新建账户'), findsOneWidget);
-    expect(find.text('批量余额校准'), findsNothing);
-    expect(find.text('账户管理 / 新增账户'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await db.close();

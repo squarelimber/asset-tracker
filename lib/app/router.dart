@@ -15,11 +15,10 @@ import '../ui/pages/markets/kline_page.dart';
 import '../ui/pages/markets/security_search_page.dart';
 import '../ui/pages/portfolio/portfolio_page.dart';
 import '../ui/pages/portfolio/portfolio_analysis_page.dart';
-import '../ui/pages/settings/analysis_settings_page.dart';
 import '../ui/pages/review/review_page.dart';
 import '../ui/pages/settings/settings_page.dart';
+import '../ui/pages/settings/sync_settings_page.dart';
 import '../ui/shell/shell_page.dart';
-import '../ui/pages/stats/stats_page.dart';
 import '../ui/pages/stats/category_earnings_page.dart';
 import '../ui/pages/transactions/transactions_page.dart';
 
@@ -42,7 +41,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/analysis-settings',
-            builder: (context, state) => const AnalysisSettingsPage(),
+            builder: (context, state) => const SyncSettingsPage(focusAi: true),
           ),
           GoRoute(
             path: '/instrument',
@@ -53,8 +52,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/assets',
             builder: (context, state) => AssetsPage(
-              initialTab:
-                  int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0,
+              initialTab: int.tryParse(state.uri.queryParameters['tab'] ?? ''),
             ),
           ),
           GoRoute(
@@ -67,7 +65,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/holdings',
             builder: (context, state) => AssetsPage(
-              initialTab: 0,
+              initialTab: AssetsPage.instrumentsTab,
               initialQuery: state.extra as String?,
             ),
             routes: [
@@ -92,7 +90,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/accounts',
-            builder: (context, state) => const AssetsPage(initialTab: 1),
+            builder: (context, state) =>
+                const AssetsPage(initialTab: AssetsPage.accountsTab),
             routes: [
               GoRoute(
                 path: ':id',
@@ -128,7 +127,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/stats',
-            builder: (context, state) => const StatsPage(),
+            builder: (context, state) => const ReviewPage(),
           ),
           GoRoute(
             path: '/category-earnings',

@@ -11,6 +11,7 @@ import '../../../core/responsive.dart';
 import '../../../domain/category_earnings.dart';
 import '../../components/earnings_issue_notice.dart';
 import '../../components/error_state.dart';
+import '../../components/rebalance_calculator_sheet.dart';
 import '../../components/secondary_page_back_button.dart';
 import '../../components/terminal_card.dart';
 import '../../tokens.dart';
@@ -103,6 +104,11 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
         leading: const SecondaryPageBackButton(),
         title: const Text('分类收益'),
         actions: [
+          IconButton(
+            tooltip: '调仓试算',
+            onPressed: () => showRebalanceCalculatorSheet(context, ref),
+            icon: const Icon(Icons.balance_outlined, size: 20),
+          ),
           TextButton.icon(
             onPressed: () async {
               final summary = await ref.read(summaryProvider.future);
@@ -113,7 +119,7 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
               );
             },
             icon: const Icon(Icons.pie_chart_outline, size: 16),
-            label: const Text('品类目标占比'),
+            label: const Text('目标占比'),
           ),
         ],
       ),

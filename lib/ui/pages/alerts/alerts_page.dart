@@ -107,6 +107,27 @@ class _AlertsPageState extends ConsumerState<AlertsPage> {
           ).showSnackBar(const SnackBar(content: Text('资产配置加载失败')));
         }
       }
+    } else if (event.title == '到价提醒') {
+      final rules =
+          ref.read(alertRulesProvider).valueOrNull ?? const <AlertRuleRow>[];
+      final rule = rules.where((r) => r.id == event.ruleId).firstOrNull;
+      if (rule == null) return;
+      final params = decodeRuleParams(rule.params);
+      final symbol = params['symbol']?.toString().trim() ?? '';
+      if (symbol.isEmpty) return;
+      final name = params['name']?.toString().trim();
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        await router.push(
+          Uri(
+            path: '/markets/kline',
+            queryParameters: {
+              'symbol': symbol,
+              if (name != null && name.isNotEmpty) 'name': name,
+            },
+          ).toString(),
+        );
+      }
     }
   }
 
@@ -323,5 +344,7 @@ String _paramsSummary(AlertRuleRow rule) {
     AlertRuleType.drawdown => '组合单日跌幅超过 ${pct('threshold', .03)} 时提醒',
     AlertRuleType.cashflow =>
       '每月 ${p['dayOfMonth'] ?? 1} 日：${p['label'] ?? rule.name}${(p['advanceDays'] as num? ?? 0) > 0 ? ' · 提前 ${p['advanceDays']} 天' : ''}${p['shortMonthLastDay'] == true ? ' · 短月按月末' : ''}',
+    AlertRuleType.priceTarget =>
+      '${p['name'] ?? p['symbol'] ?? rule.name} ${p['direction'] == 'below' ? '跌破' : '涨破'} ${Formats.plainNum((p['targetPrice'] as num?)?.toDouble() ?? 0, decimals: 4)} 时提醒',
   };
 }

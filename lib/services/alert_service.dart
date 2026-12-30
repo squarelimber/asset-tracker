@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show Value;
 
 import '../core/enums.dart';
@@ -5,10 +7,12 @@ import '../core/market_session.dart';
 import '../core/symbols.dart';
 import '../data/asset_dao.dart';
 import '../data/database.dart';
+import '../domain/holding_kline.dart';
 import '../domain/portfolio_calculator.dart';
 import '../domain/rule_engine.dart';
 import '../domain/target_allocation.dart';
 import 'market/market_service.dart';
+import 'market/tencent_quote_source.dart';
 
 /// Runs all enabled alert rules, dedups by day, and persists fired events.
 class AlertService {
@@ -44,9 +48,64 @@ class AlertService {
         ? const <String, double>{}
         : await MarketService(_dao).loadCnyRates(currencies);
 
-    // Resolve quotes by source and holding, including source-checked legacy rows.
-    final cacheKeys = holdingQuoteCacheKeys(holdings);
-    final cache = await _dao.getCachedPrices(cacheKeys);
+    // Resolve quotes by source and holding, including source-checked legacy rows
+    // and any symbols referenced by enabled price-target alert rules.
+    final cacheKeys = <String>{...holdingQuoteCacheKeys(holdings)};
+    final unheldPriceSymbols = <String>[];
+    for (final rule in rules) {
+      if (AlertRuleType.fromStorage(rule.type) != AlertRuleType.priceTarget) {
+        continue;
+      }
+      try {
+        final decoded = jsonDecode(rule.params);
+        if (decoded is! Map) continue;
+        final sym = decoded['symbol']?.toString().trim() ?? '';
+        if (sym.isEmpty) continue;
+        final canonical = canonicalKlineSymbol(sym);
+        cacheKeys.addAll([
+          sym,
+          sym.toLowerCase(),
+          canonical,
+          quoteCacheKey(MarketSource.sina, sym),
+          quoteCacheKey(MarketSource.sina, sym.toLowerCase()),
+          quoteCacheKey(MarketSource.sina, canonical),
+        ]);
+        if (holdingsMatchingKlineSymbol(holdings, sym).isEmpty) {
+          unheldPriceSymbols.add(sym);
+        }
+      } catch (_) {}
+    }
+    final cache = Map<String, PriceCacheRow>.of(
+      await _dao.getCachedPrices(cacheKeys.toList()),
+    );
+    if (unheldPriceSymbols.isNotEmpty) {
+      final quoteSource = TencentQuoteSource(source: MarketSource.sina);
+      try {
+        final quotes = await quoteSource.fetch(
+          unheldPriceSymbols.toSet().toList(),
+        );
+        for (final q in quotes) {
+          if (!q.isSuccess || !q.price.isFinite || q.price <= 0) continue;
+          final key = quoteCacheKey(MarketSource.sina, q.symbol);
+          cache[key] = PriceCacheRow(
+            symbol: key,
+            name: q.name,
+            price: q.price,
+            currency: q.currency,
+            source: MarketSource.sina.storageName,
+            prevClose: q.prevClose,
+            change: q.change,
+            changePct: q.changePct,
+            quoteDate: q.quoteDate,
+            fetchedAt: current,
+          );
+        }
+      } catch (_) {
+        // Offline or network failures never block rule evaluation.
+      } finally {
+        quoteSource.close();
+      }
+    }
     final prev = <int, double>{};
     for (final holding in holdings) {
       final quote = cachedQuoteForHolding(cache, holding);

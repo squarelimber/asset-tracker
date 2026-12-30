@@ -291,7 +291,9 @@ void main() {
 
       await tester.pumpWidget(ProviderScope(
         overrides: [databaseProvider.overrideWithValue(db)],
-        child: const MaterialApp(home: AssetsPage()),
+        child: const MaterialApp(
+          home: AssetsPage(initialTab: AssetsPage.instrumentsTab),
+        ),
       ));
       await tester.pumpAndSettle();
 

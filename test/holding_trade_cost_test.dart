@@ -3,11 +3,12 @@ import 'package:asset_tracker/core/enums.dart';
 import 'package:asset_tracker/data/asset_dao.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/holding_trade_cost.dart';
+import 'package:asset_tracker/domain/instrument_registry.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
 import 'package:asset_tracker/domain/transaction_service.dart';
 import 'package:asset_tracker/ui/pages/accounts/account_detail_page.dart';
-import 'package:asset_tracker/ui/pages/holdings/holding_detail_sheet.dart';
 import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
+import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:drift/drift.dart' hide Column;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -344,7 +345,9 @@ void main() {
             databaseProvider.overrideWithValue(db),
             hideAmountsProvider.overrideWith((ref) => false),
           ],
-          child: const MaterialApp(home: AssetsPage()),
+          child: const MaterialApp(
+            home: AssetsPage(initialTab: AssetsPage.instrumentsTab),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -355,16 +358,14 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          key: const ValueKey('holding-detail-sheet-scope'),
+          key: const ValueKey('instrument-detail-scope'),
           overrides: [
             databaseProvider.overrideWithValue(db),
             hideAmountsProvider.overrideWith((ref) => false),
           ],
           child: MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: HoldingDetailSheet(holding: etf),
-              ),
+            home: InstrumentDetailPage(
+              instrumentKey: instrumentKeyForHolding(etf),
             ),
           ),
         ),
@@ -372,9 +373,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('8.55'), findsWidgets);
-      // Detail sheet also discloses the portfolio-conserved transferred cost.
-      expect(find.text('组合结转成本'), findsOneWidget);
-      expect(find.text('7.695'), findsOneWidget);
+      expect(find.textContaining('-550.00'), findsWidgets);
 
       // AccountDetailPage uses the same single-product trade profit (¥-550.00).
       await tester.pumpWidget(

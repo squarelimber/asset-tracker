@@ -4,7 +4,6 @@ import 'package:asset_tracker/app/theme.dart';
 import 'package:asset_tracker/core/enums.dart';
 import 'package:asset_tracker/data/database.dart';
 import 'package:asset_tracker/domain/portfolio_calculator.dart';
-import 'package:asset_tracker/domain/trade_stats.dart';
 import 'package:asset_tracker/services/market/global_quote_source.dart';
 import 'package:asset_tracker/ui/pages/assets/assets_page.dart';
 import 'package:asset_tracker/ui/pages/alerts/alerts_page.dart';
@@ -14,7 +13,6 @@ import 'package:asset_tracker/domain/product_monthly_earnings.dart';
 import 'package:asset_tracker/ui/pages/calendar/earnings_calendar_page.dart';
 import 'package:asset_tracker/ui/pages/calendar/product_earnings_calendar_page.dart';
 import 'package:asset_tracker/ui/pages/settings/settings_page.dart';
-import 'package:asset_tracker/ui/pages/stats/stats_page.dart';
 import 'package:asset_tracker/ui/pages/transactions/transactions_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
 import 'package:drift/native.dart';
@@ -173,13 +171,23 @@ void main() {
     final overrides = <Override>[
       holdingsProvider.overrideWith((ref) => Stream.value([a, b, c])),
     ];
-    await pumpPage(tester, const AssetsPage(), const Size(360, 640), overrides: overrides);
+    await pumpPage(
+      tester,
+      const AssetsPage(initialTab: AssetsPage.instrumentsTab),
+      const Size(360, 640),
+      overrides: overrides,
+    );
     expectNoOverflow(tester);
-    await pumpPage(tester, const AssetsPage(), const Size(1280, 800), overrides: overrides);
+    await pumpPage(
+      tester,
+      const AssetsPage(initialTab: AssetsPage.instrumentsTab),
+      const Size(1280, 800),
+      overrides: overrides,
+    );
     expectNoOverflow(tester);
   });
 
-  testWidgets('assets phone & desktop: switches across 标的, 账户, 流水 without overflow', (
+  testWidgets('assets phone & desktop: switches across 账户, 标的, 流水 without overflow', (
     tester,
   ) async {
     final a = HoldingRow(
@@ -206,10 +214,10 @@ void main() {
     await pumpPage(tester, const AssetsPage(), const Size(360, 640), overrides: overrides);
     expectNoOverflow(tester);
     expect(find.text('资产'), findsOneWidget);
-    expect(find.text('某股票'), findsOneWidget);
-    await tester.tap(find.text('账户'));
+    await tester.tap(find.text('标的'));
     await tester.pumpAndSettle();
     expectNoOverflow(tester);
+    expect(find.text('某股票'), findsOneWidget);
     await tester.tap(find.text('流水'));
     await tester.pumpAndSettle();
     expectNoOverflow(tester);
@@ -228,9 +236,9 @@ void main() {
       accountsProvider.overrideWith((ref) => Stream.value([account])),
       holdingsProvider.overrideWith((ref) => Stream.value(<HoldingRow>[])),
     ];
-    await pumpPage(tester, const AssetsPage(initialTab: 1), const Size(360, 640), overrides: overrides);
+    await pumpPage(tester, const AssetsPage(), const Size(360, 640), overrides: overrides);
     expectNoOverflow(tester);
-    await pumpPage(tester, const AssetsPage(initialTab: 1), const Size(1280, 800), overrides: overrides);
+    await pumpPage(tester, const AssetsPage(), const Size(1280, 800), overrides: overrides);
     expectNoOverflow(tester);
   });
 
@@ -247,29 +255,6 @@ void main() {
     expectNoOverflow(tester);
     await pumpPage(tester, const MarketsPage(), const Size(1280, 800), overrides: overrides);
     expectNoOverflow(tester);
-  });
-
-  testWidgets('stats: no overflow', (tester) async {
-    final overrides = <Override>[
-      statsProvider.overrideWith(
-        (ref) => const TradeStats(
-          boughtTotal: 100000,
-          soldTotal: 20000,
-          incomeTotal: 50000,
-          expenseTotal: 12000,
-          dividendTotal: 3000,
-          realizedProfit: 8000,
-          monthlyCashflow: {'2026-07': -12000, '2026-08': 5000},
-        ),
-      ),
-    ];
-    await pumpPage(tester, const StatsPage(), const Size(360, 640), overrides: overrides);
-    expectNoOverflow(tester);
-    await pumpPage(tester, const StatsPage(), const Size(1280, 800), overrides: overrides);
-    expectNoOverflow(tester);
-    // The classification summary disposes its range provider on unmount.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 1));
   });
 
   testWidgets('alerts: no overflow', (tester) async {

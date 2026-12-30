@@ -35,23 +35,34 @@ const _filterAll = '__all__';
 const _filterLiability = '__liability__';
 
 /// Unified Assets view combining:
-/// - Tab 0: Cross-account merged Instruments view with search, category filter,
+/// - Tab 0 (default): Native Account Management (create/edit/delete accounts,
+///   net worth, liabilities, and per-account category allocation bar)
+/// - Tab 1: Cross-account merged Instruments view with search, category filter,
 ///   multi-mode sorting, and collapsible closed/archived rows
-/// - Tab 1: Native Account Management (create/edit/delete accounts, net worth,
-///   liabilities, and per-account category allocation bar)
 /// - Tab 2: Embedded full Transactions ledger
 class AssetsPage extends ConsumerStatefulWidget {
-  const AssetsPage({super.key, this.initialTab = 0, this.initialQuery});
+  const AssetsPage({super.key, this.initialTab, this.initialQuery});
 
-  final int initialTab;
+  static const accountsTab = 0;
+  static const instrumentsTab = 1;
+  static const transactionsTab = 2;
+
+  final int? initialTab;
   final String? initialQuery;
+
+  int get resolvedInitialTab =>
+      (initialTab ??
+              ((initialQuery ?? '').trim().isNotEmpty
+                  ? instrumentsTab
+                  : accountsTab))
+          .clamp(0, 2);
 
   @override
   ConsumerState<AssetsPage> createState() => _AssetsPageState();
 }
 
 class _AssetsPageState extends ConsumerState<AssetsPage> {
-  late int _tab = widget.initialTab.clamp(0, 2);
+  late int _tab = widget.resolvedInitialTab;
   bool _showClosed = false;
   _InstrumentSort _sortBy = _InstrumentSort.value;
   bool _sortDesc = true;
@@ -64,8 +75,8 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
   @override
   void didUpdateWidget(covariant AssetsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialTab != widget.initialTab) {
-      _tab = widget.initialTab.clamp(0, 2);
+    if (oldWidget.resolvedInitialTab != widget.resolvedInitialTab) {
+      _tab = widget.resolvedInitialTab;
     }
     if (oldWidget.initialQuery != widget.initialQuery) {
       final next = widget.initialQuery ?? '';
@@ -120,29 +131,38 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
             SegmentedButton<int>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment<int>(value: 0, label: Text('标的')),
-                ButtonSegment<int>(value: 1, label: Text('账户')),
-                ButtonSegment<int>(value: 2, label: Text('流水')),
+                ButtonSegment<int>(
+                  value: AssetsPage.accountsTab,
+                  label: Text('账户'),
+                ),
+                ButtonSegment<int>(
+                  value: AssetsPage.instrumentsTab,
+                  label: Text('标的'),
+                ),
+                ButtonSegment<int>(
+                  value: AssetsPage.transactionsTab,
+                  label: Text('流水'),
+                ),
               ],
               selected: {_tab},
               onSelectionChanged: (s) => setState(() => _tab = s.first),
             ),
             const SizedBox(height: T.s3),
-            if (_tab == 0)
+            if (_tab == AssetsPage.accountsTab)
+              _buildAccountsTab(
+                context,
+                accounts: accounts,
+                holdings: holdings,
+                rates: rates,
+                hidden: hidden,
+              )
+            else if (_tab == AssetsPage.instrumentsTab)
               _buildInstrumentsTab(
                 context,
                 groups: groups,
                 accountMap: accountMap,
                 rates: rates,
                 tradeCosts: tradeCosts,
-                hidden: hidden,
-              )
-            else if (_tab == 1)
-              _buildAccountsTab(
-                context,
-                accounts: accounts,
-                holdings: holdings,
-                rates: rates,
                 hidden: hidden,
               )
             else

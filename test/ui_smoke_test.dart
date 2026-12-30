@@ -24,7 +24,6 @@ import 'package:asset_tracker/ui/pages/markets/markets_page.dart';
 import 'package:asset_tracker/ui/pages/portfolio/portfolio_page.dart';
 import 'package:asset_tracker/ui/pages/review/review_page.dart';
 import 'package:asset_tracker/ui/pages/settings/settings_page.dart';
-import 'package:asset_tracker/ui/pages/stats/stats_page.dart';
 import 'package:asset_tracker/ui/pages/transactions/transactions_page.dart';
 
 const _fakeQuotes = [
@@ -282,11 +281,10 @@ void main() {
       _smokePage('AssetsPage', () => const AssetsPage(), size: size);
       _smokePage('ReviewPage', () => const ReviewPage(), size: size);
       _smokePage(
-        'AssetsPage(accounts)',
-        () => const AssetsPage(initialTab: 1),
+        'AssetsPage(instruments)',
+        () => const AssetsPage(initialTab: AssetsPage.instrumentsTab),
         size: size,
       );
-      _smokePage('StatsPage', () => const StatsPage(), size: size);
       _smokePage(
         'EarningsCalendarPage',
         () => const EarningsCalendarPage(),
@@ -313,8 +311,6 @@ void main() {
     _smokePage('AssetsPage', () => const AssetsPage(),
         size: phone, preset: AppColorPreset.porcelainIris);
     _smokePage('ReviewPage', () => const ReviewPage(),
-        size: phone, preset: AppColorPreset.porcelainIris);
-    _smokePage('StatsPage', () => const StatsPage(),
         size: phone, preset: AppColorPreset.porcelainIris);
     _smokePage('EarningsCalendarPage', () => const EarningsCalendarPage(),
         size: phone, preset: AppColorPreset.porcelainIris);

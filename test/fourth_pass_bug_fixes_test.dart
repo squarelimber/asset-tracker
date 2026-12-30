@@ -28,7 +28,8 @@ import 'package:asset_tracker/services/market/tencent_history_source.dart';
 import 'package:asset_tracker/services/product_earnings_service.dart';
 import 'package:asset_tracker/ui/components/kline_chart.dart';
 import 'package:asset_tracker/ui/components/rebuild_history_dialog.dart';
-import 'package:asset_tracker/ui/pages/holdings/holding_detail_sheet.dart';
+import 'package:asset_tracker/domain/instrument_registry.dart';
+import 'package:asset_tracker/ui/pages/assets/instrument_detail_page.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_dialogs.dart';
 import 'package:asset_tracker/ui/pages/holdings/holding_identity_fields.dart';
 import 'package:asset_tracker/domain/holding_today_profit.dart';
@@ -593,7 +594,7 @@ void main() {
       expect(liabilityTotalOf([legacyLiability], const {}), 50000);
     });
 
-    testWidgets('HoldingDetailSheet hides update_price on liability and avoids +- sign', (
+    testWidgets('InstrumentDetailPage hides manual price update on liability and avoids +- sign', (
       tester,
     ) async {
       final liability = HoldingRow(
@@ -641,27 +642,27 @@ void main() {
         ProviderScope(
           overrides: [
             hideAmountsProvider.overrideWith((ref) => false),
-            transactionsByHoldingProvider(1).overrideWith((ref) => Stream.value([])),
-            transactionsByHoldingProvider(2).overrideWith((ref) => Stream.value([])),
+            holdingsProvider.overrideWith(
+              (ref) => Stream.value([liability, zeroCostLoss]),
+            ),
+            accountsProvider.overrideWith((ref) => Stream.value(const [])),
+            transactionsProvider.overrideWith((ref) => Stream.value(const [])),
+            snapshotsProvider.overrideWith((ref) => Stream.value(const [])),
+            cnyRatesProvider.overrideWith((ref) async => const {}),
             priceCacheProvider.overrideWith((ref) async => {}),
           ],
           child: MaterialApp(
-            home: Scaffold(
-              body: Column(
-                children: [
-                  Expanded(child: HoldingDetailSheet(holding: liability)),
-                  Expanded(child: HoldingDetailSheet(holding: zeroCostLoss)),
-                ],
-              ),
+            home: InstrumentDetailPage(
+              instrumentKey: instrumentKeyForHolding(liability),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
       expect(find.text('更新单价'), findsNothing);
+      expect(find.text('更新净值'), findsNothing);
+      expect(find.text('K线 / 分时'), findsNothing);
       expect(find.textContaining('+-'), findsNothing);
     });
   });

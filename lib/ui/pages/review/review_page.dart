@@ -11,11 +11,13 @@ import '../../../core/responsive.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/holding_cost.dart';
+import '../../../domain/passive_cashflow.dart';
 import '../../../domain/performance_metrics.dart';
 import '../../../domain/range_stats.dart';
 import '../../../domain/target_allocation.dart';
 import '../../components/overview_app_bar_actions.dart';
 import '../../components/performance_settings_dialog.dart';
+import '../../components/rebalance_calculator_sheet.dart';
 import '../../components/rebuild_history_dialog.dart';
 import '../../components/section_header.dart';
 import '../../components/terminal_card.dart';
@@ -462,6 +464,18 @@ class _PerformanceTabState extends ConsumerState<_PerformanceTab> {
             ),
           ],
         ),
+        const SizedBox(height: T.s3),
+        // 5. Passive Cashflow summary (Dividends + Yield/Interest) aligned to
+        // the exact same review scope window.
+        _PassiveCashflowCard(
+          range: effectiveRange,
+          rangeLabel: rangeLabel,
+          now: now,
+          customFrom: _customFrom,
+          customTo: _customTo,
+          effectiveStartDate: effectiveStartDate,
+          hidden: hidden,
+        ),
       ],
     );
   }
@@ -603,6 +617,161 @@ class _AttributionEntryCard extends StatelessWidget {
   }
 }
 
+class _PassiveCashflowCard extends ConsumerWidget {
+  const _PassiveCashflowCard({
+    required this.range,
+    required this.rangeLabel,
+    required this.now,
+    required this.customFrom,
+    required this.customTo,
+    required this.effectiveStartDate,
+    required this.hidden,
+  });
+
+  final RangeOption range;
+  final String rangeLabel;
+  final DateTime now;
+  final DateTime? customFrom;
+  final DateTime? customTo;
+  final String? effectiveStartDate;
+  final bool hidden;
+
+  String? _resolvedFromDate() {
+    final presetStart = range.startDate(now);
+    String? base = range == RangeOption.custom
+        ? (customFrom != null ? Formats.date(customFrom!) : null)
+        : (presetStart != null ? Formats.date(presetStart) : null);
+    if (effectiveStartDate != null &&
+        (base == null || base.compareTo(effectiveStartDate!) < 0)) {
+      base = effectiveStartDate;
+    }
+    return base;
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final txns =
+        ref.watch(transactionsProvider).valueOrNull ?? const <TransactionRow>[];
+    final holdings =
+        ref.watch(holdingsProvider).valueOrNull ?? const <HoldingRow>[];
+    final rates =
+        ref.watch(transactionCnyRatesProvider).valueOrNull ??
+        ref.watch(cnyRatesProvider).valueOrNull ??
+        const <String, double>{};
+    final holdingsById = {for (final h in holdings) h.id: h};
+
+    final fromDate = _resolvedFromDate();
+    final toDate = (range == RangeOption.custom && customTo != null)
+        ? Formats.date(customTo!)
+        : Formats.date(now);
+
+    final cashflow = computePassiveCashflow(
+      transactions: txns,
+      holdingsById: holdingsById,
+      cnyRates: rates,
+      fromDate: fromDate,
+      toDate: toDate,
+    );
+
+    String fmtMoney(double v) => hidden ? '****' : Formats.money(v, 'CNY');
+
+    return TerminalCard(
+      margin: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: SectionHeader(label: '被动现金流（分红 + 结息）')),
+              Text(
+                rangeLabel,
+                style: p.label(size: 11, color: p.text3),
+              ),
+            ],
+          ),
+          const SizedBox(height: T.s2),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                fmtMoney(cashflow.totalCny),
+                style: p.mono(
+                  size: 20,
+                  weight: FontWeight.w700,
+                  color: cashflow.totalCny > 0 && !hidden ? p.up : p.text1,
+                ),
+              ),
+              const SizedBox(width: T.s2),
+              Text(
+                '共 ${cashflow.totalCount} 笔',
+                style: p.label(size: 11, color: p.text3),
+              ),
+            ],
+          ),
+          const SizedBox(height: T.s2),
+          Row(
+            children: [
+              Expanded(
+                child: _PerfBox(
+                  label: '股票 / 基金分红',
+                  value: fmtMoney(cashflow.dividendCny),
+                  sub: '${cashflow.dividendCount} 笔现金分红',
+                  color: cashflow.dividendCny > 0 && !hidden ? p.up : p.text2,
+                ),
+              ),
+              const SizedBox(width: T.s2),
+              Expanded(
+                child: _PerfBox(
+                  label: '活期 / 存款结息',
+                  value: fmtMoney(cashflow.interestCny),
+                  sub: '${cashflow.interestCount} 笔利息与收益校准',
+                  color: cashflow.interestCny > 0 && !hidden ? p.up : p.text2,
+                ),
+              ),
+            ],
+          ),
+          if (cashflow.missingCurrencies.isNotEmpty) ...[
+            const SizedBox(height: T.s2),
+            Text(
+              '部分外币（${cashflow.missingCurrencies.join('/')}）缺少汇率，暂未折算计入。',
+              style: p.label(size: 11, color: p.warning),
+            ),
+          ],
+          if (cashflow.topSources.isNotEmpty) ...[
+            const SizedBox(height: T.s2),
+            for (final src in cashflow.topSources.take(3))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${src.name} (${src.count}笔)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: p.text2),
+                      ),
+                    ),
+                    Text(
+                      hidden ? '****' : '+${Formats.money(src.totalCny, 'CNY')}',
+                      style: p.mono(
+                        size: 12,
+                        weight: FontWeight.w600,
+                        color: hidden ? p.text2 : p.up,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _HealthTab extends ConsumerWidget {
   const _HealthTab();
 
@@ -612,7 +781,9 @@ class _HealthTab extends ConsumerWidget {
     final summary = ref.watch(summaryProvider).valueOrNull;
     final groups = ref.watch(instrumentGroupsProvider);
     final rates =
-        ref.watch(cnyRatesProvider).valueOrNull ?? const <String, double>{};
+        ref.watch(transactionCnyRatesProvider).valueOrNull ??
+        ref.watch(cnyRatesProvider).valueOrNull ??
+        const <String, double>{};
     final plan =
         ref.watch(targetAllocationProvider).valueOrNull ??
         const <AssetCategory, double>{};
@@ -755,6 +926,22 @@ class _HealthTab extends ConsumerWidget {
                     '${Formats.pct(cashRatio)} · ${cashRatio >= 0.10 ? '充裕' : '偏紧'}',
                 ratio: (cashRatio / 0.30).clamp(0.0, 1.0),
                 warn: cashRatio < 0.05 && totalAssets > 0,
+              ),
+              const SizedBox(height: T.s3),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                  ),
+                  onPressed: () => showRebalanceCalculatorSheet(context, ref),
+                  icon: const Icon(Icons.balance_outlined, size: 15),
+                  label: const Text('品类调仓试算', style: TextStyle(fontSize: 12)),
+                ),
               ),
             ],
           ),

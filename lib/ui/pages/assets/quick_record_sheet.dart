@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/enums.dart';
+import '../../../core/formats.dart';
 import '../../../core/symbols.dart';
 import '../../../data/database.dart';
 import '../../../domain/closed_holding.dart';
@@ -20,6 +21,10 @@ Future<void> showQuickRecordSheet(BuildContext context, WidgetRef ref) {
     builder: (sheetCtx) => _QuickRecordSheet(parentContext: context, ref: ref),
   );
 }
+
+enum _BuySellPickerSort { recent, value }
+
+typedef _PickedBuySell = ({HoldingRow holding, TransactionRow? repeatBuy});
 
 class _QuickRecordSheet extends StatelessWidget {
   const _QuickRecordSheet({required this.parentContext, required this.ref});
@@ -41,43 +46,80 @@ class _QuickRecordSheet extends StatelessWidget {
       return;
     }
     if (shareHoldings.length == 1) {
-      await showHoldingTransactionDialog(parentContext, ref, shareHoldings.first);
+      await showHoldingTransactionDialog(
+        parentContext,
+        ref,
+        shareHoldings.first,
+      );
       return;
     }
     final accounts = await ref.read(accountsProvider.future);
+    final txns = await ref.read(transactionsProvider.future);
+    final rates = await ref.read(cnyRatesProvider.future);
     if (!parentContext.mounted) return;
+
     final accountNames = {for (final a in accounts) a.id: a.name};
-    final picked = await showModalBottomSheet<HoldingRow>(
+    final shareHoldingsById = {for (final h in shareHoldings) h.id: h};
+    final lastTxnAt = <int, DateTime>{};
+    final lastBuyByHolding = <int, TransactionRow>{};
+    for (final t in txns) {
+      final hid = t.holdingId;
+      if (hid == null) continue;
+      final holding = shareHoldingsById[hid];
+      if (holding == null) continue;
+      final prev = lastTxnAt[hid];
+      if (prev == null || t.occurredAt.isAfter(prev)) {
+        lastTxnAt[hid] = t.occurredAt;
+      }
+      if (t.type == TransactionType.buy.storageName &&
+          t.amount > 0 &&
+          t.currency.toUpperCase() == holding.currency.toUpperCase()) {
+        final prevBuy = lastBuyByHolding[hid];
+        if (prevBuy == null || t.occurredAt.isAfter(prevBuy.occurredAt)) {
+          lastBuyByHolding[hid] = t;
+        }
+      }
+    }
+
+    final picked = await showModalBottomSheet<_PickedBuySell>(
       context: parentContext,
+      isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s4),
-        children: [
-          Text(
-            '选择要记录买卖的标的',
-            style: Theme.of(ctx).textTheme.titleMedium,
-          ),
-          const SizedBox(height: T.s2),
-          for (final h in shareHoldings)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(h.name),
-              subtitle: Text(
-                [
-                  ?accountNames[h.accountId],
-                  if (h.symbol != null && h.symbol!.isNotEmpty) h.symbol!,
-                ].join(' · '),
-              ),
-              onTap: () => Navigator.of(ctx).pop(h),
-            ),
-        ],
+      builder: (_) => _BuySellHoldingPickerSheet(
+        holdings: shareHoldings,
+        accountNames: accountNames,
+        lastTxnAt: lastTxnAt,
+        lastBuyByHolding: lastBuyByHolding,
+        rates: rates,
+        hidden: ref.read(hideAmountsProvider),
       ),
     );
-    if (picked != null && parentContext.mounted) {
-      await showHoldingTransactionDialog(parentContext, ref, picked);
+    if (picked == null || !parentContext.mounted) return;
+
+    final repeat = picked.repeatBuy;
+    if (repeat != null) {
+      final h = picked.holding;
+      final unitPrice = h.latestPrice > 0
+          ? h.latestPrice
+          : (repeat.price != null && repeat.price! > 0 ? repeat.price! : null);
+      final estimatedQty = (unitPrice != null && unitPrice > 0)
+          ? repeat.amount / unitPrice
+          : repeat.quantity;
+      await showHoldingTransactionDialog(
+        parentContext,
+        ref,
+        h,
+        initialType: TransactionType.buy,
+        initialPrice: unitPrice,
+        initialQuantity: estimatedQty,
+        initialAmount: repeat.amount,
+        initialCashSourceId: repeat.cashSourceId,
+        initialExternalFunding: repeat.cashSourceId == null,
+      );
+      return;
     }
+    await showHoldingTransactionDialog(parentContext, ref, picked.holding);
   }
 
   Future<void> _openTransfer(BuildContext sheetCtx) async {
@@ -168,6 +210,231 @@ class _QuickRecordSheet extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BuySellHoldingPickerSheet extends StatefulWidget {
+  const _BuySellHoldingPickerSheet({
+    required this.holdings,
+    required this.accountNames,
+    required this.lastTxnAt,
+    required this.lastBuyByHolding,
+    required this.rates,
+    required this.hidden,
+  });
+
+  final List<HoldingRow> holdings;
+  final Map<int, String> accountNames;
+  final Map<int, DateTime> lastTxnAt;
+  final Map<int, TransactionRow> lastBuyByHolding;
+  final Map<String, double> rates;
+  final bool hidden;
+
+  @override
+  State<_BuySellHoldingPickerSheet> createState() =>
+      _BuySellHoldingPickerSheetState();
+}
+
+class _BuySellHoldingPickerSheetState
+    extends State<_BuySellHoldingPickerSheet> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+  _BuySellPickerSort _sort = _BuySellPickerSort.recent;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  double _cnyValue(HoldingRow h) {
+    final unit = h.latestPrice > 0 ? h.latestPrice : h.costPrice;
+    final ccy = h.currency.toUpperCase();
+    final rate = isFxLinked(h) || ccy == 'CNY'
+        ? 1.0
+        : (widget.rates[ccy] ?? 1.0);
+    return h.quantity * unit * rate;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final q = _query.trim().toLowerCase();
+    final filtered = widget.holdings.where((h) {
+      if (q.isEmpty) return true;
+      final acc = (widget.accountNames[h.accountId] ?? '').toLowerCase();
+      final sym = (h.symbol ?? '').toLowerCase();
+      return h.name.toLowerCase().contains(q) ||
+          sym.contains(q) ||
+          acc.contains(q);
+    }).toList();
+
+    filtered.sort((a, b) {
+      final aClosed = isHoldingClosed(a);
+      final bClosed = isHoldingClosed(b);
+      if (aClosed != bClosed) return aClosed ? 1 : -1;
+      if (_sort == _BuySellPickerSort.recent) {
+        final ta = widget.lastTxnAt[a.id];
+        final tb = widget.lastTxnAt[b.id];
+        if (ta != null && tb != null) {
+          final cmp = tb.compareTo(ta);
+          if (cmp != 0) return cmp;
+        } else if (ta != null || tb != null) {
+          return ta != null ? -1 : 1;
+        }
+      }
+      final valCmp = _cnyValue(b).compareTo(_cnyValue(a));
+      if (valCmp != 0) return valCmp;
+      return a.name.compareTo(b.name);
+    });
+
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '选择要记录买卖的标的',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  SegmentedButton<_BuySellPickerSort>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      textStyle: WidgetStatePropertyAll(
+                        TextStyle(fontSize: 11),
+                      ),
+                    ),
+                    segments: const [
+                      ButtonSegment(
+                        value: _BuySellPickerSort.recent,
+                        label: Text('最近'),
+                      ),
+                      ButtonSegment(
+                        value: _BuySellPickerSort.value,
+                        label: Text('市值'),
+                      ),
+                    ],
+                    selected: {_sort},
+                    onSelectionChanged: (s) => setState(() => _sort = s.first),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s2),
+              child: TextField(
+                controller: _searchCtrl,
+                onChanged: (v) => setState(() => _query = v),
+                decoration: InputDecoration(
+                  hintText: '搜索标的、代码或账户',
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  isDense: true,
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清空',
+                          icon: const Icon(Icons.close, size: 16),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                        ),
+                ),
+              ),
+            ),
+            Flexible(
+              child: filtered.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(T.s5),
+                      child: Center(
+                        child: Text(
+                          '未找到匹配标的',
+                          style: palette.label(size: 13, color: palette.text3),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(T.s4, 0, T.s4, T.s4),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) =>
+                          Divider(height: 1, color: palette.borderSoft),
+                      itemBuilder: (ctx, i) {
+                        final h = filtered[i];
+                        final closed = isHoldingClosed(h);
+                        final lastBuy = widget.lastBuyByHolding[h.id];
+                        final subParts = <String>[
+                          ?widget.accountNames[h.accountId],
+                          if (h.symbol != null && h.symbol!.isNotEmpty)
+                            h.symbol!,
+                          if (closed) '已清仓',
+                        ];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(
+                            h.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: closed ? palette.text3 : palette.text1,
+                            ),
+                          ),
+                          subtitle: Text(
+                            subParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: palette.label(
+                              size: 11,
+                              color: palette.text3,
+                            ),
+                          ),
+                          trailing: lastBuy != null
+                              ? TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                  ),
+                                  onPressed: () => Navigator.of(
+                                    ctx,
+                                  ).pop((holding: h, repeatBuy: lastBuy)),
+                                  child: Text(
+                                    widget.hidden
+                                        ? '快捷复购'
+                                        : '复购 ${Formats.money(lastBuy.amount, lastBuy.currency)}',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                )
+                              : const Icon(Icons.chevron_right, size: 18),
+                          onTap: () => Navigator.of(
+                            ctx,
+                          ).pop((holding: h, repeatBuy: null)),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

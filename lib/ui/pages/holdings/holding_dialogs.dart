@@ -133,7 +133,11 @@ List<AssetType> _typesOfCategory(AssetCategory category) {
 String _typePickerLabel(AssetType t) =>
     (t == AssetType.etf || t == AssetType.mutualFund) ? '基金' : t.label;
 
-Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
+Future<void> showAddHoldingDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  int? initialAccountId,
+}) async {
   final accounts = await ref.read(accountsProvider.future);
   if (accounts.isEmpty) {
     if (context.mounted) {
@@ -148,7 +152,11 @@ Future<void> showAddHoldingDialog(BuildContext context, WidgetRef ref) async {
   // Current FX rates for pre-filling the purchase-rate field.
   final fxRates = await ref.read(cnyRatesProvider.future);
 
-  var accountId = accounts.first.id;
+  var accountId =
+      initialAccountId != null &&
+          accounts.any((a) => a.id == initialAccountId)
+      ? initialAccountId
+      : accounts.first.id;
   final assetType = ValueNotifier<AssetType>(AssetType.stock);
   // Manual allocation-category override; null = follow the asset type.
   final categoryOverride = ValueNotifier<AssetCategory?>(null);
