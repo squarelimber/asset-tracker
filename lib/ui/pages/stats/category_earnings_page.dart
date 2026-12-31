@@ -104,11 +104,6 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
         leading: const SecondaryPageBackButton(),
         title: const Text('分类收益'),
         actions: [
-          IconButton(
-            tooltip: '调仓试算',
-            onPressed: () => showRebalanceCalculatorSheet(context, ref),
-            icon: const Icon(Icons.balance_outlined, size: 20),
-          ),
           TextButton.icon(
             onPressed: () async {
               final summary = await ref.read(summaryProvider.future);
@@ -119,7 +114,7 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
               );
             },
             icon: const Icon(Icons.pie_chart_outline, size: 16),
-            label: const Text('目标占比'),
+            label: const Text('品类目标占比'),
           ),
         ],
       ),
@@ -140,6 +135,7 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
               Wrap(
                 spacing: T.s2,
                 runSpacing: T.s2,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   for (final period in _Period.values)
                     ChoiceChip(
@@ -154,6 +150,11 @@ class _CategoryEarningsPageState extends ConsumerState<CategoryEarningsPage> {
                       materialTapTargetSize: MaterialTapTargetSize.padded,
                       onSelected: (_) => _selectPeriod(period),
                     ),
+                  ActionChip(
+                    avatar: const Icon(Icons.balance_outlined, size: 15),
+                    label: const Text('调仓试算'),
+                    onPressed: () => showRebalanceCalculatorSheet(context, ref),
+                  ),
                 ],
               ),
               const SizedBox(height: T.s2),
